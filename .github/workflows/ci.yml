@@ -84,6 +84,8 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Self-test the DCO check script
+        run: bash .github/scripts/dco-check.test.sh
       - name: Every commit carries a Signed-off-by matching its author
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
