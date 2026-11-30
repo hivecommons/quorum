@@ -152,6 +152,7 @@ export class Quorum {
           `display_name is longer than ${DISPLAY_NAME_MAX_CHARS} characters`,
         );
       }
+      const speechAllowed = optionalBool(args, "speech_allowed") ?? false;
       const voiceId = optionalString(args, "voice_id");
       if (voiceId !== undefined && voiceId.length > VOICE_ID_MAX_CHARS) {
         throw new QuorumError(
@@ -180,6 +181,7 @@ export class Quorum {
           displayName,
           voice,
           ...(voiceId ? { voiceId } : {}),
+          ...(speechAllowed ? { speechAllowed } : {}),
           ...m.extra,
         });
       } catch (err) {

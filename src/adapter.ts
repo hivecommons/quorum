@@ -64,4 +64,9 @@ export interface JoinArgs {
   teamsBaseHost?: string;
   /** Companion meetings: the name the `mic` channel's segments are attributed to. */
   hostName?: string;
+  /**
+   * Companion meetings: the person running the companion allowed spoken replies for this meeting,
+   * so `say` is synthesized and handed to the companion to play. Off by default.
+   */
+  speechAllowed?: boolean;
 }

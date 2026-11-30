@@ -7,10 +7,11 @@ import {
 } from "../src/companion/adapter.js";
 import { FRAME_SAMPLES, rms, Segmenter } from "../src/companion/segmenter.js";
 import { loadConfig } from "../src/config.js";
+import type { TtsClient } from "../src/discord/tts.js";
 import type { Transcriber, TranscribeOptions } from "../src/transcribe.js";
 import { silentLogger, type Logger } from "../src/log.js";
 import { Meeting, type QuorumEvent } from "../src/meeting.js";
-import { FakeStt } from "./helpers/fakeDiscord.js";
+import { FakeStt, FakeTts } from "./helpers/fakeDiscord.js";
 import {
   openSse,
   startHarness,
@@ -201,6 +202,158 @@ describe("companion listening tone", () => {
     expect(await r.adapter.tone(r.meeting)).toBe(false);
     const other = new Meeting({ platform: "companion", bufferSize: 10 });
     expect(await r.adapter.tone(other)).toBe(false);
+  });
+});
+
+describe("companion spoken replies", () => {
+  const CONNECTED_MS = 200;
+  const SAY_TIMEOUT_MS = 300;
+  const CLIP_SAMPLES = 2400; // 100 ms at 24 kHz
+  const WAV_SAMPLE_RATE_OFFSET = 24;
+
+  async function rig(opts: { speechAllowed?: boolean; tts?: boolean } = {}) {
+    const synthesized: string[] = [];
+    const tts = {
+      synthesize: (text: string) => {
+        synthesized.push(text);
+        return Promise.resolve(Buffer.alloc(CLIP_SAMPLES * 2));
+      },
+    } as unknown as TtsClient;
+    const adapter = new CompanionAdapter({
+      config: loadConfig({
+        QUORUM_COMPANION_CONNECTED_MS: String(CONNECTED_MS),
+        QUORUM_SAY_CONFIRM_TIMEOUT_MS: String(SAY_TIMEOUT_MS),
+      }),
+      log: silentLogger,
+      transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
+      tts: opts.tts === false ? undefined : tts,
+      // A fixed clock: once the companion fetched its outbox it stays connected.
+      now: () => 50_000,
+    });
+    const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
+    await adapter.join(meeting, {
+      displayName: "Betty",
+      voice: false,
+      ...(opts.speechAllowed === false ? {} : { speechAllowed: true }),
+    });
+    return { adapter, meeting, synthesized };
+  }
+
+  /** Fetches the outbox until it carries a clip (synthesis runs in the background). */
+  async function nextClip(r: Awaited<ReturnType<typeof rig>>) {
+    for (let i = 0; i < 100; i++) {
+      const out = r.adapter.outbox(r.meeting, 0);
+      if (out.speech) return out.speech;
+      await new Promise((res) => setTimeout(res, 5));
+    }
+    throw new Error("no clip in the outbox");
+  }
+
+  it("answers platform_unavailable without speech_allowed or without a TTS service", async () => {
+    const r = await rig({ speechAllowed: false });
+    r.adapter.outbox(r.meeting, 0);
+    await expect(r.adapter.say(r.meeting, "hi")).rejects.toMatchObject({
+      code: "platform_unavailable",
+    });
+    expect(r.synthesized).toEqual([]);
+    expect(r.adapter.outbox(r.meeting, 0)).toEqual({ lines: [], next_seq: 0, tone: false });
+    const noTts = await rig({ tts: false });
+    noTts.adapter.outbox(noTts.meeting, 0);
+    await expect(noTts.adapter.say(noTts.meeting, "hi")).rejects.toMatchObject({
+      code: "platform_unavailable",
+    });
+  });
+
+  it("hands the clip over through the outbox and settles once the companion reports it played", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    const first = r.adapter.say(r.meeting, "Hello there.");
+    const second = r.adapter.say(r.meeting, "Second line.");
+    const clip = await nextClip(r);
+    expect(clip).toMatchObject({ id: 1, text: "Hello there.", duration_ms: 100 });
+    const wav = Buffer.from(clip.audio, "base64");
+    expect(wav.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(wav.readUInt32LE(WAV_SAMPLE_RATE_OFFSET)).toBe(24_000);
+    // Fetching delivers the clip once; no tone while a line is in progress.
+    expect(r.adapter.outbox(r.meeting, 0).speech).toBeUndefined();
+    expect(await r.adapter.tone(r.meeting)).toBe(false);
+    // The next line waits for this one: it is not synthesized yet.
+    expect(r.synthesized).toEqual(["Hello there."]);
+    expect(r.adapter.speechReport(r.meeting, 2, "played")).toBe(false);
+    expect(r.adapter.speechReport(r.meeting, 1, "played")).toBe(true);
+    const out = await first;
+    expect(out.durationMs).toBe(100);
+    expect(typeof out.synthMs).toBe("number");
+    expect(r.adapter.speechReport(r.meeting, 1, "played")).toBe(false);
+    const next = await nextClip(r);
+    expect(next).toMatchObject({ id: 2, text: "Second line." });
+    expect(r.adapter.speechReport(r.meeting, 2, "played")).toBe(true);
+    await expect(second).resolves.toMatchObject({ durationMs: 100 });
+  });
+
+  it("answers an error when the clip is not played in time or the companion reports it failed", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    const unplayed = expect(r.adapter.say(r.meeting, "nobody plays this")).rejects.toMatchObject({
+      code: "upstream_error",
+    });
+    await nextClip(r);
+    await unplayed;
+    const failed = expect(r.adapter.say(r.meeting, "muted")).rejects.toMatchObject({
+      code: "platform_unavailable",
+      message: "the line was not spoken: mic_muted",
+    });
+    const clip = await nextClip(r);
+    expect(r.adapter.speechReport(r.meeting, clip.id, "failed", "mic_muted")).toBe(true);
+    await failed;
+  });
+
+  it("answers platform_unavailable when the companion is not fetching its outbox", async () => {
+    const r = await rig();
+    // Never fetched: nobody would hear the line, so nothing is synthesized.
+    await expect(r.adapter.say(r.meeting, "hi")).rejects.toMatchObject({
+      code: "platform_unavailable",
+    });
+    expect(r.synthesized).toEqual([]);
+    // Connected, but the clip is never fetched.
+    r.adapter.outbox(r.meeting, 0);
+    const started = Date.now();
+    await expect(r.adapter.say(r.meeting, "hi")).rejects.toMatchObject({
+      code: "platform_unavailable",
+    });
+    expect(Date.now() - started).toBeLessThan(SAY_TIMEOUT_MS);
+  });
+
+  it("settles lines in progress as not_live when the meeting goes away", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    const first = expect(r.adapter.say(r.meeting, "one")).rejects.toMatchObject({
+      code: "not_live",
+    });
+    const queued = expect(r.adapter.say(r.meeting, "two")).rejects.toMatchObject({
+      code: "not_live",
+    });
+    await nextClip(r);
+    await r.adapter.leave(r.meeting);
+    await first;
+    await queued;
+    expect(() => r.adapter.speechReport(r.meeting, 1, "played")).toThrow();
+    const erased = await rig();
+    erased.adapter.outbox(erased.meeting, 0);
+    const gone = expect(erased.adapter.say(erased.meeting, "one")).rejects.toMatchObject({
+      code: "not_live",
+    });
+    await nextClip(erased);
+    await erased.adapter.erase(erased.meeting);
+    await gone;
+    const closed = await rig();
+    closed.adapter.outbox(closed.meeting, 0);
+    const shut = expect(closed.adapter.say(closed.meeting, "one")).rejects.toMatchObject({
+      code: "not_live",
+    });
+    await nextClip(closed);
+    await closed.adapter.close();
+    await shut;
   });
 });
 
@@ -522,6 +675,13 @@ describe("companion platform end to end", () => {
     });
   }
 
+  function report(q: Record<string, string>, method = "POST"): Promise<Response> {
+    return fetch(`${harness().q.url}/companion/speech?${new URLSearchParams(q)}`, {
+      method,
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+  }
+
   it("transcribes each channel into segments attributed to the host and the call", async () => {
     const id = await join();
     const sse = await openSse(`${harness().q.url}/events?meeting_id=${id}`);
@@ -681,6 +841,46 @@ describe("companion platform end to end", () => {
     const tail = form.subarray(riff + wavHeaderBytes + dataBytes - samplesFor(300) * 2);
     expect(tail.subarray(0, samplesFor(300) * 2).every((b) => b === 0)).toBe(true);
     sse.close();
+  });
+
+  it("speaks through the companion when joined with speech_allowed and settles on its report", async () => {
+    await harness().close();
+    const tts = new FakeTts();
+    await tts.start();
+    try {
+      h = await startHarness({ QUORUM_TRANSCRIBE_URL: stt.url, QUORUM_TTS_URL: tts.url });
+      const bad = await harness().call("meeting.join", {
+        platform: "companion",
+        display_name: "Betty",
+        speech_allowed: "yes",
+      });
+      expect(bad).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
+      const id = await join({ speech_allowed: true });
+      await outbox(id);
+      const said = harness().call("say", { meeting_id: id, text: "Hello." });
+      let clip: { id: number; text: string } | undefined;
+      for (let i = 0; i < 100 && !clip; i++) {
+        const body = (await (await outbox(id)).json()) as { speech?: { id: number; text: string } };
+        clip = body.speech;
+        if (!clip) await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(clip).toMatchObject({ id: 1, text: "Hello." });
+      expect(tts.requests[0]?.body).toMatchObject({ input: "Hello." });
+      expect((await report({ meeting_id: id, id: "1", status: "played" }, "GET")).status).toBe(405);
+      expect((await report({ meeting_id: id, id: "x", status: "played" })).status).toBe(400);
+      expect((await report({ meeting_id: id, id: "1", status: "maybe" })).status).toBe(400);
+      const missing = await report({ meeting_id: "m_missing", id: "1", status: "played" });
+      expect(missing.status).toBe(404);
+      const stale = await report({ meeting_id: id, id: "7", status: "played" });
+      expect(await stale.json()).toEqual({ id: 7, accepted: false });
+      const ok = await report({ meeting_id: id, id: "1", status: "played" });
+      expect(await ok.json()).toEqual({ id: 1, accepted: true });
+      expect(await said).toMatchObject({ ok: true, queued: true, duration_ms: 0 });
+      await harness().call("meeting.leave", { meeting_id: id });
+      expect((await report({ meeting_id: id, id: "1", status: "played" })).status).toBe(409);
+    } finally {
+      await tts.stop();
+    }
   });
 
   it("answers platform_unavailable without a transcription service", async () => {

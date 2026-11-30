@@ -6,7 +6,8 @@ import type {
   SayOutcome,
 } from "../adapter.js";
 import type { Config } from "../config.js";
-import { encodeWav } from "../audio.js";
+import { encodeWav, TTS_SAMPLE_RATE } from "../audio.js";
+import type { TtsClient } from "../discord/tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
@@ -44,6 +45,13 @@ import {
  * marks one tone pending and the next outbox fetch carries `tone:true` once. It is only asked for
  * while the companion is fetching its outbox (connected), and a tone left unfetched past
  * QUORUM_COMPANION_TONE_TTL_MS is dropped, so a late chime never plays.
+ *
+ * Spoken replies (say) only for a meeting joined with speech_allowed: the line is synthesized by
+ * the shared TTS service and the next outbox fetch carries it as `speech` (a base64 WAV clip),
+ * once. say settles only when the companion reports the clip played (POST /companion/speech);
+ * a clip not fetched within QUORUM_COMPANION_CONNECTED_MS answers platform_unavailable, one not
+ * reported within QUORUM_SAY_CONFIRM_TIMEOUT_MS answers upstream_error. Lines of one meeting are
+ * handed over one at a time. Quorum never speaks on its own: only say puts a clip in the outbox.
  */
 
 export const COMPANION_CHANNELS = ["call", "mic"] as const;
@@ -73,12 +81,36 @@ export interface OutboxLine {
   at: string;
 }
 
+/** A spoken line for the companion to play: `audio` is a base64 24 kHz mono 16-bit WAV file. */
+export interface OutboxSpeech {
+  id: number;
+  text: string;
+  audio: string;
+  duration_ms: number;
+}
+
 /** GET /companion/outbox. */
 export interface CompanionOutbox {
   lines: OutboxLine[];
   next_seq: number;
   /** Play the listening tone now (once per tone asked for). */
   tone: boolean;
+  /** Play this line now; present once per say, only on meetings joined with speech allowed. */
+  speech?: OutboxSpeech;
+}
+
+/** What the companion reports about a spoken clip (POST /companion/speech). */
+export type SpeechStatus = "played" | "failed";
+
+export function isSpeechStatus(v: string | null | undefined): v is SpeechStatus {
+  return v === "played" || v === "failed";
+}
+
+/** A clip handed to the companion that has not settled yet. */
+interface PendingSpeech {
+  clip: OutboxSpeech;
+  fetched: boolean;
+  settle: (err?: QuorumError) => void;
 }
 
 /** An utterance transcribed ahead of its end; `text` is undefined when the request failed. */
@@ -134,12 +166,22 @@ interface Live {
   toneAt: number | undefined;
   /** Transcriptions run one after another so segments stay in spoken order. */
   chain: Promise<void>;
+  /** Joined with speech_allowed: say hands lines to the companion to play. */
+  speechAllowed: boolean;
+  /** Last spoken clip id handed out. */
+  speechSeq: number;
+  /** The clip the companion is to fetch or play (one at a time). */
+  speech: PendingSpeech | undefined;
+  /** say calls run one after another so lines never play over each other. */
+  sayChain: Promise<unknown>;
 }
 
 export interface CompanionAdapterOptions {
   config: Config;
   log: Logger;
   transcriber: Transcriber | undefined;
+  /** Present when QUORUM_TTS_URL is set: meetings joined with speech_allowed can speak. */
+  tts?: TtsClient | undefined;
   /** Wall clock in ms; tests replace it. */
   now?: () => number;
 }
@@ -195,6 +237,10 @@ export class CompanionAdapter implements PlatformAdapter {
       polledAt: undefined,
       toneAt: undefined,
       chain: Promise.resolve(),
+      speechAllowed: args.speechAllowed === true,
+      speechSeq: 0,
+      speech: undefined,
+      sayChain: Promise.resolve(),
     });
     meeting.setState("live");
   }
@@ -427,7 +473,47 @@ export class CompanionAdapter implements PlatformAdapter {
     if (last && last.seq > live.readSeq) {
       live.readSeq = last.seq;
     }
-    return { lines, next_seq: last ? last.seq : Math.max(after, 0), tone };
+    const out: CompanionOutbox = { lines, next_seq: last ? last.seq : Math.max(after, 0), tone };
+    const speech = live.speech;
+    if (speech && !speech.fetched) {
+      speech.fetched = true;
+      out.speech = speech.clip;
+    }
+    return out;
+  }
+
+  /**
+   * The companion's report on clip `id`: `played` settles its say, `failed` makes it answer
+   * platform_unavailable. Returns false for an id that is not the clip in progress (already
+   * settled, timed out, or never fetched).
+   */
+  speechReport(meeting: Meeting, id: number, status: SpeechStatus, reason?: string): boolean {
+    const live = this.live.get(meeting.id);
+    if (!live) {
+      throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
+    }
+    const speech = live.speech;
+    if (!speech || !speech.fetched || speech.clip.id !== id) {
+      return false;
+    }
+    speech.settle(
+      status === "played"
+        ? undefined
+        : new QuorumError("platform_unavailable", `the line was not spoken: ${reason || "failed"}`),
+    );
+    return true;
+  }
+
+  /** Whether the companion fetched its outbox within QUORUM_COMPANION_CONNECTED_MS. */
+  private companionConnected(live: Live, now: number): boolean {
+    return (
+      live.polledAt !== undefined && now - live.polledAt <= this.opts.config.companionConnectedMs
+    );
+  }
+
+  /** Settles a clip still in progress when the meeting goes away. */
+  private dropSpeech(live: Live): void {
+    live.speech?.settle(new QuorumError("not_live", "the meeting ended before the line played"));
   }
 
   /** Whether a pending tone is still worth playing. */
@@ -438,8 +524,8 @@ export class CompanionAdapter implements PlatformAdapter {
   /**
    * Asks the companion to play the listening tone. Played (true) only while the companion is
    * connected, i.e. it fetched its outbox within QUORUM_COMPANION_CONNECTED_MS; dropped (false)
-   * when it is not, or when a tone is already waiting to be fetched. The companion never speaks,
-   * so no line can be in progress. Never waits and never throws.
+   * when it is not, when a tone is already waiting to be fetched, or while a spoken line is in
+   * progress. Never waits and never throws.
    */
   async tone(meeting: Meeting): Promise<boolean> {
     const live = this.live.get(meeting.id);
@@ -447,9 +533,7 @@ export class CompanionAdapter implements PlatformAdapter {
       return false;
     }
     const now = this.now();
-    const connected =
-      live.polledAt !== undefined && now - live.polledAt <= this.opts.config.companionConnectedMs;
-    if (!connected) {
+    if (!this.companionConnected(live, now) || live.speech) {
       return false;
     }
     if (this.toneFresh(live, now)) {
@@ -469,6 +553,7 @@ export class CompanionAdapter implements PlatformAdapter {
         }
       }
       await live.chain;
+      this.dropSpeech(live);
       this.live.delete(meeting.id);
     }
     meeting.setState("ended", "left");
@@ -504,18 +589,116 @@ export class CompanionAdapter implements PlatformAdapter {
     return "confirmed";
   }
 
-  async say(): Promise<SayOutcome> {
-    throw new QuorumError(
-      "platform_unavailable",
-      "companion meetings cannot speak yet; replies stay in the companion window",
-    );
+  /**
+   * Speaks a line through the companion, only for a meeting joined with speech_allowed (else
+   * platform_unavailable, as before). Lines run one after another; each resolves once the
+   * companion reports its clip played.
+   */
+  async say(meeting: Meeting, text: string): Promise<SayOutcome> {
+    const live = this.liveFor(meeting);
+    if (!live.speechAllowed) {
+      throw new QuorumError(
+        "platform_unavailable",
+        "the meeting was joined without speech_allowed; replies stay in the companion window",
+      );
+    }
+    const tts = this.opts.tts;
+    if (!tts) {
+      throw new QuorumError(
+        "platform_unavailable",
+        "QUORUM_TTS_URL is not set, so companion meetings cannot speak",
+      );
+    }
+    const turn = live.sayChain.then(() => this.speak(meeting, live, tts, text));
+    live.sayChain = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async speak(
+    meeting: Meeting,
+    live: Live,
+    tts: TtsClient,
+    text: string,
+  ): Promise<SayOutcome> {
+    if (this.live.get(meeting.id) !== live) {
+      throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
+    }
+    if (!this.companionConnected(live, this.now())) {
+      throw new QuorumError(
+        "platform_unavailable",
+        "the companion is not fetching its outbox, so nobody would hear the line",
+      );
+    }
+    const { config } = this.opts;
+    const startedAt = Date.now();
+    const pcm = await tts.synthesize(text, meeting.voiceId ?? config.ttsVoice);
+    const synthMs = Date.now() - startedAt;
+    if (this.live.get(meeting.id) !== live) {
+      throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
+    }
+    const samples = new Int16Array(Math.floor(pcm.length / BYTES_PER_SAMPLE));
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] = pcm.readInt16LE(i * BYTES_PER_SAMPLE);
+    }
+    const durationMs = Math.round((samples.length / TTS_SAMPLE_RATE) * MS_PER_S);
+    live.speechSeq += 1;
+    const clip: OutboxSpeech = {
+      id: live.speechSeq,
+      text,
+      audio: encodeWav(samples, TTS_SAMPLE_RATE).toString("base64"),
+      duration_ms: durationMs,
+    };
+    return new Promise<SayOutcome>((resolve, reject) => {
+      const pending: PendingSpeech = {
+        clip,
+        fetched: false,
+        settle: (err) => {
+          clearTimeout(fetchTimer);
+          clearTimeout(playTimer);
+          if (live.speech === pending) {
+            live.speech = undefined;
+          }
+          if (err) {
+            reject(err);
+          } else {
+            resolve({ durationMs, synthMs });
+          }
+        },
+      };
+      const fetchTimer = setTimeout(() => {
+        if (!pending.fetched) {
+          pending.settle(
+            new QuorumError(
+              "platform_unavailable",
+              `the companion did not fetch the line within ${config.companionConnectedMs} ms`,
+            ),
+          );
+        }
+      }, config.companionConnectedMs);
+      const playTimer = setTimeout(() => {
+        pending.settle(
+          new QuorumError(
+            "upstream_error",
+            `the companion did not report the line played within ${config.sayConfirmTimeoutMs} ms`,
+          ),
+        );
+      }, config.sayConfirmTimeoutMs);
+      live.speech = pending;
+    });
   }
 
   async erase(meeting: Meeting): Promise<void> {
+    const live = this.live.get(meeting.id);
+    if (live) {
+      this.dropSpeech(live);
+    }
     this.live.delete(meeting.id);
   }
 
   async close(): Promise<void> {
+    for (const live of this.live.values()) {
+      this.dropSpeech(live);
+    }
     this.live.clear();
   }
 }

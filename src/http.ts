@@ -1,7 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { ChunkGapError, isCompanionChannel, type CompanionAdapter } from "./companion/adapter.js";
+import {
+  ChunkGapError,
+  isCompanionChannel,
+  isSpeechStatus,
+  type CompanionAdapter,
+} from "./companion/adapter.js";
 import type { Config } from "./config.js";
 import { QuorumError } from "./errors.js";
 import type { Logger } from "./log.js";
@@ -15,7 +20,7 @@ import { CONTRACT_VERSION, VERSION } from "./version.js";
  * The loopback HTTP surface: `GET /healthz` (no auth), `POST /mcp` (MCP streamable HTTP,
  * stateless, JSON responses), `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus
  * text), and the companion platform's
- * `POST /companion/audio` and `GET /companion/outbox`. Everything except /healthz needs
+ * `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`. Everything except /healthz needs
  * `Authorization: Bearer <token>`.
  */
 
@@ -29,6 +34,8 @@ const HTTP_TOO_LARGE = 413;
 const HTTP_INTERNAL = 500;
 const MS_PER_S = 1000;
 const SSE_RETRY_MS = 2000;
+/** Longest `reason` kept from a companion speech report. */
+const SPEECH_REASON_MAX_CHARS = 200;
 
 function digest(s: string): Buffer {
   return createHash("sha256").update(s).digest();
@@ -298,6 +305,40 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
   }
 
+  /** The companion reports a spoken clip: ?id=N&status=played|failed[&reason=...]. */
+  function handleCompanionSpeech(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    adapter: CompanionAdapter,
+  ): void {
+    if (req.method !== "POST") {
+      sendJson(res, HTTP_METHOD_NOT_ALLOWED, { error: "POST only" }, { Allow: "POST" });
+      return;
+    }
+    const id = nonNegativeInt(url.searchParams.get("id"));
+    if (id === undefined) {
+      sendJson(res, HTTP_BAD_REQUEST, { error: "id must be a non-negative integer" });
+      return;
+    }
+    const status = url.searchParams.get("status");
+    if (!isSpeechStatus(status)) {
+      sendJson(res, HTTP_BAD_REQUEST, { error: "status must be played or failed" });
+      return;
+    }
+    const reason = (url.searchParams.get("reason") ?? "").slice(0, SPEECH_REASON_MAX_CHARS);
+    const meeting = companionMeeting(res, url);
+    if (!meeting) {
+      return;
+    }
+    try {
+      const accepted = adapter.speechReport(meeting, id, status, reason);
+      sendJson(res, HTTP_OK, { id, accepted });
+    } catch (err) {
+      companionError(res, err);
+    }
+  }
+
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://quorum.local");
     if (url.pathname === "/healthz") {
@@ -342,6 +383,10 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
     if (companion && url.pathname === "/companion/outbox") {
       handleCompanionOutbox(req, res, url, companion);
+      return;
+    }
+    if (companion && url.pathname === "/companion/speech") {
+      handleCompanionSpeech(req, res, url, companion);
       return;
     }
     sendJson(res, HTTP_NOT_FOUND, { error: "not found" });
