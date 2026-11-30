@@ -6,7 +6,7 @@ import {
   fadeEdges,
   splitSentences,
 } from "../src/discord/speech.js";
-import type { TtsClient } from "../src/discord/tts.js";
+import type { TtsClient } from "../src/tts.js";
 import { pcm24 } from "./helpers/fakeDiscord.js";
 
 const TTS_RATE = 24_000;

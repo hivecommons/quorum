@@ -7,7 +7,7 @@ import {
 } from "../src/companion/adapter.js";
 import { FRAME_SAMPLES, rms, Segmenter } from "../src/companion/segmenter.js";
 import { loadConfig } from "../src/config.js";
-import type { TtsClient } from "../src/discord/tts.js";
+import type { TtsClient } from "../src/tts.js";
 import type { Transcriber, TranscribeOptions } from "../src/transcribe.js";
 import { silentLogger, type Logger } from "../src/log.js";
 import { Meeting, type QuorumEvent } from "../src/meeting.js";

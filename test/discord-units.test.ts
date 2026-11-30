@@ -25,7 +25,7 @@ import {
   Transcriber,
   transcriptionsUrl,
 } from "../src/transcribe.js";
-import { TtsClient, speechUrl } from "../src/discord/tts.js";
+import { TtsClient, speechUrl } from "../src/tts.js";
 import { FakeTts, pcm24, pcm48 } from "./helpers/fakeDiscord.js";
 
 function stereo(buf: Buffer): [number, number][] {

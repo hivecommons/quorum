@@ -21,4 +21,21 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
     },
   },
+  // Platform adapters must not import each other: code two adapters share lives in src/ (#65, #79).
+  ...["companion", "discord", "vexa"].map((adapter) => ({
+    files: [`src/${adapter}/**/*.ts`],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: ["companion", "discord", "vexa"]
+            .filter((other) => other !== adapter)
+            .map((other) => ({
+              group: [`../${other}/*`],
+              message: `src/${adapter} must not import from src/${other}; move shared code to src/.`,
+            })),
+        },
+      ],
+    },
+  })),
 );

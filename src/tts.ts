@@ -1,5 +1,5 @@
-import { QuorumError } from "../errors.js";
-import { timedUpstream, type Metrics } from "../metrics.js";
+import { QuorumError } from "./errors.js";
+import { timedUpstream, type Metrics } from "./metrics.js";
 
 /**
  * Client for the shared Kokoro TTS service: OpenAI-compatible `POST /v1/audio/speech` with

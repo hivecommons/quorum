@@ -7,7 +7,7 @@ import type {
 } from "../adapter.js";
 import type { Config } from "../config.js";
 import { encodeWav, TTS_SAMPLE_RATE } from "../audio.js";
-import type { TtsClient } from "../discord/tts.js";
+import type { TtsClient } from "../tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";

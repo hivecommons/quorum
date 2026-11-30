@@ -2,7 +2,7 @@ import { readSecretFile, type Config } from "../config.js";
 import { Transcriber } from "../transcribe.js";
 import type { Logger } from "../log.js";
 import type { Metrics } from "../metrics.js";
-import { TtsClient } from "../discord/tts.js";
+import { TtsClient } from "../tts.js";
 import { CompanionAdapter } from "./adapter.js";
 
 /**

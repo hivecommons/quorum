@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { TtsClient } from "./tts.js";
+import type { TtsClient } from "../tts.js";
 
 /**
  * Speech synthesis for `say`, built so the first sound comes quickly:
