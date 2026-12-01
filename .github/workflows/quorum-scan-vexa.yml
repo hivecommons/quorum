@@ -4,7 +4,11 @@
 # .github/workflows/ there, so upstream's workflows were removed. This quorum-owned workflow
 # scans the fork's default branch from here instead. Public repo, built-in token only; no secrets.
 # OSV-Scanner reads the lockfiles (pnpm-lock.yaml, Python requirements, etc.) and honours the
-# fork's own osv-scanner.toml for reviewed ignores. Any unignored vulnerability fails the run
+# fork's own reviewed ignores: for each lockfile it applies the osv-scanner.toml in that lockfile's
+# directory (vexa/osv-scanner.toml for the root pnpm-lock.yaml, plus the allow files vexa keeps
+# beside its other lockfiles, see vexa security/known-advisories.md). Parent directories are not
+# consulted, and no --config is passed because it would override every per-directory file.
+# Any unignored vulnerability fails the run
 # (OSV-Scanner has no severity threshold), so the failed scheduled run is the alert.
 name: quorum-scan-vexa
 
@@ -40,5 +44,4 @@ jobs:
         with:
           scan-args: |-
             --recursive
-            --config=vexa/osv-scanner.toml
             ./vexa
