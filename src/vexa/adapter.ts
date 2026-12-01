@@ -150,9 +150,11 @@ function durationOf(v: unknown): number | undefined {
 }
 
 /**
- * The reserved line the bot plays as its listening tone instead of synthesizing it (the same
- * constant is in the bot's listening-tone.ts). It rides the existing speak route, so no contract
- * changes; it is never a word a person would have said to be spoken.
+ * The reserved line the bot plays as its listening tone instead of synthesizing it. The bot's
+ * trigger is BOT_LISTENING_TONE_TRIGGER (hivecommons/vexa listening-tone.ts, default
+ * "[[listening-tone]]"); deploy/hive-oke/values.yaml sets runtime.listeningToneTrigger to this
+ * exact line, and test/deploy-pins.test.ts keeps the two equal. It rides the existing speak
+ * route, so no contract changes; it is never a word a person would have said to be spoken.
  */
 export const LISTENING_TONE_TEXT = "[[hive:listening-tone]]";
 
