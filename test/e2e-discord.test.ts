@@ -26,6 +26,7 @@ import {
   openSse,
   startHarness,
   tempDir,
+  TOKEN,
   until,
   writeSecret,
   type Harness,
@@ -172,6 +173,11 @@ describe("Discord voice", () => {
     await until(() => stt.bodies.length === 3);
     await new Promise((r) => setTimeout(r, 50));
     expect((await H().call("transcript.read", { meeting_id: id })).segments).toHaveLength(1);
+    // The failed segment is counted as lost speech; the blank answer is not a drop.
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="discord"} 1');
   });
 
   it("prompts Whisper with the bot's name and retries a busy service before keeping the segment", async () => {

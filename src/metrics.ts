@@ -7,6 +7,8 @@
 export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
 export type AdapterName = "discord" | "vexa" | "companion";
+/** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
+export type TranscribingAdapter = "discord" | "companion";
 
 /** Seconds; spans a cached local call to a transcription request that runs into its timeout. */
 export const DURATION_BUCKETS = [
@@ -122,6 +124,10 @@ export class Metrics {
     "quorum_upstream_duration_seconds",
     "Upstream request duration by service.",
   );
+  private readonly segmentsDropped = new CounterFamily(
+    "quorum_transcript_segments_dropped_total",
+    "Speech segments lost from the transcript because transcription failed after every retry.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -135,6 +141,11 @@ export class Metrics {
     this.upstreamDuration.observe({ service }, durationMs / MS_PER_S);
   }
 
+  /** A segment of speech that never reaches the transcript: every transcription try failed. */
+  segmentDropped(adapter: TranscribingAdapter): void {
+    this.segmentsDropped.inc({ adapter });
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -146,6 +157,7 @@ export class Metrics {
       ...this.toolDuration.render(),
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
+      ...this.segmentsDropped.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

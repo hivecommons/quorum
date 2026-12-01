@@ -41,11 +41,24 @@ describe("Metrics", () => {
     expect(DURATION_BUCKETS.length).toBeGreaterThan(0);
   });
 
+  it("counts dropped transcript segments per transcribing adapter", () => {
+    const m = new Metrics();
+    m.segmentDropped("discord");
+    m.segmentDropped("discord");
+    m.segmentDropped("companion");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
+    expect(text).toContain('quorum_transcript_segments_dropped_total{adapter="discord"} 2');
+    expect(text).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 1');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
     expect(text).toContain("# TYPE quorum_adapter_connected gauge");
     expect(text).not.toContain("quorum_adapter_connected{");
+    expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
+    expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

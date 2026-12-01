@@ -11,6 +11,7 @@ import type { TtsClient } from "../tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
+import type { Metrics } from "../metrics.js";
 import type { Meeting, Person } from "../meeting.js";
 import {
   COMPANION_SAMPLE_RATE,
@@ -180,6 +181,7 @@ export interface CompanionAdapterOptions {
   config: Config;
   log: Logger;
   transcriber: Transcriber | undefined;
+  metrics?: Metrics | undefined;
   /** Present when QUORUM_TTS_URL is set: meetings joined with speech_allowed can speak. */
   tts?: TtsClient | undefined;
   /** Wall clock in ms; tests replace it. */
@@ -428,6 +430,7 @@ export class CompanionAdapter implements PlatformAdapter {
         this.opts.log.warn("companion: transcription failed; segment dropped", {
           error: String(err),
         });
+        this.opts.metrics?.segmentDropped("companion");
         return;
       }
       sttMs = this.now() - sentAt;

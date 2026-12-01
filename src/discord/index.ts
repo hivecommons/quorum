@@ -55,7 +55,15 @@ export function discordAdapters(
           ...(metrics ? { metrics } : {}),
         })
       : undefined;
-    const adapter = new DiscordAdapter({ runtime, registry, log, config, transcriber, tts });
+    const adapter = new DiscordAdapter({
+      runtime,
+      registry,
+      log,
+      config,
+      transcriber,
+      tts,
+      ...(metrics ? { metrics } : {}),
+    });
     adapter.start(token).catch((err: unknown) => {
       log.error("discord login failed; Discord tools answer platform_unavailable", {
         error: (err as Error).message,

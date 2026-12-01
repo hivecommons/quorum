@@ -40,5 +40,5 @@ export function companionAdapter(config: Config, log: Logger, metrics?: Metrics)
         ...(metrics ? { metrics } : {}),
       })
     : undefined;
-  return new CompanionAdapter({ config, log, transcriber, tts });
+  return new CompanionAdapter({ config, log, transcriber, tts, ...(metrics ? { metrics } : {}) });
 }

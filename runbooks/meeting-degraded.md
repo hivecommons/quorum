@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -30,7 +30,8 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                  | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising       | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
+| `quorum_transcript_segments_dropped_total` rising                             | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising        | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                               | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above      | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
@@ -49,7 +50,12 @@ If a scraper is added later, these expressions are the user-impact alerts:
 quorum_adapter_connected{adapter!="companion"} == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
+sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 ```
+
+The upstream error ratio counts every retry, so it can rise while each segment
+still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
+is speech that is actually lost.
 
 ## Vexa
 
@@ -81,8 +87,9 @@ Logs: `discord: transcription failed; segment dropped`,
 `companion: transcription failed; segment dropped`.
 
 Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
-or no answer before it is dropped, so a dropped segment means the service was
-unavailable for several seconds. Speech in that window is lost; it is not
+or no answer before it is dropped and counted in
+`quorum_transcript_segments_dropped_total`, so a dropped segment means the
+service was unavailable for several seconds. Speech in that window is lost; it is not
 replayed later.
 
 1. On hive-oke the realtime tier is Service `vexa-transcription:8000`

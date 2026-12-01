@@ -735,6 +735,10 @@ describe("companion platform end to end", () => {
     const segs = sse.events.filter((e) => e.type === "segment");
     expect(segs).toHaveLength(1);
     expect(segs[0]).toMatchObject({ speaker: { name: DEFAULT_HOST_NAME }, text: "second try" });
+    const metrics = await (
+      await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 1');
     sse.close();
   });
 

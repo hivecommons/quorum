@@ -2,6 +2,7 @@ import type { ChatDelivery, JoinArgs, PlatformAdapter, SayOutcome } from "../ada
 import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
+import type { Metrics } from "../metrics.js";
 import { Meeting, type Person, type Registry } from "../meeting.js";
 import { Readable } from "node:stream";
 import {
@@ -108,6 +109,7 @@ export interface DiscordAdapterOptions {
   config: Config;
   transcriber: Transcriber | undefined;
   tts?: TtsClient | undefined;
+  metrics?: Metrics | undefined;
   now?: () => number;
 }
 
@@ -559,6 +561,7 @@ export class DiscordAdapter implements PlatformAdapter {
       });
     } catch (err) {
       this.opts.log.warn("discord: transcription failed; segment dropped", { error: String(err) });
+      this.opts.metrics?.segmentDropped("discord");
       return;
     }
     if (meeting.terminal && !this.opts.registry.get(meeting.id)) {
