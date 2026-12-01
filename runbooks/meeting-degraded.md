@@ -35,15 +35,18 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 | `quorum_adapter_connected{adapter="discord"} 0`                               | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above      | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 
-An adapter that is not configured has no series at all; a missing series is a
-configuration question, not an outage. `quorum_adapter_connected{adapter="companion"}`
-only says `QUORUM_TRANSCRIBE_URL` is set, so for the companion use the
-`transcribe` and `tts` counters instead.
+The `vexa` and `discord` series exist only when that adapter is configured; a
+missing series is a configuration question, not an outage. The companion series
+is always exported: `quorum_adapter_connected{adapter="companion"}` is 1 when
+`QUORUM_TRANSCRIBE_URL` is set and 0 when it is not, so on a deployment without
+the companion it reads 0 permanently. It never reflects the transcription
+service's health; for the companion use the `transcribe` and `tts` counters
+instead.
 
 If a scraper is added later, these expressions are the user-impact alerts:
 
 ```promql
-quorum_adapter_connected == 0
+quorum_adapter_connected{adapter!="companion"} == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 ```
