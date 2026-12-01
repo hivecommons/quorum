@@ -5,7 +5,7 @@ import { LISTENING_TONE_TEXT } from "../src/vexa/adapter.js";
 const SHORT_SHA_CHARS = 7;
 /** values.yaml: mcp, gateway, admin-api, meeting-api, runtime, bot, agent-api, agent-worker. */
 const VALUES_VEXA_IMAGES = 8;
-/** transcription.yaml: the realtime, batch and warm-up containers. */
+/** transcription.yaml: the batch server, and the realtime fetch-model init and server. */
 const TRANSCRIPTION_VEXA_IMAGES = 3;
 
 function deployFile(name: string): string {
