@@ -1,0 +1,138 @@
+# Runbook: meeting participation degraded while /healthz is green
+
+`GET /healthz` only proves the quorum process is listening. It does not check
+Vexa, Discord, the transcription service or the TTS service, so every failure
+below leaves it answering `{"ok":true,...}` while people in a meeting lose the
+transcript, the chat or the bot's voice. `GET /metrics` is where these show up.
+
+## Who is affected
+
+Anyone in a meeting quorum has joined. Hive keeps running, but Spektacular and
+the research agents stop hearing the meeting, or the bot stops speaking or
+posting. Treat it as user-impacting while a meeting is live.
+
+## Read the signals
+
+Metrics need the same bearer as `/mcp`. On the host that runs quorum, the token
+is in the file named by the process's `QUORUM_TOKEN_FILE`:
+
+```sh
+curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|tool_calls_total)'
+```
+
+Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
+when quorum restarts, so compare two reads a minute apart rather than one
+absolute value. Logs are JSON lines on stderr; every failed tool call logs
+`tool call failed` with `tool` and `error_code`.
+
+| Signal                                                                        | What people see                                                          | Go to                           |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                  | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising       | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising        | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
+| `quorum_adapter_connected{adapter="discord"} 0`                               | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above      | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+
+An adapter that is not configured has no series at all; a missing series is a
+configuration question, not an outage. `quorum_adapter_connected{adapter="companion"}`
+only says `QUORUM_TRANSCRIBE_URL` is set, so for the companion use the
+`transcribe` and `tts` counters instead.
+
+If a scraper is added later, these expressions are the user-impact alerts:
+
+```promql
+quorum_adapter_connected == 0
+sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
+  / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
+```
+
+## Vexa
+
+Logs: `vexa ws closed`, `vexa ws error`, `vexa ws: no pong, reconnecting`,
+`vexa ws: no API key, retrying`.
+
+1. Quorum reconnects the websocket on its own with jittered backoff up to
+   `QUORUM_VEXA_WS_BACKOFF_MAX_MS` (30 s). A gauge that is 0 for longer than
+   that is not a blip.
+2. `vexa ws: no API key, retrying` means the file at `QUORUM_VEXA_API_KEY_FILE`
+   is missing or empty. Hive writes it from its keystore; fix it there. Quorum
+   reads the file on use, so no restart is needed.
+3. For the hive-oke deployment, check the shared service in namespace
+   `meetings`:
+   ```sh
+   kubectl --context hive-oke -n meetings get pods
+   bash deploy/hive-oke/smoke.sh
+   ```
+   `smoke.sh` checks the gateway, `/ws`, chat and speak routes with the tenant
+   key and cleans up after itself. Fix what it reports in the Vexa deployment
+   (see [deploy/hive-oke/README.md](../deploy/hive-oke/README.md)).
+4. Running bots survive a quorum restart: a restarted quorum asked to join the
+   same meeting adopts the bot. Restarting quorum is safe if the websocket will
+   not come back, but it will not fix a gateway that is down.
+
+## Transcription
+
+Logs: `discord: transcription failed; segment dropped`,
+`companion: transcription failed; segment dropped`.
+
+Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
+or no answer before it is dropped, so a dropped segment means the service was
+unavailable for several seconds. Speech in that window is lost; it is not
+replayed later.
+
+1. On hive-oke the realtime tier is Service `vexa-transcription:8000`
+   (Deployment `vexa-transcription-rt`, 2 replicas):
+   ```sh
+   kubectl --context hive-oke -n meetings get deploy vexa-transcription-rt
+   kubectl --context hive-oke -n meetings get pods -l app.kubernetes.io/name=vexa-transcription-rt
+   ```
+   Restarts with probe failures point at CPU saturation: a busy worker answers
+   `/health` late (the deployment README explains the 5 s probe timeout).
+2. 401 or 403 answers mean the token in `QUORUM_TRANSCRIBE_TOKEN_FILE` no
+   longer matches the service; quorum reads the file on use.
+3. Long `stt_ms` in the `companion: segment timing` lines with no errors is
+   slowness, not an outage: check the replicas' CPU before anything else.
+
+## TTS
+
+Logs: `discord: a sentence could not be synthesized; skipped`,
+`discord: speech playback failed`.
+
+1. On hive-oke the service is `vexa-tts:8880`:
+   ```sh
+   kubectl --context hive-oke -n meetings get pods -l app.kubernetes.io/name=vexa-tts
+   ```
+   `smoke.sh` also makes a direct TTS call with the token and without it.
+2. A `say` that fails is not spoken, so hive's spoken-else-chat fallback posts
+   the line in the meeting chat instead; tell the people in the meeting the bot
+   will type rather than speak until TTS is back.
+
+## Discord
+
+Logs: `discord login failed; Discord tools answer platform_unavailable`,
+`discord disabled`, `discord: cannot join voice channel`.
+
+1. A failed login is almost always the token in `QUORUM_DISCORD_TOKEN_FILE`
+   (revoked, rotated, or the file is empty). Discord login only happens at
+   start, so after fixing the token restart quorum (hive supervises and restarts
+   it).
+2. `cannot join voice channel` for one guild while others work is a permission
+   on that channel, not an outage.
+3. Missing typed `chat` events with voice working is the MessageContent intent
+   (see [docs/contract.md](../docs/contract.md#process-model)), not a failure.
+
+## Tool errors
+
+Group the `tool call failed` lines by `error_code`. `blocked`, `lobby_timeout`,
+`not_live`, `invalid_argument` and `not_found` are answers about one meeting or
+one request, not a service problem. `rate_limited` and `upstream_error` across
+many meetings point back to the sections above. If the errors started with a
+new quorum version, follow [release-rollback.md](release-rollback.md).
+
+## After
+
+- Confirm the gauges are back to 1 and the error counters have stopped rising
+  across two reads, then check a live meeting's transcript is moving again.
+- Record the cause and what was done in the issue that tracked the incident.
