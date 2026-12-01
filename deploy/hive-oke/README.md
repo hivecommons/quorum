@@ -21,7 +21,7 @@ Quorum (RFC #1) uses one shared Vexa control plane per cluster. On hive-oke it r
 
 ## Versions (all pinned by tag and digest)
 
-Everything Vexa comes from one commit of hivecommons/vexa `main`: e5f25d2bbaecdf495f6db7f00ea5fc96c55e615e (chart 0.13.4).
+Everything Vexa comes from one commit of hivecommons/vexa `main`: 7bc4d372c10d84baf7ac894c1fc22f634cf44912 (chart 0.13.4).
 It is upstream Vexa `main` plus our patches (hivecommons/vexa#2 Teams chat-write, #3 speak route, #7 Teams
 per-track capture, #8 Google Meet end of turn, #9 cached and prewarmed short TTS lines, #20 and #38
 the listening tone and its configurable trigger).
@@ -37,15 +37,15 @@ are on upstream `main`, and upstream publishes control-plane images only for rel
 
 | Component                                | Image                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| Chart                                    | `deploy/helm/charts/vexa` at hivecommons/vexa e5f25d2 (chart 0.13.4)             |
-| gateway                                  | `ghcr.io/hivecommons/vexa-gateway:main-e5f25d2-quorum`                           |
-| admin-api                                | `ghcr.io/hivecommons/vexa-admin-api:main-e5f25d2-quorum`                         |
-| meeting-api                              | `ghcr.io/hivecommons/vexa-meeting-api:main-e5f25d2-quorum`                       |
-| runtime                                  | `ghcr.io/hivecommons/vexa-runtime:main-e5f25d2-quorum`                           |
-| meeting bot                              | `ghcr.io/hivecommons/vexa-bot:main-e5f25d2-quorum`                               |
-| CPU transcription (hotwords, warm-up)    | `ghcr.io/hivecommons/vexa-transcription-cpu:main-e5f25d2-quorum`                 |
-| agent-api, agent-worker (pinned, unused) | `ghcr.io/hivecommons/vexa-agent-api`, `vexa-agent-worker` `:main-e5f25d2-quorum` |
-| mcp (pinned, disabled)                   | `ghcr.io/hivecommons/vexa-mcp:main-e5f25d2-quorum`                               |
+| Chart                                    | `deploy/helm/charts/vexa` at hivecommons/vexa 7bc4d37 (chart 0.13.4)             |
+| gateway                                  | `ghcr.io/hivecommons/vexa-gateway:main-7bc4d37-quorum`                           |
+| admin-api                                | `ghcr.io/hivecommons/vexa-admin-api:main-7bc4d37-quorum`                         |
+| meeting-api                              | `ghcr.io/hivecommons/vexa-meeting-api:main-7bc4d37-quorum`                       |
+| runtime                                  | `ghcr.io/hivecommons/vexa-runtime:main-7bc4d37-quorum`                           |
+| meeting bot                              | `ghcr.io/hivecommons/vexa-bot:main-7bc4d37-quorum`                               |
+| CPU transcription (hotwords, warm-up)    | `ghcr.io/hivecommons/vexa-transcription-cpu:main-7bc4d37-quorum`                 |
+| agent-api, agent-worker (pinned, unused) | `ghcr.io/hivecommons/vexa-agent-api`, `vexa-agent-worker` `:main-7bc4d37-quorum` |
+| mcp (pinned, disabled)                   | `ghcr.io/hivecommons/vexa-mcp:main-7bc4d37-quorum`                               |
 | postgres                                 | `docker.io/library/postgres:17.11-alpine`                                        |
 | redis                                    | `docker.io/valkey/valkey:8.1.11-alpine`                                          |
 | S3                                       | `docker.io/versity/versitygw:v1.10.0`                                            |
@@ -241,7 +241,7 @@ the upstream Kubernetes docs, it is minted at install time and kept in `vexa-adm
 
 ```bash
 git clone https://github.com/hivecommons/vexa.git /tmp/hivecommons-vexa
-git -C /tmp/hivecommons-vexa checkout e5f25d2bbaecdf495f6db7f00ea5fc96c55e615e   # quorum.vexaCommit in values.yaml
+git -C /tmp/hivecommons-vexa checkout 7bc4d372c10d84baf7ac894c1fc22f634cf44912   # quorum.vexaCommit in values.yaml
 KUBE_CONTEXT=hive-oke VEXA_CHART=/tmp/hivecommons-vexa/deploy/helm/charts/vexa ./install.sh
 KUBE_CONTEXT=hive-oke ./smoke.sh
 ```
