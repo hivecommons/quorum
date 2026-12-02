@@ -43,6 +43,11 @@ spec:
         app.kubernetes.io/part-of: quorum
     spec:
       automountServiceAccountToken: false
+      # The x86 E5.Flex node (betty-x86): CTranslate2's int8 kernels and Kokoro run several
+      # times faster on x86 than on the Ampere A1 nodes (measured 2026-12-02: ASR 0.45-0.49 s
+      # vs 0.8-0.9 s per clip, TTS 0.7 s vs 1-3 s per line).
+      nodeSelector:
+        kubernetes.io/arch: amd64
       containers:
         - name: transcription
           # main-a985e08-quorum (linux/amd64, linux/arm64), hivecommons/vexa a985e08 (hotwords, warm-up)
@@ -110,6 +115,11 @@ spec:
         app.kubernetes.io/part-of: quorum
     spec:
       automountServiceAccountToken: false
+      # The x86 E5.Flex node (betty-x86): CTranslate2's int8 kernels and Kokoro run several
+      # times faster on x86 than on the Ampere A1 nodes (measured 2026-12-02: ASR 0.45-0.49 s
+      # vs 0.8-0.9 s per clip, TTS 0.7 s vs 1-3 s per line).
+      nodeSelector:
+        kubernetes.io/arch: amd64
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -278,8 +288,9 @@ spec:
               drop: ["ALL"]
 ---
 # The live endpoint: every realtime consumer calls http://vexa-transcription:8000. The selector
-# names the GPU tier; the CPU vexa-transcription-rt deployment is the fallback - flip this
-# selector back to vexa-transcription-rt to use it.
+# names the CPU realtime tier (pinned to amd64 below): the merged state is what runs today, so
+# applying these manifests is always safe. Cutover, once the betty-gpu node exists, is flipping
+# this selector to vexa-transcription-rt-gpu (a one-line edit; flip it back to fall back).
 apiVersion: v1
 kind: Service
 metadata:
@@ -291,7 +302,7 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: vexa-transcription-rt-gpu
+    app.kubernetes.io/name: vexa-transcription-rt
   ports:
     - name: http
       port: 8000

@@ -72,13 +72,13 @@ enforcing.
 - Bots: one bare Pod per meeting, created by the runtime. Each is Guaranteed at 1 CPU / 2560Mi
   (`runtime.workloadResources.meetingBot`) and pinned to `kubernetes.io/arch: arm64`.
 - Transcription, three tiers (all need `TRANSCRIPTION_SERVICE_TOKEN`):
-  - realtime GPU: `vexa-transcription:8000` (Deployment `vexa-transcription-rt-gpu`, 2 replicas
+  - realtime GPU (cutover pending the betty-gpu node): Deployment `vexa-transcription-rt-gpu`, 2 replicas
     time-slicing the betty-gpu node's A10, CUDA image with `base.en` baked in, float16, 2-4 CPU /
     4-8Gi + 1 GPU each). The bots and Quorum's Discord and companion paths call it. A 2-6 s clip
     costs tens of milliseconds on the A10 - the same clip that costs 0.8-0.9 s P50 on the CPU
     tier below - and the service's GPU-benchmarked MAX_ACTIVE_REQUESTS=20 absorbs concurrent
     meetings without the CPU tier's 503 load-shedding. `prompt` and `hotwords` work the same.
-  - realtime CPU fallback: Deployment `vexa-transcription-rt` (2 replicas spread across nodes,
+  - realtime CPU, selected by the Service today: Deployment `vexa-transcription-rt` (2 replicas on the x86 node,
     model `base.en`, beam 1, 4 threads, 2-4 CPU / 1-2Gi each), NOT selected by the Service while
     the GPU tier is deployed - flip the Service selector to `vexa-transcription-rt` to use it.
     In-cluster benchmark on 2-6 s spoken questions (beam 1, 4 threads,
