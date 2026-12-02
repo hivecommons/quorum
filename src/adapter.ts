@@ -17,9 +17,13 @@ export interface PlatformAdapter {
   /**
    * Speaks a line. Lines of one meeting play one after another, never over each other. Resolves
    * with the clip's real length when the platform reports it; throws when the platform reports
-   * the line could not be spoken (for example a muted microphone).
+   * the line could not be spoken (for example a muted microphone). With `confirm: false` it
+   * resolves as soon as the line is on its way - the platform accepted it for playback (Vexa),
+   * or the sentences are queued for synthesis (Discord, companion) - so a caller streaming a
+   * reply sentence by sentence never waits for speech it has already queued; playback still
+   * runs in order and meeting.leave still drains what is queued.
    */
-  say(meeting: Meeting, text: string): Promise<SayOutcome>;
+  say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome>;
   /**
    * Gets fixed lines ready to be spoken without a wait (say.prewarm). Returns how many pieces were
    * queued for synthesis; a platform that cannot prepare speech leaves this out.
@@ -48,6 +52,11 @@ export interface SayOutcome {
 }
 
 export interface ChatOptions {
+  confirm?: boolean;
+}
+
+/** Like ChatOptions: `confirm` (default true) waits for the line to be spoken. */
+export interface SayOptions {
   confirm?: boolean;
 }
 

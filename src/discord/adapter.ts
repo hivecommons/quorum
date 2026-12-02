@@ -1,4 +1,10 @@
-import type { ChatDelivery, JoinArgs, PlatformAdapter, SayOutcome } from "../adapter.js";
+import type {
+  ChatDelivery,
+  JoinArgs,
+  PlatformAdapter,
+  SayOptions,
+  SayOutcome,
+} from "../adapter.js";
 import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
@@ -642,7 +648,7 @@ export class DiscordAdapter implements PlatformAdapter {
    * the first sentence is ready, so a TTS failure on it answers upstream_error; a later sentence
    * that fails is skipped and logged. `durationMs` is given when every sentence was ready by then.
    */
-  async say(meeting: Meeting, text: string): Promise<SayOutcome> {
+  async say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome> {
     const synth = this.synth;
     if (!synth) {
       throw new QuorumError(
@@ -691,6 +697,12 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     this.cutTone(live);
     this.drain(meeting, live);
+    if (opts?.confirm === false) {
+      // Streaming: the sentences are queued in order and synthesis runs in the background, so
+      // the caller can go on generating the next line; a synthesis failure of the first
+      // sentence is logged by the drain path instead of thrown to this caller.
+      return {};
+    }
     try {
       await clips[0];
     } catch (err) {

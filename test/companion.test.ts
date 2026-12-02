@@ -887,6 +887,35 @@ describe("companion platform end to end", () => {
     }
   });
 
+  it("resolves a confirm:false say once the clip is queued in the outbox", async () => {
+    await harness().close();
+    const tts = new FakeTts();
+    await tts.start();
+    try {
+      h = await startHarness({ QUORUM_TRANSCRIBE_URL: stt.url, QUORUM_TTS_URL: tts.url });
+      const id = await join({ speech_allowed: true });
+      await outbox(id);
+      const said = harness().call("say", { meeting_id: id, text: "Hello.", confirm: false });
+      // The answer comes once the clip is synthesized and waiting in the outbox, before the
+      // companion has reported it played.
+      expect(await said).toEqual({ ok: true, queued: true });
+      let clip: { id: number; text: string } | undefined;
+      for (let i = 0; i < 100 && !clip; i++) {
+        const body = (await (await outbox(id)).json()) as { speech?: { id: number; text: string } };
+        clip = body.speech;
+        if (!clip) await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(clip).toMatchObject({ id: 1, text: "Hello." });
+      // The played report is still what settles the chain, and still works after the early
+      // answer.
+      const ok = await report({ meeting_id: id, id: "1", status: "played" });
+      expect(await ok.json()).toEqual({ id: 1, accepted: true });
+      await harness().call("meeting.leave", { meeting_id: id });
+    } finally {
+      await tts.stop();
+    }
+  });
+
   it("answers platform_unavailable without a transcription service", async () => {
     await harness().close();
     h = await startHarness({});

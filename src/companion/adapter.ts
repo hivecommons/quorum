@@ -3,6 +3,7 @@ import type {
   ChatOptions,
   JoinArgs,
   PlatformAdapter,
+  SayOptions,
   SayOutcome,
 } from "../adapter.js";
 import type { Config } from "../config.js";
@@ -597,7 +598,7 @@ export class CompanionAdapter implements PlatformAdapter {
    * platform_unavailable, as before). Lines run one after another; each resolves once the
    * companion reports its clip played.
    */
-  async say(meeting: Meeting, text: string): Promise<SayOutcome> {
+  async say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome> {
     const live = this.liveFor(meeting);
     if (!live.speechAllowed) {
       throw new QuorumError(
@@ -612,8 +613,30 @@ export class CompanionAdapter implements PlatformAdapter {
         "QUORUM_TTS_URL is not set, so companion meetings cannot speak",
       );
     }
-    const turn = live.sayChain.then(() => this.speak(meeting, live, tts, text));
+    // With confirm:false the caller resolves once the line is synthesized and queued in the
+    // companion's outbox; the chain still settles when the companion reports it played, so
+    // ordering and leave's drain keep their meaning. A speak that fails before the queue point
+    // (synthesis error, meeting left) rejects the caller the same as it always did.
+    let queued: () => void = () => {};
+    let earlyFail: (err: unknown) => void = () => {};
+    const early =
+      opts?.confirm === false
+        ? new Promise<SayOutcome>((resolve, reject) => {
+            queued = () => resolve({});
+            earlyFail = reject;
+          })
+        : undefined;
+    const turn = live.sayChain.then(() => this.speak(meeting, live, tts, text, queued));
     live.sayChain = turn.catch(() => undefined);
+    if (early) {
+      void turn.then(
+        () => undefined,
+        (err: unknown) => {
+          earlyFail(err);
+        },
+      );
+      return early;
+    }
     return turn;
   }
 
@@ -622,6 +645,7 @@ export class CompanionAdapter implements PlatformAdapter {
     live: Live,
     tts: TtsClient,
     text: string,
+    queued?: () => void,
   ): Promise<SayOutcome> {
     if (this.live.get(meeting.id) !== live) {
       throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
@@ -687,6 +711,7 @@ export class CompanionAdapter implements PlatformAdapter {
         );
       }, config.sayConfirmTimeoutMs);
       live.speech = pending;
+      queued?.();
     });
   }
 

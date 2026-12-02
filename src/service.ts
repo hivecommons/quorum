@@ -349,8 +349,9 @@ export class Quorum {
       const args = asArgs(raw);
       const m = this.meeting(args);
       const text = boundedText(args, this.opts.config.sayMaxChars);
+      const confirm = optionalBool(args, "confirm") ?? true;
       this.requireLive(m);
-      const out = await this.adapter(m.platform).say(m, text);
+      const out = await this.adapter(m.platform).say(m, text, { confirm });
       return {
         queued: true as const,
         ...(out.durationMs === undefined ? {} : { duration_ms: out.durationMs }),

@@ -725,6 +725,44 @@ describe("chat.post and say", () => {
     ]);
   });
 
+  it("resolves a confirm:false say at first audio and keeps the queue on full playback", async () => {
+    const id = await goLive();
+    const live = h.q.quorum.registry.get(id);
+    if (live) live.voice = true;
+    let n = 0;
+    fake.on("POST", /\/speak$/, () => ({
+      status: 200,
+      body: { status: "queued", request_id: `e${++n}` },
+    }));
+    let reads = 0;
+    fake.on("GET", /\/speak\/e1$/, () => {
+      reads += 1;
+      return {
+        status: 200,
+        body: reads < 3 ? { status: "speaking" } : { status: "spoken", duration_ms: 800 },
+      };
+    });
+    fake.on("GET", /\/speak\/e2$/, { status: 200, body: { status: "spoken", duration_ms: 500 } });
+    const said = h.call("say", { meeting_id: id, text: "One moment.", confirm: false });
+    // The answer comes at the first read that shows the line speaking, before it is spoken.
+    expect(await said).toEqual({ ok: true, queued: true, first_audio_ms: expect.any(Number) });
+    expect(reads).toBe(1);
+    // Playback is still in flight: the tone stays dropped and the second line is not sent.
+    expect(await h.call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: false });
+    const posts = (): number =>
+      fake.requests.filter((r) => r.method === "POST" && r.path.endsWith("/speak")).length;
+    expect(posts()).toBe(1);
+    const second = h.call("say", { meeting_id: id, text: "Here is the answer.", confirm: false });
+    // The second line is sent only once the first was reported spoken (the queue follows full
+    // playback, not the early answer), and its own answer comes at its first read.
+    await until(() => posts() === 2);
+    expect(await second).toMatchObject({
+      ok: true,
+      queued: true,
+      first_audio_ms: expect.any(Number),
+    });
+  });
+
   it("reports first audio, synthesis time and cache use from the playback record", async () => {
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);

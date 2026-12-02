@@ -576,6 +576,20 @@ describe("Discord speech", () => {
     player().finish();
   });
 
+  it("returns a confirm:false say as soon as its sentences are queued", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 200, body: clip(1), delayMs: 150 });
+    const said = await H().call("say", { meeting_id: id, text: S1, confirm: false });
+    expect(said).toEqual({ ok: true, queued: true });
+    await until(() => tts.requests.length === 1);
+    expect(tts.requests.map((r) => r.body.input)).toEqual([S1]);
+    expect(player().played).toHaveLength(0);
+    await until(() => player().played.length === 1);
+    expect(await playedValue(0)).toBe(1);
+    player().finish();
+  });
+
   it("speaks a line sentence by sentence: the first plays while the second is still synthesized", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord();

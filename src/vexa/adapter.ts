@@ -3,6 +3,7 @@ import type {
   ChatOptions,
   JoinArgs,
   PlatformAdapter,
+  SayOptions,
   SayOutcome,
 } from "../adapter.js";
 import { DEFAULTS } from "../config.js";
@@ -366,23 +367,34 @@ export class VexaAdapter implements PlatformAdapter {
   /**
    * Speaks one line, strictly after the meeting's previous line has finished: each say waits for
    * the one before it to settle (spoken, failed, or no verdict in time) before it is sent.
+   *
+   * With `confirm: false` the caller's promise resolves at the line's first audio instead of its
+   * end, so a caller streaming a reply sentence by sentence can send the next line while this
+   * one speaks. The say queue, the in-flight count and meeting.leave's drain still follow each
+   * line's full playback in both modes.
    */
-  say(meeting: Meeting, text: string): Promise<SayOutcome> {
+  say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome> {
+    const early = opts?.confirm === false;
     const prev = this.sayQueues.get(meeting) ?? Promise.resolve();
     this.saysInFlight.set(meeting, (this.saysInFlight.get(meeting) ?? 0) + 1);
-    const run = prev.then(() => this.speakOne(meeting, text));
+    const run = prev.then(() => this.speakOne(meeting, text, early));
+    // Full playback, both modes: this is what orders the next line, gates the tone and drains.
+    const playback = run.then(
+      (line) => line.playback,
+      () => undefined,
+    );
     const settled = (): void => {
       this.saysInFlight.set(meeting, (this.saysInFlight.get(meeting) ?? 1) - 1);
     };
-    void run.then(settled, settled);
+    void playback.then(settled, settled);
     this.sayQueues.set(
       meeting,
-      run.then(
+      playback.then(
         () => undefined,
         () => undefined,
       ),
     );
-    return run;
+    return run.then((line) => line.caller);
   }
 
   /**
@@ -408,7 +420,12 @@ export class VexaAdapter implements PlatformAdapter {
     }
   }
 
-  private async speakOne(meeting: Meeting, text: string): Promise<SayOutcome> {
+  /** One line's two views: what the say caller waits for, and when playback is really over. */
+  private async speakOne(
+    meeting: Meeting,
+    text: string,
+    early: boolean,
+  ): Promise<{ caller: Promise<SayOutcome>; playback: Promise<void> }> {
     if (!meeting.voice) {
       throw new QuorumError(
         "platform_unavailable",
@@ -436,9 +453,34 @@ export class VexaAdapter implements PlatformAdapter {
     const requestId = typeof r.request_id === "string" && r.request_id ? r.request_id : undefined;
     const queuedDuration = durationOf(r.duration_ms);
     if (!requestId) {
-      return queuedDuration === undefined ? {} : { durationMs: queuedDuration };
+      const out = queuedDuration === undefined ? {} : { durationMs: queuedDuration };
+      return { caller: Promise.resolve(out), playback: Promise.resolve() };
     }
-    return this.awaitSpoken(meeting, requestId, queuedDuration, startedAt);
+    // With early, the caller's promise is settled from inside the polling loop at the line's
+    // first audio; the loop itself always runs to the line's end for the queue and the drain.
+    let earlyDone: (out: SayOutcome) => void = () => {};
+    let earlyFail: (err: unknown) => void = () => {};
+    const caller = early
+      ? new Promise<SayOutcome>((resolve, reject) => {
+          earlyDone = resolve;
+          earlyFail = reject;
+        })
+      : null;
+    const spoken = this.awaitSpoken(
+      meeting,
+      requestId,
+      queuedDuration,
+      startedAt,
+      earlyDone,
+      earlyFail,
+    );
+    return {
+      caller: caller ?? spoken,
+      playback: spoken.then(
+        () => undefined,
+        () => undefined,
+      ),
+    };
   }
 
   /**
@@ -452,6 +494,8 @@ export class VexaAdapter implements PlatformAdapter {
     requestId: string,
     queuedDuration: number | undefined,
     startedAt: number,
+    earlyDone?: (out: SayOutcome) => void,
+    earlyFail?: (err: unknown) => void,
   ): Promise<SayOutcome> {
     const fallback = queuedDuration === undefined ? {} : { durationMs: queuedDuration };
     const deadline = Date.now() + (this.opts.sayConfirmTimeoutMs ?? DEFAULTS.sayConfirmTimeoutMs);
@@ -459,6 +503,14 @@ export class VexaAdapter implements PlatformAdapter {
     // When the bot does not report first audio, the first read that shows the line `speaking`
     // (or already spoken) stands in for it, late by at most one poll.
     let seenSpeakingMs: number | undefined;
+    // With an early caller: settles it exactly once, at first audio or at the final outcome.
+    let earlySettled = false;
+    const early = (out: SayOutcome): void => {
+      if (earlyDone && !earlySettled) {
+        earlySettled = true;
+        earlyDone(out);
+      }
+    };
     for (;;) {
       let rec: SpeakRecord;
       try {
@@ -471,30 +523,50 @@ export class VexaAdapter implements PlatformAdapter {
         if (!(err instanceof VexaHttpError && err.status === VEXA_STATUS.HTTP_NOT_FOUND)) {
           this.opts.log.warn("speech playback could not be read", { error: String(err) });
         }
+        early(fallback);
         return fallback;
       }
       const duration = durationOf(rec.duration_ms) ?? queuedDuration;
       if (seenSpeakingMs === undefined && rec.status !== "queued") {
         seenSpeakingMs = Date.now() - startedAt;
+        // First audio: hand an early caller what is known, then keep watching to the end.
+        early({
+          ...(duration === undefined ? {} : { durationMs: duration }),
+          firstAudioMs: seenSpeakingMs,
+        });
       }
       if (rec.status === SPEAK_SPOKEN) {
         const firstAudioMs = durationOf(rec.first_audio_ms) ?? seenSpeakingMs;
         const synthMs = durationOf(rec.synth_ms);
-        return {
+        const out = {
           ...(duration === undefined ? {} : { durationMs: duration }),
           ...(firstAudioMs === undefined ? {} : { firstAudioMs }),
           ...(synthMs === undefined ? {} : { synthMs }),
           ...(typeof rec.cached === "boolean" ? { cached: rec.cached } : {}),
         };
+        early(out);
+        return out;
       }
       if (rec.status === SPEAK_FAILED) {
-        throw new QuorumError(
+        const err = new QuorumError(
           "platform_unavailable",
           `the line was not spoken: ${rec.reason || "unknown"}`,
         );
+        if (earlySettled) {
+          // The caller was already told the line was on its way; the queue swallows this.
+          this.opts.log.warn("a queued line failed after its first audio", {
+            error: String(err),
+          });
+        } else if (earlyFail) {
+          earlySettled = true;
+          earlyFail(err);
+        }
+        throw err;
       }
       if (!SPEAK_PENDING.has(rec.status ?? "") || Date.now() + pollMs > deadline) {
-        return duration === undefined ? {} : { durationMs: duration };
+        const out = duration === undefined ? {} : { durationMs: duration };
+        early(out);
+        return out;
       }
       await new Promise((res) => setTimeout(res, pollMs));
     }

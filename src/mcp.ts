@@ -85,10 +85,14 @@ export const TOOLS = [
       "each other. Returns {queued:true, duration_ms?, first_audio_ms?, synth_ms?, cached?}: " +
       "duration_ms is the clip's real length when the platform reports it, first_audio_ms the " +
       "time from the request to the first audio. A line the platform could not speak (for " +
-      "example a muted microphone) is platform_unavailable naming the reason.",
+      "example a muted microphone) is platform_unavailable naming the reason. Default the call " +
+      "waits until the line has been spoken; with confirm:false it returns as soon as the line " +
+      "is queued for playback, so a caller streaming a reply sentence by sentence can send the " +
+      "next line while this one is still speaking - order is kept, and meeting.leave still " +
+      "drains every queued line.",
     inputSchema: {
       type: "object",
-      properties: { meeting_id: meetingId, text: { type: "string" } },
+      properties: { meeting_id: meetingId, text: { type: "string" }, confirm: { type: "boolean" } },
       required: ["meeting_id", "text"],
     },
   },
