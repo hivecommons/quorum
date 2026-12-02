@@ -1,6 +1,16 @@
-# Self-hosted CPU text-to-speech for speaking bots: Kokoro-82M (model Apache-2.0) served by
-# Kokoro-FastAPI (github.com/remsky/Kokoro-FastAPI, Apache-2.0) v0.10.0, the upstream image
-# (manifest list with linux/amd64 and linux/arm64, model baked in). No paid or external TTS API.
+# Self-hosted text-to-speech for speaking bots: Kokoro-82M (model Apache-2.0) served by
+# Kokoro-FastAPI (github.com/remsky/Kokoro-FastAPI, Apache-2.0) v0.10.0. No paid or external
+# TTS API. Two deployments share the mappings ConfigMap:
+#
+#   GPU    Deployment vexa-tts-gpu on the meetings-gpu node (the betty-gpu OKE node pool with
+#          the Cluster Autoscaler add-on, 0-1 nodes, so the cost exists only while it is up).
+#          A sentence that costs 1-3 s of CPU synthesis is well under half a second on the A10,
+#          which is the difference between Betty's first word arriving while the thought is
+#          still fresh and arriving after a pause. The GPU image tag of the same v0.10.0
+#          (linux/amd64 only) carries the CUDA runtime.
+#   CPU    Deployment vexa-tts, the fallback (2 OMP threads, one utterance at a time), NOT
+#          selected by the Service while the GPU tier is deployed - flip the Service selector
+#          back to vexa-tts to use it.
 #
 # A bot sent with voice_agent_enabled gets TTS_SERVICE_URL=http://vexa-tts:8880 and TTS_API_TOKEN
 # from meeting-api, POSTs /v1/audio/speech {"model":"tts-1","input":...,"voice":...,
@@ -133,6 +143,95 @@ spec:
           configMap:
             name: vexa-tts-mappings
 ---
+# The GPU TTS tier, on the same meetings-gpu node as the realtime transcription tier. The GPU
+# image is the same v0.10.0 with the CUDA runtime (linux/amd64 only); OMP_NUM_THREADS stays
+# unset - PyTorch's CUDA path does the work. Recreate for the same pod-quota reason as above.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-tts-gpu
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-tts-gpu
+    app.kubernetes.io/part-of: quorum
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexa-tts-gpu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vexa-tts-gpu
+        app.kubernetes.io/part-of: quorum
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        hivecommons.org/meetings-gpu: "true"
+      tolerations:
+        - key: meetings-gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tts
+          # v0.10.0 GPU (linux/amd64), remsky/Kokoro-FastAPI f2a5270d2 (index digest)
+          image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b
+          env:
+            - name: DOWNLOAD_MODEL
+              value: "false"
+            - name: USE_GPU
+              value: "true"
+            - name: ENABLE_WEB_PLAYER
+              value: "false"
+            - name: ENABLE_WEBSOCKET_TTS
+              value: "false"
+            - name: ENABLE_VOICE_TAGS
+              value: "false"
+            - name: ENABLE_SSML
+              value: "false"
+            - name: API_KEYS
+              valueFrom:
+                secretKeyRef: { name: vexa-tts, key: API_KEYS }
+          ports:
+            - name: http
+              containerPort: 8880
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { cpu: "2", memory: 8Gi, nvidia.com/gpu: 1 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: mappings
+              mountPath: /app/api/src/core/openai_mappings.json
+              subPath: openai_mappings.json
+              readOnly: true
+      volumes:
+        - name: mappings
+          configMap:
+            name: vexa-tts-mappings
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -144,7 +243,7 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: vexa-tts
+    app.kubernetes.io/name: vexa-tts-gpu
   ports:
     - name: http
       port: 8880

@@ -5,8 +5,8 @@ import { LISTENING_TONE_TEXT } from "../src/vexa/adapter.js";
 const SHORT_SHA_CHARS = 7;
 /** values.yaml: mcp, gateway, admin-api, meeting-api, runtime, bot, agent-api, agent-worker. */
 const VALUES_VEXA_IMAGES = 8;
-/** transcription.yaml: the batch server, and the realtime fetch-model init and server. */
-const TRANSCRIPTION_VEXA_IMAGES = 3;
+/** transcription.yaml: the batch server, the realtime fetch-model init and server, and the GPU server. */
+const TRANSCRIPTION_VEXA_IMAGES = 4;
 
 function deployFile(name: string): string {
   return readFileSync(new URL(`../deploy/hive-oke/${name}`, import.meta.url), "utf8");

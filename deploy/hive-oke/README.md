@@ -21,7 +21,7 @@ Quorum (RFC #1) uses one shared Vexa control plane per cluster. On hive-oke it r
 
 ## Versions (all pinned by tag and digest)
 
-Everything Vexa comes from one commit of hivecommons/vexa `main`: 7bc4d372c10d84baf7ac894c1fc22f634cf44912 (chart 0.13.4).
+Everything Vexa comes from one commit of hivecommons/vexa `main`: a985e08c91e587ba83b491d2cbb164288bd42414 (chart 0.13.4).
 It is upstream Vexa `main` plus our patches (hivecommons/vexa#2 Teams chat-write, #3 speak route, #7 Teams
 per-track capture, #8 Google Meet end of turn, #9 cached and prewarmed short TTS lines, #20 and #38
 the listening tone and its configurable trigger).
@@ -37,15 +37,16 @@ are on upstream `main`, and upstream publishes control-plane images only for rel
 
 | Component                                | Image                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| Chart                                    | `deploy/helm/charts/vexa` at hivecommons/vexa 7bc4d37 (chart 0.13.4)             |
-| gateway                                  | `ghcr.io/hivecommons/vexa-gateway:main-7bc4d37-quorum`                           |
-| admin-api                                | `ghcr.io/hivecommons/vexa-admin-api:main-7bc4d37-quorum`                         |
-| meeting-api                              | `ghcr.io/hivecommons/vexa-meeting-api:main-7bc4d37-quorum`                       |
-| runtime                                  | `ghcr.io/hivecommons/vexa-runtime:main-7bc4d37-quorum`                           |
-| meeting bot                              | `ghcr.io/hivecommons/vexa-bot:main-7bc4d37-quorum`                               |
-| CPU transcription (hotwords, warm-up)    | `ghcr.io/hivecommons/vexa-transcription-cpu:main-7bc4d37-quorum`                 |
-| agent-api, agent-worker (pinned, unused) | `ghcr.io/hivecommons/vexa-agent-api`, `vexa-agent-worker` `:main-7bc4d37-quorum` |
-| mcp (pinned, disabled)                   | `ghcr.io/hivecommons/vexa-mcp:main-7bc4d37-quorum`                               |
+| Chart                                    | `deploy/helm/charts/vexa` at hivecommons/vexa a985e08 (chart 0.13.4)             |
+| gateway                                  | `ghcr.io/hivecommons/vexa-gateway:main-a985e08-quorum`                           |
+| admin-api                                | `ghcr.io/hivecommons/vexa-admin-api:main-a985e08-quorum`                         |
+| meeting-api                              | `ghcr.io/hivecommons/vexa-meeting-api:main-a985e08-quorum`                       |
+| runtime                                  | `ghcr.io/hivecommons/vexa-runtime:main-a985e08-quorum`                           |
+| meeting bot                              | `ghcr.io/hivecommons/vexa-bot:main-a985e08-quorum`                               |
+| CPU transcription (hotwords, warm-up)    | `ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum`                 |
+| GPU transcription (CUDA, base.en baked)  | `ghcr.io/hivecommons/vexa-transcription-gpu:main-a985e08-quorum`                 |
+| agent-api, agent-worker (pinned, unused) | `ghcr.io/hivecommons/vexa-agent-api`, `vexa-agent-worker` `:main-a985e08-quorum` |
+| mcp (pinned, disabled)                   | `ghcr.io/hivecommons/vexa-mcp:main-a985e08-quorum`                               |
 | postgres                                 | `docker.io/library/postgres:17.11-alpine`                                        |
 | redis                                    | `docker.io/valkey/valkey:8.1.11-alpine`                                          |
 | S3                                       | `docker.io/versity/versitygw:v1.10.0`                                            |
@@ -70,21 +71,34 @@ enforcing.
   also caps `services.loadbalancers` and `services.nodeports` at 0).
 - Bots: one bare Pod per meeting, created by the runtime. Each is Guaranteed at 1 CPU / 2560Mi
   (`runtime.workloadResources.meetingBot`) and pinned to `kubernetes.io/arch: arm64`.
-- Transcription, two tiers from one image (both need `TRANSCRIPTION_SERVICE_TOKEN`):
-  - realtime: `vexa-transcription:8000` (Deployment `vexa-transcription-rt`, 2 replicas spread
-    across nodes, model `base.en`, beam 1, 4 threads, 2-4 CPU / 1-2Gi each). The bots and Quorum's Discord and
-    companion paths call it. In-cluster benchmark on 2-6 s spoken questions (beam 1, 4 threads,
+- Transcription, three tiers (all need `TRANSCRIPTION_SERVICE_TOKEN`):
+  - realtime GPU: `vexa-transcription:8000` (Deployment `vexa-transcription-rt-gpu`, 2 replicas
+    time-slicing the betty-gpu node's A10, CUDA image with `base.en` baked in, float16, 2-4 CPU /
+    4-8Gi + 1 GPU each). The bots and Quorum's Discord and companion paths call it. A 2-6 s clip
+    costs tens of milliseconds on the A10 - the same clip that costs 0.8-0.9 s P50 on the CPU
+    tier below - and the service's GPU-benchmarked MAX_ACTIVE_REQUESTS=20 absorbs concurrent
+    meetings without the CPU tier's 503 load-shedding. `prompt` and `hotwords` work the same.
+  - realtime CPU fallback: Deployment `vexa-transcription-rt` (2 replicas spread across nodes,
+    model `base.en`, beam 1, 4 threads, 2-4 CPU / 1-2Gi each), NOT selected by the Service while
+    the GPU tier is deployed - flip the Service selector to `vexa-transcription-rt` to use it.
+    In-cluster benchmark on 2-6 s spoken questions (beam 1, 4 threads,
     P50 / P95 per clip): tiny.en 0.5 / 0.6 s (misheard words), base.en 0.8-0.9 / 1.0 s,
     distil-small.en 1.9 / 2.0 s, small.en 2.1-2.3 / 2.5-2.8 s; 2 threads is about 1.6x slower.
-    Requests may carry `prompt` and `hotwords` (Quorum sends the bot's name and domain words).
     base.en is fetched at a pinned Hugging Face commit by an init container; the server runs
     offline and runs one warm-up inference before it reports ready.
   - batch: `vexa-transcription-batch:8000` (Deployment `vexa-transcription`, 1 replica, model
     `small`, beam 5, 2-4 CPU / 2-4Gi) for after-meeting transcription.
   - Probes time out at 5 s: a busy worker answers `/health` late, and the 1 s default once got
     the worker killed mid-meeting, which callers saw as 503s.
-- Text-to-speech: `vexa-tts:8880`, 1-2 CPU / 1.5-3Gi (about 1.05Gi resident idle; a short
-  sentence takes about 3 s on 2 CPUs). It needs `TTS_API_TOKEN`. See Voice.
+- Text-to-speech: `vexa-tts:8880` (GPU tier on the betty-gpu node, Deployment `vexa-tts-gpu`,
+  1-2 CPU / 4-8Gi + 1 GPU; CPU fallback Deployment `vexa-tts` 1-2 CPU / 1.5-3Gi, about 1.05Gi
+  resident idle, a short sentence takes about 3 s on 2 CPUs). It needs `TTS_API_TOKEN`. See
+  Voice.
+- The GPU node (betty-gpu pool, one `VM.GPU.A10.1`, us-ashburn AD-2) is tainted
+  `meetings-gpu=true:NoSchedule` and labelled `hivecommons.org/meetings-gpu=true`; only the two
+  GPU deployments tolerate it. The OKE Cluster Autoscaler add-on keeps the pool between 0 and 1
+  nodes, so the node exists - and costs - only while the GPU pods are up: scale
+  `vexa-transcription-rt-gpu` and `vexa-tts-gpu` to 0 between meetings and the node goes away.
 - Web search: `searxng:8080`, 50m-500m CPU / 128-384Mi. Not part of Quorum; it is here for
   hive's Betty. See SearXNG.
 
@@ -104,15 +118,24 @@ Voice is **available per bot, off by default**.
 
 **TTS service.** [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (model weights
 Apache-2.0) served by [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (Apache-2.0)
-v0.10.0, the upstream CPU image
-`ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`
-(manifest list, linux/amd64 + linux/arm64, model and voices baked in, `DOWNLOAD_MODEL=false` so it
-never downloads). It runs only in `meetings` (`tts.yaml`, Service `vexa-tts:8880`, ClusterIP), on
-CPU, and calls no external or paid API. Chosen on 2026-11-15: Kokoro-FastAPI had 140 commits in
-the previous 90 days (v0.10.0 released 2026-11-08) and serves the OpenAI-compatible endpoint the
-bot calls. Piper was the alternative, but rhasspy/piper (MIT) is archived and its maintained
-successor, OHF-Voice/piper1-gpl, is GPL-3.0. Only the HTTP API is on: web player, websocket TTS,
-inline `[voice:...]` tags and SSML are disabled (`ENABLE_*` in `tts.yaml`).
+v0.10.0, in two tiers that share ConfigMap `vexa-tts-mappings`:
+
+- **GPU** (`tts.yaml`, Deployment `vexa-tts-gpu`, Service `vexa-tts:8880` points here): the
+  upstream GPU image
+  `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b`
+  (linux/amd64, model baked in) on the betty-gpu node pool. A sentence synthesizes in well under
+  half a second instead of 1-3 s of CPU.
+- **CPU** (Deployment `vexa-tts`, the fallback): the upstream CPU image
+  `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`
+  (manifest list, linux/amd64 + linux/arm64, model and voices baked in, `DOWNLOAD_MODEL=false`).
+  Flip the Service selector to `vexa-tts` to use it.
+
+Both run only in `meetings` (ClusterIP) and call no external or paid API. Chosen on 2026-11-15:
+Kokoro-FastAPI had 140 commits in the previous 90 days (v0.10.0 released 2026-11-08) and serves
+the OpenAI-compatible endpoint the bot calls. Piper was the alternative, but rhasspy/piper (MIT)
+is archived and its maintained successor, OHF-Voice/piper1-gpl, is GPL-3.0. Only the HTTP API is
+on: web player, websocket TTS, inline `[voice:...]` tags and SSML are disabled (`ENABLE_*` in
+`tts.yaml`).
 
 **What the bot sends.** A bot sent with voice gets `TTS_SERVICE_URL=http://vexa-tts:8880` and
 `TTS_API_TOKEN` from meeting-api (as plain env on its Pod; bots without voice get neither) and, for each spoken line, POSTs
@@ -241,7 +264,7 @@ the upstream Kubernetes docs, it is minted at install time and kept in `vexa-adm
 
 ```bash
 git clone https://github.com/hivecommons/vexa.git /tmp/hivecommons-vexa
-git -C /tmp/hivecommons-vexa checkout 7bc4d372c10d84baf7ac894c1fc22f634cf44912   # quorum.vexaCommit in values.yaml
+git -C /tmp/hivecommons-vexa checkout a985e08c91e587ba83b491d2cbb164288bd42414   # quorum.vexaCommit in values.yaml
 KUBE_CONTEXT=hive-oke VEXA_CHART=/tmp/hivecommons-vexa/deploy/helm/charts/vexa ./install.sh
 KUBE_CONTEXT=hive-oke ./smoke.sh
 ```
