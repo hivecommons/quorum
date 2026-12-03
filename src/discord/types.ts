@@ -91,6 +91,8 @@ export interface AudioPlayerLike extends Emitter {
 }
 
 export interface VoiceConnectionLike extends Emitter {
+  /** The connection's current state, when the library exposes it. */
+  state?: { status: string };
   subscribe(player: AudioPlayerLike): unknown;
   receiver: {
     speaking: Emitter;

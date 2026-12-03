@@ -41,6 +41,7 @@ export const DEFAULTS = {
   discordMaxSegmentS: 30,
   discordVadThreshold: 500,
   discordJoinTimeoutS: 20,
+  discordVoiceWatchdogS: 90,
   discordRequestTtlS: 300,
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
@@ -119,6 +120,8 @@ export interface Config {
   /** Frame RMS (int16 scale) a Discord segment's speech must reach; quieter edges are trimmed. */
   discordVadThreshold: number;
   discordJoinTimeoutS: number;
+  /** How long the voice connection may stay not Ready before a rejoin; 0 disables. */
+  discordVoiceWatchdogS: number;
   discordRequestTtlS: number;
   transcribeTimeoutMs: number;
   transcribeMaxAttempts: number;
@@ -291,6 +294,11 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_DISCORD_JOIN_TIMEOUT_S",
       DEFAULTS.discordJoinTimeoutS,
+    ),
+    discordVoiceWatchdogS: nonNegativeInt(
+      env,
+      "QUORUM_DISCORD_VOICE_WATCHDOG_S",
+      DEFAULTS.discordVoiceWatchdogS,
     ),
     discordRequestTtlS: positiveInt(
       env,

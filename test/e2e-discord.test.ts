@@ -386,6 +386,50 @@ describe("Discord voice", () => {
     expect(rt.connections[1]?.destroyed).toBe(true);
   });
 
+  it("rejoins once when the voice connection stays not ready, then fails the meeting", async () => {
+    await boot({ QUORUM_DISCORD_VOICE_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    const meeting = (): ReturnType<Registry["get"]> => H().q.quorum.registry.get(id);
+    rt.connections[0]?.emit("stateChange", { status: "ready" }, { status: "signalling" });
+    await until(() => rt.connections.length === 2);
+    expect(rt.connections[0]?.destroyed).toBe(true);
+    expect(rt.connections[1]?.joinOpts).toMatchObject({ channelId: CHANNEL, guildId: GUILD });
+    expect(meeting()?.state).toBe("live");
+
+    rt.connections[1]?.emit("stateChange", { status: "ready" }, { status: "connecting" });
+    await until(() => meeting()?.state === "failed", 4000);
+    expect(meeting()?.reason).toBe("audio_connection_lost");
+    expect(rt.connections).toHaveLength(2);
+    expect(rt.connections[1]?.destroyed).toBe(true);
+  });
+
+  it("fails the meeting when the rejoin does not become ready", async () => {
+    await boot({ QUORUM_DISCORD_VOICE_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    rt.readyError = true;
+    rt.connections[0]?.emit("stateChange", { status: "ready" }, { status: "signalling" });
+    await until(() => H().q.quorum.registry.get(id)?.state === "failed", 4000);
+    expect(H().q.quorum.registry.get(id)?.reason).toBe("audio_connection_lost");
+  });
+
+  it("does not rejoin when the connection returns to ready or the watchdog is off", async () => {
+    await boot({ QUORUM_DISCORD_VOICE_WATCHDOG_S: "1" });
+    let id = await joinDiscord();
+    rt.connections[0]?.emit("stateChange", { status: "ready" }, { status: "signalling" });
+    rt.connections[0]?.emit("stateChange", { status: "signalling" }, { status: "ready" });
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(rt.connections).toHaveLength(1);
+    expect(H().q.quorum.registry.get(id)?.state).toBe("live");
+    await h?.close();
+
+    await boot({ QUORUM_DISCORD_VOICE_WATCHDOG_S: "0" });
+    id = await joinDiscord();
+    rt.connections[0]?.emit("stateChange", { status: "ready" }, { status: "signalling" });
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(rt.connections).toHaveLength(1);
+    expect(H().q.quorum.registry.get(id)?.state).toBe("live");
+  });
+
   it.each([
     ["unknown guild", () => rt.client.guildMap.clear(), "not_found"],
     ["missing channel", () => guild.channelsById.clear(), "invalid_argument"],

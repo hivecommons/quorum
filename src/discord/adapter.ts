@@ -95,6 +95,10 @@ interface Live {
   drained?: Promise<void>;
   /** Per speaker: segments waiting for transcription, and whether one is being transcribed. */
   stt: Map<string, SpeakerQueue>;
+  /** Armed while the voice connection is not Ready; fires when it stays that way too long. */
+  watchdog?: NodeJS.Timeout;
+  /** The one automatic rejoin has been used; a second dead connection fails the meeting. */
+  rejoined: boolean;
 }
 
 interface PendingSegment {
@@ -350,6 +354,7 @@ export class DiscordAdapter implements PlatformAdapter {
       playing: false,
       toning: false,
       stt: new Map(),
+      rejoined: false,
     };
     if (this.opts.tts) {
       const player = voice.createAudioPlayer();
@@ -361,17 +366,121 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     this.live.set(meeting.id, live);
     this.syncMembers(meeting, live);
-    connection.receiver.speaking.on("start", (userId: string) =>
-      this.listen(meeting, live, userId),
-    );
+    this.attach(meeting, live);
+    meeting.setState("live");
+  }
+
+  /** Wires the live connection's audio and state events to the meeting. */
+  private attach(meeting: Meeting, live: Live): void {
+    const connection = live.connection;
+    connection.receiver.speaking.on("start", (userId: string) => {
+      if (live.connection === connection) this.listen(meeting, live, userId);
+    });
     connection.on("stateChange", (_old: { status: string }, next: { status: string }) => {
+      // A connection replaced by a rejoin is destroyed on purpose; its events no longer matter.
+      if (live.connection !== connection) return;
       void this.onConnectionState(meeting, live, next.status);
     });
-    meeting.setState("live");
+  }
+
+  private clearWatchdog(live: Live): void {
+    clearTimeout(live.watchdog);
+    live.watchdog = undefined;
+  }
+
+  /** Starts the dead-connection timer on leaving Ready and stops it on returning to Ready. */
+  private watchConnection(meeting: Meeting, live: Live, status: string): void {
+    const { voice } = this.opts.runtime;
+    const windowMs = this.opts.config.discordVoiceWatchdogS * MS_PER_S;
+    if (status === voice.Status.Ready) {
+      this.clearWatchdog(live);
+      return;
+    }
+    if (windowMs <= 0 || live.watchdog || status === voice.Status.Destroyed) {
+      return;
+    }
+    const connection = live.connection;
+    live.watchdog = setTimeout(() => {
+      live.watchdog = undefined;
+      void this.onConnectionDead(meeting, live, connection, status).catch((err) => {
+        this.opts.log.warn("discord: voice watchdog failed", { error: String(err) });
+        this.failAudio(meeting, live);
+      });
+    }, windowMs);
+    live.watchdog.unref?.();
+  }
+
+  private async onConnectionDead(
+    meeting: Meeting,
+    live: Live,
+    dead: VoiceConnectionLike,
+    status: string,
+  ): Promise<void> {
+    const { voice } = this.opts.runtime;
+    if (meeting.terminal || live.connection !== dead) return;
+    if (dead.state?.status === voice.Status.Ready) return;
+    this.opts.log.warn("discord: voice connection not ready for too long", {
+      meeting_id: meeting.id,
+      status: dead.state?.status ?? status,
+      window_s: this.opts.config.discordVoiceWatchdogS,
+      rejoin: !live.rejoined,
+    });
+    if (live.rejoined) {
+      this.failAudio(meeting, live);
+      return;
+    }
+    live.rejoined = true;
+    const guild = await this.client.guilds.fetch(meeting.guildId as string);
+    if (meeting.terminal || live.connection !== dead) return;
+    const connection = voice.joinVoiceChannel({
+      guildId: meeting.guildId as string,
+      channelId: live.channel.id,
+      adapterCreator: guild.voiceAdapterCreator,
+      selfDeaf: false,
+      selfMute: !this.opts.tts,
+    });
+    live.connection = connection;
+    live.listening.clear();
+    try {
+      dead.destroy();
+    } catch (err) {
+      this.opts.log.debug("discord: destroying the dead connection failed", {
+        error: String(err),
+      });
+    }
+    try {
+      await voice.entersState(
+        connection,
+        voice.Status.Ready,
+        this.opts.config.discordJoinTimeoutS * MS_PER_S,
+      );
+    } catch {
+      if (live.connection === connection && !meeting.terminal) this.failAudio(meeting, live);
+      return;
+    }
+    if (meeting.terminal || live.connection !== connection) {
+      return;
+    }
+    if (live.player) connection.subscribe(live.player);
+    this.attach(meeting, live);
+    this.opts.log.info("discord: rejoined the voice channel", { meeting_id: meeting.id });
+  }
+
+  private failAudio(meeting: Meeting, live: Live): void {
+    this.clearWatchdog(live);
+    this.stopSpeech(live);
+    this.live.delete(meeting.id);
+    try {
+      live.connection.destroy();
+    } catch (err) {
+      this.opts.log.debug("discord: destroying the connection failed", { error: String(err) });
+    }
+    meeting.setState("failed", "audio_connection_lost");
   }
 
   private async onConnectionState(meeting: Meeting, live: Live, status: string): Promise<void> {
     const { voice } = this.opts.runtime;
+    this.watchConnection(meeting, live, status);
     if (status === voice.Status.Destroyed) {
       this.stopSpeech(live);
       this.live.delete(meeting.id);
@@ -844,6 +953,7 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private stopSpeech(live: Live): void {
+    this.clearWatchdog(live);
     live.clips.length = 0;
     live.player?.stop(true);
   }
