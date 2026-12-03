@@ -46,6 +46,12 @@ import type {
  * service and emitted as a final segment attributed to that Discord user. Typed lines in the voice
  * channel's built-in text chat become chat events; `say` is synthesized by the shared Kokoro TTS
  * service and played into the channel, one clip after another.
+ *
+ * A voice connection can die without a single event (a reconnect that was signalled but never
+ * completed). The watchdog (QUORUM_DISCORD_AUDIO_WATCHDOG_S) polls the connection's status: Ready
+ * is healthy however quiet the room, while a connection not Ready for the whole window is dead -
+ * it warns, rejoins the channel once, and fails the meeting as audio_connection_lost when that
+ * does not bring it back, so hive can surface it and re-invite.
  */
 
 const MS_PER_S = 1000;
@@ -95,6 +101,14 @@ interface Live {
   drained?: Promise<void>;
   /** Per speaker: segments waiting for transcription, and whether one is being transcribed. */
   stt: Map<string, SpeakerQueue>;
+  /** Voice watchdog interval; undefined while the watchdog is off or a rejoin is in flight. */
+  watchdog?: NodeJS.Timeout;
+  /** When the connection was first seen not Ready; undefined while it is Ready. */
+  unreadySince?: number;
+  /** The watchdog already rejoined this meeting once; a second dead connection fails it. */
+  rejoined: boolean;
+  /** A watchdog rejoin is tearing the old connection down; its state changes are ignored. */
+  rejoining: boolean;
 }
 
 interface PendingSegment {
@@ -243,6 +257,7 @@ export class DiscordAdapter implements PlatformAdapter {
     for (const t of this.requestTimers.values()) clearTimeout(t);
     this.requestTimers.clear();
     for (const [id, l] of this.live) {
+      this.clearWatchdog(l);
       this.stopSpeech(l);
       l.connection.destroy();
       this.opts.registry.get(id)?.setState("ended", "shutdown");
@@ -350,34 +365,58 @@ export class DiscordAdapter implements PlatformAdapter {
       playing: false,
       toning: false,
       stt: new Map(),
+      rejoined: false,
+      rejoining: false,
     };
     if (this.opts.tts) {
       const player = voice.createAudioPlayer();
       player.on("error", (err: Error) =>
         this.opts.log.warn("discord: speech playback failed", { error: err.message }),
       );
-      connection.subscribe(player);
       live.player = player;
     }
     this.live.set(meeting.id, live);
+    this.wireConnection(meeting, live, connection);
     this.syncMembers(meeting, live);
+    this.armWatchdog(meeting, live);
+    meeting.setState("live");
+  }
+
+  /** Wires a Ready connection into a live meeting: player, receiver and state changes. */
+  private wireConnection(meeting: Meeting, live: Live, connection: VoiceConnectionLike): void {
+    live.connection = connection;
+    // Streams of the replaced connection never end; start each speaker over on the new one.
+    live.listening.clear();
+    if (live.player) connection.subscribe(live.player);
     connection.receiver.speaking.on("start", (userId: string) =>
       this.listen(meeting, live, userId),
     );
     connection.on("stateChange", (_old: { status: string }, next: { status: string }) => {
-      void this.onConnectionState(meeting, live, next.status);
+      void this.onConnectionState(meeting, live, connection, next.status);
     });
-    meeting.setState("live");
   }
 
-  private async onConnectionState(meeting: Meeting, live: Live, status: string): Promise<void> {
+  private async onConnectionState(
+    meeting: Meeting,
+    live: Live,
+    connection: VoiceConnectionLike,
+    status: string,
+  ): Promise<void> {
+    // A replaced connection (watchdog rejoin) must not end the meeting it was retired from.
+    if (live.rejoining || live.connection !== connection) return;
     const { voice } = this.opts.runtime;
     if (status === voice.Status.Destroyed) {
+      this.clearWatchdog(live);
       this.stopSpeech(live);
       this.live.delete(meeting.id);
       meeting.setState("ended", "disconnected");
       return;
     }
+    if (status === voice.Status.Ready) {
+      live.unreadySince = undefined;
+      return;
+    }
+    live.unreadySince ??= this.now();
     if (status !== voice.Status.Disconnected) {
       return;
     }
@@ -387,10 +426,142 @@ export class DiscordAdapter implements PlatformAdapter {
         voice.entersState(live.connection, voice.Status.Connecting, RECONNECT_GRACE_MS),
       ]);
     } catch {
+      this.clearWatchdog(live);
       this.stopSpeech(live);
       live.connection.destroy();
       this.live.delete(meeting.id);
       meeting.setState("ended", "disconnected");
+    }
+  }
+
+  /**
+   * Arms the voice watchdog (QUORUM_DISCORD_AUDIO_WATCHDOG_S, 0 off): while the connection is
+   * Ready nothing happens, however quiet the room; a connection that stays not-Ready for the
+   * whole window - a reconnect that was signalled but never completed, which fires no event the
+   * adapter otherwise sees - is dead, and `checkWatchdog` recovers the meeting.
+   */
+  private armWatchdog(meeting: Meeting, live: Live): void {
+    const s = this.opts.config.discordAudioWatchdogS;
+    if (live.watchdog || s <= 0) return;
+    // Tick at half the window so a death is caught within one window of being observed.
+    const intervalMs = Math.max(1, Math.floor((s * MS_PER_S) / 2));
+    const timer = setInterval(() => this.checkWatchdog(meeting, live), intervalMs);
+    timer.unref();
+    live.watchdog = timer;
+  }
+
+  private clearWatchdog(live: Live): void {
+    if (live.watchdog) clearInterval(live.watchdog);
+    live.watchdog = undefined;
+  }
+
+  /** One watchdog tick: polls the connection's current status and reacts to a sustained death. */
+  private checkWatchdog(meeting: Meeting, live: Live): void {
+    if (this.live.get(meeting.id) !== live || meeting.terminal) {
+      this.clearWatchdog(live);
+      return;
+    }
+    const { voice } = this.opts.runtime;
+    const status = live.connection.state.status;
+    if (status === voice.Status.Ready) {
+      live.unreadySince = undefined;
+      return;
+    }
+    live.unreadySince ??= this.now();
+    if (this.now() - live.unreadySince < this.opts.config.discordAudioWatchdogS * MS_PER_S) {
+      return;
+    }
+    void this.rejoinOrFail(meeting, live, status);
+  }
+
+  /**
+   * The watchdog found the voice connection dead. Warns, rejoins the same channel once, and moves
+   * the meeting to failed (audio_connection_lost) when the rejoin fails or the connection dies
+   * again, so hive can surface it and re-invite instead of a meeting pretending to be live.
+   * Never throws.
+   */
+  private async rejoinOrFail(meeting: Meeting, live: Live, status: string): Promise<void> {
+    this.clearWatchdog(live);
+    if (this.live.get(meeting.id) !== live || meeting.terminal) return;
+    const guildId = meeting.guildId;
+    const channelId = meeting.channelId;
+    if (!guildId || !channelId) {
+      this.failAudio(meeting, live, "the meeting lost its channel");
+      return;
+    }
+    if (live.rejoined) {
+      this.failAudio(meeting, live, "the connection died again after one rejoin");
+      return;
+    }
+    live.rejoined = true;
+    this.opts.log.warn("discord: voice connection stalled; rejoining the channel", {
+      guild_id: guildId,
+      channel_id: channelId,
+      status,
+    });
+    live.rejoining = true;
+    const { voice } = this.opts.runtime;
+    this.safeDestroy(live.connection);
+    let connection: VoiceConnectionLike | undefined;
+    try {
+      const guild = await this.client.guilds.fetch(guildId);
+      const channel = await guild.channels.fetch(channelId);
+      if (!channel?.isVoiceBased()) {
+        throw new Error("the channel is no longer a voice channel");
+      }
+      live.channel = channel;
+      connection = voice.joinVoiceChannel({
+        guildId,
+        channelId,
+        adapterCreator: guild.voiceAdapterCreator,
+        selfDeaf: false,
+        selfMute: !this.opts.tts,
+      });
+      await voice.entersState(
+        connection,
+        voice.Status.Ready,
+        this.opts.config.discordJoinTimeoutS * MS_PER_S,
+      );
+    } catch (err) {
+      this.safeDestroy(connection);
+      live.rejoining = false;
+      this.failAudio(meeting, live, `the rejoin failed: ${(err as Error).message}`);
+      return;
+    }
+    this.wireConnection(meeting, live, connection);
+    live.rejoining = false;
+    live.unreadySince = undefined;
+    this.syncMembers(meeting, live);
+    this.armWatchdog(meeting, live);
+    this.opts.log.info("discord: voice connection re-established after the watchdog rejoin", {
+      guild_id: guildId,
+      channel_id: channelId,
+    });
+  }
+
+  /** Ends the meeting as failed/audio_connection_lost and tears its connection down. */
+  private failAudio(meeting: Meeting, live: Live, why: string): void {
+    this.clearWatchdog(live);
+    this.stopSpeech(live);
+    this.live.delete(meeting.id);
+    // The failed state goes on before the destroy: the connection's own Destroyed event must not
+    // end the meeting as a plain disconnect instead.
+    meeting.setState("failed", "audio_connection_lost");
+    this.opts.log.warn("discord: meeting failed, the audio connection was lost", {
+      guild_id: meeting.guildId,
+      channel_id: meeting.channelId,
+      detail: why,
+    });
+    this.safeDestroy(live.connection);
+  }
+
+  /** @discordjs/voice throws when destroying a connection twice; a retired one may be dead already. */
+  private safeDestroy(connection: VoiceConnectionLike | undefined): void {
+    if (!connection) return;
+    try {
+      connection.destroy();
+    } catch {
+      // already destroyed
     }
   }
 
@@ -613,6 +784,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const live = this.live.get(meeting.id);
     this.live.delete(meeting.id);
     meeting.setState("ended", reason);
+    if (live) this.clearWatchdog(live);
     if (live) this.stopSpeech(live);
     live?.connection.destroy();
   }

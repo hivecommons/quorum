@@ -42,6 +42,7 @@ export const DEFAULTS = {
   discordVadThreshold: 500,
   discordJoinTimeoutS: 20,
   discordRequestTtlS: 300,
+  discordAudioWatchdogS: 90,
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
   transcribeBackoffBaseMs: 250,
@@ -120,6 +121,11 @@ export interface Config {
   discordVadThreshold: number;
   discordJoinTimeoutS: number;
   discordRequestTtlS: number;
+  /**
+   * How long a Discord voice connection may stay not-Ready before the watchdog warns and rejoins
+   * once, then fails the meeting as audio_connection_lost (QUORUM_DISCORD_AUDIO_WATCHDOG_S; 0 off).
+   */
+  discordAudioWatchdogS: number;
   transcribeTimeoutMs: number;
   transcribeMaxAttempts: number;
   transcribeBackoffBaseMs: number;
@@ -296,6 +302,11 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_DISCORD_REQUEST_TTL_S",
       DEFAULTS.discordRequestTtlS,
+    ),
+    discordAudioWatchdogS: nonNegativeInt(
+      env,
+      "QUORUM_DISCORD_AUDIO_WATCHDOG_S",
+      DEFAULTS.discordAudioWatchdogS,
     ),
     transcribeTimeoutMs: positiveInt(
       env,

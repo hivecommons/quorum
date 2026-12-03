@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startQuorum, type AdapterFactory, type RunningQuorum } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
-import { silentLogger } from "../../src/log.js";
+import { silentLogger, type Logger } from "../../src/log.js";
 
 export const TOKEN = "quorum-test-bearer-token";
 
@@ -29,6 +29,7 @@ export interface Harness {
 export async function startHarness(
   env: Record<string, string | undefined>,
   adapters?: AdapterFactory,
+  log: Logger = silentLogger,
 ): Promise<Harness> {
   const dir = tempDir();
   const config = loadConfig({
@@ -36,7 +37,7 @@ export async function startHarness(
     QUORUM_TOKEN_FILE: writeSecret(dir, "token", TOKEN),
     ...env,
   });
-  const q = await startQuorum(config, silentLogger, adapters);
+  const q = await startQuorum(config, log, adapters);
   const client = new Client({ name: "test", version: "0.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(q.url + "/mcp"), {
     requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },

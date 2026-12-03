@@ -91,6 +91,8 @@ export interface AudioPlayerLike extends Emitter {
 }
 
 export interface VoiceConnectionLike extends Emitter {
+  /** The connection's current status (a VoiceConnectionStatus string); the watchdog polls it. */
+  state: { status: string };
   subscribe(player: AudioPlayerLike): unknown;
   receiver: {
     speaking: Emitter;

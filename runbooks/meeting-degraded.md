@@ -122,7 +122,9 @@ Logs: `discord: a sentence could not be synthesized; skipped`,
 ## Discord
 
 Logs: `discord login failed; Discord tools answer platform_unavailable`,
-`discord disabled`, `discord: cannot join voice channel`.
+`discord disabled`, `discord: cannot join voice channel`,
+`discord: voice connection stalled; rejoining the channel`,
+`discord: meeting failed, the audio connection was lost`.
 
 1. A failed login is almost always the token in `QUORUM_DISCORD_TOKEN_FILE`
    (revoked, rotated, or the file is empty). Discord login only happens at
@@ -132,6 +134,15 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
    on that channel, not an outage.
 3. Missing typed `chat` events with voice working is the MessageContent intent
    (see [docs/contract.md](../docs/contract.md#process-model)), not a failure.
+4. A meeting whose voice connection died silently (transcript frozen, meeting
+   still `live`, no other log line) is caught by the watchdog after
+   `QUORUM_DISCORD_AUDIO_WATCHDOG_S` (90 s): quorum logs
+   `voice connection stalled; rejoining the channel`, rejoins the channel once
+   and logs `voice connection re-established after the watchdog rejoin` when
+   reception is back. If the rejoin fails or the connection dies again, the
+   meeting moves to `failed` with reason `audio_connection_lost` - a state
+   event hive can surface and re-invite from. A quiet room is never flagged:
+   only a connection that is not `Ready` for the whole window counts.
 
 ## Tool errors
 

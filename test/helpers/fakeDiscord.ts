@@ -112,6 +112,8 @@ export class FakeConnection extends EventEmitter implements VoiceConnectionLike 
   destroyed = false;
   readonly players: AudioPlayerLike[] = [];
   joinOpts: { selfMute: boolean } | undefined;
+  /** The status the watchdog polls; tests set it directly, with or without a stateChange event. */
+  state = { status: STATUS.Ready };
   subscribe(player: AudioPlayerLike): unknown {
     this.players.push(player);
     return {};
@@ -129,6 +131,10 @@ export class FakeConnection extends EventEmitter implements VoiceConnectionLike 
     },
   };
   destroy(): void {
+    // @discordjs/voice throws when destroying a connection twice; so does the fake.
+    if (this.destroyed) {
+      throw new Error("Cannot destroy VoiceConnection - it has already been destroyed");
+    }
     this.destroyed = true;
   }
 }

@@ -2,8 +2,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
-import { silentLogger, createLogger } from "../src/log.js";
-import { Registry } from "../src/meeting.js";
+import { silentLogger, createLogger, type Logger } from "../src/log.js";
+import { Meeting, Registry } from "../src/meeting.js";
+import type { Transcriber } from "../src/transcribe.js";
 import {
   FakeChannel,
   FakeGuild,
@@ -50,7 +51,7 @@ afterAll(async () => {
   await tts.stop();
 });
 
-async function boot(env: Record<string, string> = {}): Promise<void> {
+async function boot(env: Record<string, string> = {}, log?: Logger): Promise<void> {
   rt = fakeRuntime();
   guild = new FakeGuild(GUILD);
   channel = new FakeChannel(CHANNEL);
@@ -70,6 +71,7 @@ async function boot(env: Record<string, string> = {}): Promise<void> {
       ...env,
     },
     discordAdapters(async () => rt),
+    log,
   );
   await until(() => guild.commandSets.length > 0);
 }
@@ -1194,6 +1196,214 @@ describe("Discord listening tone", () => {
     // The failed play frees the player: a tone right after is allowed again.
     await new Promise((r) => setImmediate(r));
     expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
+  });
+});
+
+describe("Discord voice watchdog", () => {
+  function lines(): { push(l: string): void; warns(): string[] } {
+    const out: string[] = [];
+    return { push: (l) => out.push(l), warns: () => out.filter((l) => l.includes('"warn"')) };
+  }
+
+  /** A meeting that stalls with no event at all, exactly like the live 2026-12-02 incident. */
+  function stall(conn: { state: { status: string } }): void {
+    conn.state.status = "signalling";
+  }
+
+  it("warns, rejoins the channel once and recovers reception when the connection stalls silently", async () => {
+    const log = lines();
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    const id = await joinDiscord();
+    const first = rt.connections[0];
+    if (!first) throw new Error("no connection");
+    stall(first);
+    await until(() => rt.connections.length === 2, 5000);
+    expect(first.destroyed).toBe(true);
+    expect(log.warns().some((l) => l.includes("voice connection stalled"))).toBe(true);
+    expect(log.warns().some((l) => l.includes('"status":"signalling"'))).toBe(true);
+    expect(log.warns().some((l) => l.includes(`"guild_id":"${GUILD}"`))).toBe(true);
+    // The meeting never pretended to be over: it stayed live and the new connection hears speech.
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
+    const conn = rt.connections[1];
+    conn?.speaking.emit("start", "500001");
+    const s = conn?.streams.get("500001");
+    for (let i = 0; i < 25; i++) s?.emit("data", pcm48(20));
+    s?.emit("end");
+    await sse.waitFor((e) => e.some((x) => x.type === "segment"));
+    expect(sse.events.find((e) => e.type === "segment")).toMatchObject({
+      speaker: { id: "500001", name: "Ana" },
+      text: "hello from discord",
+    });
+    sse.close();
+  });
+
+  it("fails the meeting as audio_connection_lost when the rejoin cannot re-establish voice", async () => {
+    const log = lines();
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    const id = await joinDiscord();
+    const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
+    rt.readyError = true; // the rejoin's connection never becomes Ready
+    stall(rt.connections[0] as { state: { status: string } });
+    await until(() => H().q.quorum.registry.get(id)?.state === "failed", 5000);
+    expect(H().q.quorum.registry.get(id)?.reason).toBe("audio_connection_lost");
+    expect(log.warns().some((l) => l.includes("audio connection was lost"))).toBe(true);
+    for (const c of rt.connections) expect(c.destroyed).toBe(true);
+    // hive sees the failed state on /events, so it can surface the loss and re-invite.
+    await sse.waitFor((e) => e.some((x) => x.type === "state" && x.state === "failed"));
+    expect(sse.events.find((e) => e.type === "state" && e.state === "failed")).toMatchObject({
+      reason: "audio_connection_lost",
+    });
+    expect(await H().call("chat.post", { meeting_id: id, text: "x" })).toMatchObject({
+      error: { code: "not_live" },
+    });
+    sse.close();
+  });
+
+  it("fails the meeting without a second rejoin when the connection dies again", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    stall(rt.connections[0] as { state: { status: string } });
+    await until(() => rt.connections.length === 2, 5000);
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    stall(rt.connections[1] as { state: { status: string } });
+    await until(() => H().q.quorum.registry.get(id)?.state === "failed", 5000);
+    expect(H().q.quorum.registry.get(id)?.reason).toBe("audio_connection_lost");
+    expect(rt.connections).toHaveLength(2); // no second rejoin was attempted
+    expect(rt.connections[1]?.destroyed).toBe(true);
+  });
+
+  it("leaves a quiet room alone: a Ready connection is healthy however long the silence", async () => {
+    const log = lines();
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    const id = await joinDiscord();
+    // Nobody speaks for well past the watchdog window.
+    await new Promise((r) => setTimeout(r, 1700));
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    expect(rt.connections).toHaveLength(1);
+    expect(log.warns()).toHaveLength(0);
+  });
+
+  it("rides out a brief disconnect that recovers on its own", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    const conn = rt.connections[0];
+    rt.recover = true; // @discordjs/voice's own reconnect succeeds
+    conn?.emit("stateChange", { status: "ready" }, { status: "disconnected" });
+    conn?.emit("stateChange", { status: "disconnected" }, { status: "signalling" });
+    conn?.emit("stateChange", { status: "signalling" }, { status: "ready" });
+    await new Promise((r) => setTimeout(r, 1700));
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    expect(rt.connections).toHaveLength(1);
+  });
+
+  it("does nothing when the watchdog is off (QUORUM_DISCORD_AUDIO_WATCHDOG_S=0)", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0" });
+    const id = await joinDiscord();
+    stall(rt.connections[0] as { state: { status: string } });
+    await new Promise((r) => setTimeout(r, 1700));
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    expect(rt.connections).toHaveLength(1);
+    expect(rt.connections[0]?.destroyed).toBe(false);
+  });
+
+  it("ignores late state changes of the connection a rejoin replaced", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    const old = rt.connections[0];
+    if (!old) throw new Error("no connection");
+    stall(old);
+    await until(() => rt.connections.length === 2, 5000);
+    // Events from the retired connection must not end or fail the meeting.
+    old.emit("stateChange", { status: "destroyed" }, { status: "destroyed" });
+    old.emit("stateChange", { status: "ready" }, { status: "disconnected" });
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    expect(H().q.quorum.registry.get(id)?.reason).toBeUndefined();
+  });
+
+  it("ignores the replaced connection's events while a rejoin is in flight", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    const id = await joinDiscord();
+    const old = rt.connections[0];
+    if (!old) throw new Error("no connection");
+    const fetch = rt.client.guilds.fetch.bind(rt.client.guilds);
+    rt.client.guilds.fetch = async (gid: string) => {
+      // Fires while the rejoin has already torn the old connection down.
+      old.emit("stateChange", { status: "signalling" }, { status: "destroyed" });
+      await new Promise((r) => setTimeout(r, 60));
+      return fetch(gid);
+    };
+    stall(old);
+    await until(() => rt.connections.length === 2, 5000);
+    expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    expect(H().q.quorum.registry.get(id)?.reason).toBeUndefined();
+  });
+
+  it("clears the watchdog of a live record a later join replaced, and of a meeting that ended", async () => {
+    const rt2 = fakeRuntime();
+    const g2 = new FakeGuild(GUILD);
+    const c2 = new FakeChannel(CHANNEL);
+    c2.members.set("500001", member("500001", "Ana"));
+    g2.channelsById.set(CHANNEL, c2);
+    rt2.client.guildMap.set(GUILD, g2);
+    const registry2 = new Registry(1000);
+    const adapter = new DiscordAdapter({
+      runtime: rt2,
+      registry: registry2,
+      log: silentLogger,
+      config: loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }),
+      transcriber: { transcribe: async () => "x" } as unknown as Transcriber,
+    });
+    await adapter.start("t");
+    const meeting = new Meeting({ platform: "discord", bufferSize: 10 });
+    meeting.guildId = GUILD;
+    meeting.channelId = CHANNEL;
+    registry2.add(meeting);
+
+    // A join that replaces the meeting's live record must retire the old record's watchdog: it
+    // must not rejoin a connection the newer record owns. (The service never joins a Discord
+    // meeting twice; the adapter still defends itself.)
+    await adapter.join(meeting, { displayName: "Hive notes", voice: false });
+    stall(rt2.connections[0] as { state: { status: string } });
+    await adapter.join(meeting, { displayName: "Hive notes", voice: false });
+    expect(rt2.connections).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 1700));
+    expect(meeting.state).toBe("live");
+    expect(rt2.connections).toHaveLength(2); // the stale watchdog did not rejoin
+
+    // A meeting that ended outside the adapter's teardown is likewise left alone by the tick.
+    const second = new Meeting({ platform: "discord", bufferSize: 10 });
+    second.guildId = GUILD;
+    second.channelId = CHANNEL;
+    registry2.add(second);
+    await adapter.join(second, { displayName: "Hive notes", voice: false });
+    second.setState("ended", "left");
+    stall(rt2.connections[2] as { state: { status: string } });
+    await new Promise((r) => setTimeout(r, 1700));
+    expect(rt2.connections).toHaveLength(3); // the tick cleared the watchdog instead of rejoining
+
+    // A meeting that lost its channel addressing fails as audio_connection_lost.
+    const third = new Meeting({ platform: "discord", bufferSize: 10 });
+    third.guildId = GUILD;
+    third.channelId = CHANNEL;
+    registry2.add(third);
+    await adapter.join(third, { displayName: "Hive notes", voice: false });
+    third.channelId = undefined;
+    stall(rt2.connections[3] as { state: { status: string } });
+    await until(() => third.state === "failed", 5000);
+    expect(third.reason).toBe("audio_connection_lost");
+
+    // A channel that stopped being a voice channel cannot be rejoined either.
+    const fourth = new Meeting({ platform: "discord", bufferSize: 10 });
+    fourth.guildId = GUILD;
+    fourth.channelId = CHANNEL;
+    registry2.add(fourth);
+    await adapter.join(fourth, { displayName: "Hive notes", voice: false });
+    c2.voice = false;
+    stall(rt2.connections[4] as { state: { status: string } });
+    await until(() => fourth.state === "failed", 5000);
+    expect(fourth.reason).toBe("audio_connection_lost");
+    await adapter.close();
   });
 });
 
