@@ -1,0 +1,188 @@
+# Whisper on LKE, two tiers:
+#
+#   realtime   Deployment vexa-transcription-rt-gpu, the CUDA image (base.en baked in, float16),
+#              2 replicas time-slicing the RTX 4000 Ada of the GPU node (pool g2-gpu-rtx4000a1-s,
+#              tainted meetings-gpu=true:NoSchedule, labelled hivecommons.org/meetings-gpu=true).
+#              Every live consumer reaches it through Service `vexa-transcription` (the bots via
+#              meeting-api's TRANSCRIPTION_SERVICE_URL, Quorum's Discord and companion paths via
+#              QUORUM_TRANSCRIBE_URL). Measured on the equivalent A10/x86 setup: tens of
+#              milliseconds per 2-6 s clip, where the CPU tiers cost 0.45-0.9 s.
+#   batch      Deployment vexa-transcription, model `small`, beam 5, 1 replica on the compute
+#              nodes, behind Service `vexa-transcription-batch`, for after-meeting transcription
+#              where quality matters more than latency.
+#
+# Both take the TRANSCRIPTION_SERVICE_TOKEN from Secret `vexa-admin` (the service's API_TOKEN).
+# Probes allow 5 s: the worker answers /health between requests, and the 1 s default once got a
+# busy worker killed by its liveness probe mid-meeting.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription
+    app.kubernetes.io/part-of: quorum
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexa-transcription
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vexa-transcription
+        app.kubernetes.io/part-of: quorum
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: transcription
+          # main-a985e08-quorum (linux/amd64, linux/arm64), hivecommons/vexa a985e08 (hotwords, warm-up)
+          image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+          env:
+            - name: WORKER_ID
+              value: "1"
+            - name: MODEL_SIZE
+              value: small
+            - name: DEVICE
+              value: cpu
+            - name: COMPUTE_TYPE
+              value: int8
+            # Match the CPU limit below.
+            - name: CPU_THREADS
+              value: "4"
+            # The model is baked into the image; never reach Hugging Face at startup.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: vexa-admin, key: TRANSCRIPTION_SERVICE_TOKEN }
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: { cpu: "2", memory: 2Gi }
+            limits: { cpu: "4", memory: 4Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+# The GPU realtime tier on the tainted GPU node. The CUDA image is amd64-only and has base.en
+# baked in; the service reads DEVICE=cuda COMPUTE_TYPE=float16 from the image defaults and admits
+# up to 20 concurrent requests on GPU (its own RTX-4090-benchmarked figure). Two replicas
+# time-slice the one RTX 4000 Ada: each gets the whole GPU while serving.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription-rt-gpu
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription-rt-gpu
+    app.kubernetes.io/part-of: quorum
+spec:
+  # One replica: the GPU node is a single point either way, and one GPU pod serves
+  # dozens of concurrent meetings (MAX_ACTIVE_REQUESTS=20 on GPU).
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexa-transcription-rt-gpu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vexa-transcription-rt-gpu
+        app.kubernetes.io/part-of: quorum
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        hivecommons.org/meetings-gpu: "true"
+      tolerations:
+        - key: meetings-gpu
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        - name: transcription
+          # main-a985e08-quorum (linux/amd64), hivecommons/vexa a985e08 (CUDA build, base.en baked in)
+          image: ghcr.io/hivecommons/vexa-transcription-gpu:main-a985e08-quorum@sha256:6e5e4d429b65988cbd3bcadcdd870bc39c52038aff2431202aab98f39815f9d7
+          env:
+            - name: WORKER_ID
+              value: "rt-gpu"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: vexa-admin, key: TRANSCRIPTION_SERVICE_TOKEN }
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: { cpu: "2", memory: 4Gi }
+            limits: { cpu: "4", memory: 8Gi, nvidia.com/gpu: 1 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+# The live endpoint: every realtime consumer calls http://vexa-transcription:8000.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vexa-transcription
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription
+    app.kubernetes.io/part-of: quorum
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vexa-transcription-rt-gpu
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# The batch endpoint (`small`, beam 5): http://vexa-transcription-batch:8000.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vexa-transcription-batch
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription-batch
+    app.kubernetes.io/part-of: quorum
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vexa-transcription
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

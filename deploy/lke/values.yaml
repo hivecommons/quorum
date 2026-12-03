@@ -1,0 +1,208 @@
+# Vexa Helm values for the shared Quorum meeting service on hive-oke (namespace `meetings`).
+#
+# Chart: deploy/helm/charts/vexa from hivecommons/vexa main at commit a985e08c91e587ba83b491d2cbb164288bd42414 (chart 0.13.4,
+# appVersion 0.13.4). Install with ./install.sh, which also creates the Secrets and applies the
+# namespace policy rendered from the `quorum` block below.
+#
+# All images are pinned to an exact tag AND digest. Every Vexa image (control plane, bot, CPU
+# transcription) is built from that same commit by hivecommons/vexa
+# (.github/workflows/quorum-images.yml, source=main) as ghcr.io/hivecommons/vexa-*:
+# main-<short sha>-quorum, multi-arch (linux/amd64 + linux/arm64); lke nodes are all amd64.
+# Upstream v0.12.28 lacks the meeting chat-post route, /ws chat events and the speak route that
+# Quorum needs, and upstream publishes control-plane images only for releases.
+#
+# Upgrading: build the fork commit (README), then a PR here bumps quorum.vexaCommit and every
+# pinned tag and digest below (and in transcription.yaml); nothing upgrades the cluster by itself.
+# Never pin the moving main-quorum tag.
+
+# ---- Quorum deployment knobs (read by install.sh, ignored by the chart) ----
+quorum:
+  # The hivecommons/vexa commit the chart is taken from and every Vexa image is built from.
+  vexaCommit: a985e08c91e587ba83b491d2cbb164288bd42414
+  # Most meeting-bot Pods that may run at once in `meetings`. Enforced twice:
+  #   1. ResourceQuota `meetings-quota`: pods = controlPlanePods + maxConcurrentBots
+  #      (bot Pods are bare Pods the runtime creates, so a quota cannot select only them);
+  #   2. each tenant user's max_concurrent_bots in admin-api (install.sh sets it to this value).
+  # Raising it needs node capacity: each bot is Guaranteed at runtime.workloadResources.meetingBot.
+  maxConcurrentBots: 4
+  # Steady-state non-bot Pods in `meetings`: gateway 2, admin-api 2, meeting-api 2, runtime 1,
+  # postgres 1, redis 1, versitygw 1, transcription 5 (GPU realtime 2, CPU realtime 2, batch 1),
+  # tts 2 (GPU 1, CPU 1), searxng 1. While a rollout surges, or an ops Pod (bucket Job, smoke
+  # test) runs, it uses bot slots; a rollout waits for a free slot.
+  # The GPU tier (vexa-transcription-rt-gpu, vexa-tts-gpu) runs on the betty-gpu OKE node pool,
+  # tainted `meetings-gpu=true:NoSchedule` and labelled `hivecommons.org/meetings-gpu=true`; the
+  # Cluster Autoscaler add-on keeps that pool between 0 and 1 nodes, so the GPU exists - and
+  # costs - only while those Pods are up. Scale them to 0 between meetings to scale the node
+  # away; the CPU realtime and tts deployments are the fallback (flip the two Service selectors
+  # in transcription.yaml / tts.yaml to vexa-transcription-rt / vexa-tts to use them).
+  controlPlanePods: 18
+  tenant:
+    name: hivecommons-hive
+    hostedHiveId: hosted-available-oke-11-placeholder-r05x
+
+fullnameOverride: vexa
+
+global:
+  imagePullPolicy: IfNotPresent
+
+# Secret `vexa-admin` is created by install.sh with random values (never in git). Keys:
+# ADMIN_API_TOKEN, INTERNAL_API_SECRET, TRANSCRIPTION_SERVICE_TOKEN, VEXA_DISPATCH_SIGNING_KEY,
+# NEXTAUTH_SECRET, VEXA_SERVICE_AUTHORITY_SECRET, VEXA_SYSTEM_WEBHOOK_SECRET, REDIS_PASSWORD,
+# RUNTIME_API_TOKEN, VEXA_MCP_DELEGATION_SECRET.
+secrets:
+  existingSecretName: vexa-admin
+
+# In-namespace versitygw (versitygw.yaml). Bucket created by the versitygw-bucket Job.
+storage:
+  s3:
+    endpoint: http://versitygw:7070
+    bucket: vexa-meetings
+    region: us-east-1
+    forcePathStyle: true
+    existingSecret: vexa-s3
+
+# The captured-signal tape (raw capture uploads for replay) stays off. This sets the chart default
+# (VEXA_CAPTURE_SIGNAL_DEFAULT); install.sh also sets the fleet-wide admin-api setting to "false".
+diagnostics:
+  captureSignal: "false"
+
+# The chart's NetworkPolicies are off: policy.yaml carries the gateway policy Quorum needs (the
+# chart's own would take the same name, vexa-gateway-ingress), the chart's namespace default-deny
+# would also cut off versitygw and the transcription service, and flannel on hive-oke enforces no
+# NetworkPolicy anyway. See README "Network".
+networkPolicy:
+  enabled: false
+
+# The MCP server is for agent toolbelts and personal MCP clients; Quorum uses neither.
+mcp:
+  enabled: false
+  image:
+    repository: ghcr.io/hivecommons/vexa-mcp
+    tag: main-a985e08-quorum@sha256:59760fe48d4bca01b16da7e634750a258b864b603828e0268605c6e7ec38cb51
+
+gateway:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/hivecommons/vexa-gateway
+    tag: main-a985e08-quorum@sha256:d218a5cb5f71912c2a863ee07539cb5ed226540a7d4e412729c36ee46ceb3d5a
+  service:
+    type: ClusterIP
+
+adminApi:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/hivecommons/vexa-admin-api
+    tag: main-a985e08-quorum@sha256:48ced34fdca695e831e3f8242e15e799045912f08d9f2ebf56f1686df5378002
+
+meetingApi:
+  replicaCount: 2
+  image:
+    repository: ghcr.io/hivecommons/vexa-meeting-api
+    tag: main-a985e08-quorum@sha256:3f1b4dc5fd656d5a41dadfde9f048f98c0138377e706e592a576b83051ab42b1
+  # Participants see this name; it says the bot takes notes (RFC: behaviour in the meeting).
+  defaultBotName: "Hive notes (AI notetaker)"
+  transcriptionServiceUrl: http://vexa-transcription:8000
+  extraEnv:
+    # No audio or video recording unless a request explicitly asks for it.
+    - name: RECORDING_ENABLED
+      value: "false"
+    # Voice: a bot may speak only when its POST /bots says voice_agent_enabled: true (Quorum
+    # sends that only for meeting.join with voice). This is the default for a request that does
+    # not say, so it stays "false": true would make every bot a speaking bot. See README "Voice".
+    - name: VOICE_AGENT_ENABLED
+      value: "false"
+    # Self-hosted Kokoro TTS in this namespace (tts.yaml), handed to voice bots.
+    - name: TTS_SERVICE_URL
+      value: http://vexa-tts:8880
+    - name: TTS_API_TOKEN
+      valueFrom:
+        secretKeyRef: { name: vexa-tts, key: TTS_API_TOKEN }
+
+runtime:
+  backend: k8s
+  replicaCount: 1
+  image:
+    repository: ghcr.io/hivecommons/vexa-runtime
+    tag: main-a985e08-quorum@sha256:7a53df9496b5161955fab2d01e543e454dc7425a792a91cfbfffb8ea352e7bac
+  # The meeting bot, from the same commit as everything else (hivecommons/vexa#15: lines are
+  # synthesized and played sentence by sentence from a per-sentence cache, the microphone is
+  # opened once at join and carries only the speech clip, the Meet final follows the pause by
+  # one transcription round trip, Teams utterances cross whole and Teams chat text is typed in
+  # and checked before send). install.sh also pre-pulls this image on every bot node.
+  browserImage: ghcr.io/hivecommons/vexa-bot:main-a985e08-quorum@sha256:ab501b2c93bc37387f87bfe3eb50a5e1a9692cc42348a99d7152e3199eafd2b0
+  # Agent workers are not used by Quorum (agentApi is off); pinned anyway so nothing is mutable.
+  agentImage: ghcr.io/hivecommons/vexa-agent-api:main-a985e08-quorum@sha256:dcd8f02988998cce9c72c02d7559767e7057f6ae1f6633547f521f2bfde86f27
+  agentWorkerImage: ghcr.io/hivecommons/vexa-agent-worker:main-a985e08-quorum@sha256:bc1931bbc91926eea83a9867b75657ed4a538a92ac41127369a00f2943d9d6da
+  # Each spawned bot Pod: Guaranteed QoS, request == limit. Sizing per upstream production
+  # guidance (deploy docs: ~1.0-1.3Gi steady, Teams spikes past 2Gi; do not go below 2560Mi).
+  workloadResources:
+    meetingBot:
+      cpu: 1
+      memoryMb: 2560
+    agentWorker:
+      cpu: 0.5
+      memoryMb: 1024
+  # Spawned bot Pods schedule on arm64 nodes (every hive-oke node today).
+  nodeSelector:
+    kubernetes.io/arch: amd64
+  # BOT_TTS_PREWARM: lines a voice bot synthesizes ahead of time, sentence by sentence and per
+  # voice, so they play at once (hivecommons/vexa#9, #15). These are hive Betty's fixed English
+  # lines: the short spoken intro (src/pkg/config/meetings_persona_spoken.go, with the default
+  # display name), her acknowledgements, progress and goodbye lines
+  # (src/pkg/meetings/betty/voice.go, meetings.LeavingText). The text must match what hive says
+  # exactly; keep them in step when those change.
+  ttsPrewarm: "Hi, I'm Betty Bee from the hive. I take notes and answer questions from the hive. The details are in chat.|Let me check on that.|One moment.|Good question, let me look.|Let me see.|Leaving now.|I'll dig into that and report back.|Still looking into that; I'll report back as soon as I have it.|I'm busy with another question, yours is next.|Did you mean the hive queue?"
+  # BOT_TTS_PREWARM_VOICES: the voices to prewarm at bot start besides the default. hive joins
+  # with voice_id af_heart (the persona's voice), so that is the voice her lines are said in.
+  ttsPrewarmVoices: "af_heart"
+  # BOT_STT_HOTWORDS: vocabulary sent with every transcription request from the bot, the same
+  # vocabulary quorum sends for Discord and the companion. "leave" stays right after the name:
+  # with it further down the list, "Betty leave." is heard as "Betty Lee".
+  sttHotwords: "Betty, leave, hive, hive queue, pull request, PR, issue, board pressure, crux, dibs, docs, homebrew-hive, hotshot, pluk, promptargs, rationguard, quorum, vexa, quorum-companion, Kubernetes, KubeCon, CNCF, Spektacular, Spek, Plaud, RFC, inbox, spoke, hub"
+  # BOT_LISTENING_TONE_TRIGGER: the speak line the bot answers with its listening chime instead of
+  # speech (hivecommons/vexa#38; the bot's default is "[[listening-tone]]"). It must equal
+  # LISTENING_TONE_TEXT in src/vexa/adapter.ts of the Quorum release hive runs, or the bot reads
+  # the token aloud; test/deploy-pins.test.ts checks this file against the adapter. Hive bundles
+  # Quorum by release (QUORUM_VERSION in hive's Dockerfile), so a token change lands here only
+  # together with a Quorum release that sends the new token.
+  listeningToneTrigger: "[[hive:listening-tone]]"
+  # Off: bots run under RuntimeDefault seccomp, as on v0.12. On, the chart runs a hostPath
+  # DaemonSet on every node to install a seccomp profile: that writes node files outside
+  # `meetings`, and its 4 Pods would take every bot slot in the namespace pod quota.
+  botSandbox:
+    enabled: false
+    installer:
+      enabled: false
+
+# Not needed by Quorum: no agent dispatch, no web UI (and no model credentials in this namespace).
+agentApi:
+  enabled: false
+terminal:
+  enabled: false
+dashboard:
+  enabled: false
+
+podDisruptionBudgets:
+  terminal:
+    enabled: false
+  agentApi:
+    enabled: false
+
+postgres:
+  enabled: true
+  image: docker.io/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClassName: linode-block-storage
+
+redis:
+  enabled: true
+  image: docker.io/valkey/valkey:8.1.11-alpine@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClassName: linode-block-storage
+
+ingress:
+  enabled: false

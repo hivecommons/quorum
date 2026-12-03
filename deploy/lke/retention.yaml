@@ -1,0 +1,137 @@
+# The central meetings service stores nothing long-term (the aging policy).
+#
+# Ownership of meeting data is the hive that used Betty: when a meeting ends, hive's HandOff
+# delivers the transcript and notes to that hive's inbox and then erases the meeting upstream
+# (quorum meeting.delete), and hive's own retention sweeper purges its copy later. This job is
+# the defense in depth for everything that path misses - a hive that crashed before handing
+# off, an orphaned bot, a meeting nobody adopted: every day it lists the tenant's meetings on
+# the gateway and deletes any whose records are older than RETENTION_DAYS, through the same
+# gateway route quorum's erase uses (DELETE /meetings/{platform}/{native_id}), so transcripts
+# and assets go with it. Raw audio is never recorded (capture_signal is off fleet-wide), so
+# there is no recording store to age: what transfers to the hive is the transcript.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: meetings-retention
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-retention
+    app.kubernetes.io/part-of: quorum
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: meetings-retention
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-retention
+    app.kubernetes.io/part-of: quorum
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["vexa-tenant-hivecommons-hive"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: meetings-retention
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-retention
+    app.kubernetes.io/part-of: quorum
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: meetings-retention
+subjects:
+  - kind: ServiceAccount
+    name: meetings-retention
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: meetings-retention
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-retention
+    app.kubernetes.io/part-of: quorum
+spec:
+  # Daily at 03:17 UTC, off the round hour.
+  schedule: "17 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: meetings-retention
+            app.kubernetes.io/part-of: quorum
+        spec:
+          serviceAccountName: meetings-retention
+          restartPolicy: Never
+          automountServiceAccountToken: true
+          containers:
+            - name: sweep
+              image: docker.io/python:3.12-alpine@sha256:05cda9777409a9c3ffddd94a4c476b79f0779a0b4857f0c7ed9226b6800b0d6f
+              env:
+                - name: GATEWAY_URL
+                  value: http://vexa-gateway:8000
+                # Meetings older than this are deleted: the hive that used them has had this
+                # long to hand off (which erases them at once); anything still here is an
+                # orphan.
+                - name: RETENTION_DAYS
+                  value: "7"
+              envFrom:
+                - secretRef:
+                    name: vexa-tenant-hivecommons-hive
+              command:
+                - python3
+                - -c
+                - |
+                  import json, os, sys, urllib.request
+                  from datetime import datetime, timedelta, timezone
+
+                  gw = os.environ["GATEWAY_URL"].rstrip("/")
+                  key = os.environ["api-key"]
+                  days = int(os.environ["RETENTION_DAYS"])
+                  cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+                  def call(method, path):
+                      req = urllib.request.Request(gw + path, method=method,
+                          headers={"X-API-Key": key})
+                      with urllib.request.urlopen(req, timeout=30) as r:
+                          body = r.read()
+                      return json.loads(body) if body else None
+
+                  gone = kept = 0
+                  for platform in ("google_meet", "teams", "zoom"):
+                      try:
+                          data = call("GET", f"/bots?platform={platform}&limit=100")
+                      except Exception as e:
+                          print(f"{platform}: list failed: {e}", file=sys.stderr)
+                          continue
+                      meetings = data.get("meetings", data) if isinstance(data, dict) else data
+                      for m in meetings or []:
+                          native = m.get("native_meeting_id") or m.get("meeting_id")
+                          when = m.get("ended_at") or m.get("created_at") or ""
+                          if not native:
+                              continue
+                          try:
+                              ts = datetime.fromisoformat(when.replace("Z", "+00:00"))
+                          except ValueError:
+                              ts = datetime.now(timezone.utc)
+                          if ts < cutoff:
+                              try:
+                                  call("DELETE", f"/meetings/{platform}/{native}")
+                                  gone += 1
+                                  print(f"deleted {platform}/{native} ({when})")
+                              except Exception as e:
+                                  print(f"{platform}/{native}: delete failed: {e}", file=sys.stderr)
+                          else:
+                              kept += 1
+                  print(f"retention sweep: {gone} deleted, {kept} within {days} days")
