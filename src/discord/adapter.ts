@@ -24,6 +24,7 @@ import {
   upsampleToStereo48k,
   Utterance,
 } from "../audio.js";
+import { loadRnnoise, RnnoiseFilter, SpeechFilter, type DenoiseFactory } from "./noise.js";
 import { SpeechSynth, splitSentences } from "./speech.js";
 import { renderListeningTone } from "../tone.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
@@ -164,6 +165,8 @@ export class DiscordAdapter implements PlatformAdapter {
   private readonly synth: SpeechSynth | undefined;
   /** The rendered listening tone (24 kHz mono), made on first use. */
   private toneClip: Buffer | undefined;
+  /** RNNoise engine when QUORUM_NOISE_SUPPRESSION=rnnoise and the optional module loads. */
+  private rnnoise: DenoiseFactory | undefined;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
     this.client = opts.runtime.createClient({ messageContent: true });
@@ -197,6 +200,10 @@ export class DiscordAdapter implements PlatformAdapter {
       await this.client.destroy();
       this.client = this.opts.runtime.createClient({ messageContent: false });
       await this.connect(token);
+    }
+    if (this.opts.config.noiseSuppression === "rnnoise") {
+      // Opt-in and optional: a missing module falls back to the energy gate rather than failing.
+      this.rnnoise = await loadRnnoise(this.opts.log);
     }
     this.ready = true;
     await this.registerCommands();
@@ -621,6 +628,25 @@ export class DiscordAdapter implements PlatformAdapter {
     return { id: userId, name: cached };
   }
 
+  /** Builds a filter for one speaker stream from config, with RNNoise when it is loaded. */
+  private createFilter(): SpeechFilter {
+    const cfg = this.opts.config;
+    const denoiser =
+      this.rnnoise && cfg.noiseSuppression === "rnnoise"
+        ? new RnnoiseFilter(this.rnnoise)
+        : undefined;
+    return new SpeechFilter(
+      {
+        mode: cfg.noiseSuppression,
+        threshold: cfg.noiseThreshold,
+        hangoverMs: cfg.noiseHangoverMs,
+        highpassHz: cfg.noiseHighpassHz,
+        floorRatio: cfg.noiseFloorRatio,
+      },
+      denoiser,
+    );
+  }
+
   /** Subscribes to one user's audio until silence, cutting it into segments. */
   private listen(meeting: Meeting, live: Live, userId: string): void {
     if (live.listening.has(userId) || meeting.terminal) {
@@ -633,21 +659,32 @@ export class DiscordAdapter implements PlatformAdapter {
     });
     const decoder = runtime.createDecoder();
     const utterance = new Utterance(this.now() - live.joinedAt);
+    const filter = this.createFilter();
+    const statsIntervalMs = config.noiseStatsIntervalS * MS_PER_S;
     const maxMs = config.discordMaxSegmentS * MS_PER_S;
     stream.on("data", (packet: Buffer) => {
       try {
-        utterance.push(toMono16k(decoder.decode(packet)));
+        const filtered = filter.process(toMono16k(decoder.decode(packet)));
+        utterance.push(filtered.samples);
       } catch (err) {
         this.opts.log.debug("discord: dropped an undecodable packet", { error: String(err) });
         return;
       }
+      filter.stats.maybeLog(this.opts.log, userId, this.now(), statsIntervalMs);
       if (utterance.durationMs >= maxMs) {
         this.enqueueFlush(meeting, live, userId, utterance);
       }
     });
+    let finished = false;
     const done = (): void => {
+      if (finished) {
+        return;
+      }
+      finished = true;
       live.listening.delete(userId);
       decoder.delete?.();
+      filter.destroy();
+      filter.stats.logFinal(this.opts.log, userId);
       this.enqueueFlush(meeting, live, userId, utterance);
     };
     stream.once("end", done);

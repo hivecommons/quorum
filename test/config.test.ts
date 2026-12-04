@@ -47,6 +47,41 @@ describe("loadConfig", () => {
     expect(c.vexaUrl).toBeUndefined();
   });
 
+  it("defaults Discord noise suppression to the energy gate", () => {
+    expect(loadConfig({})).toMatchObject({
+      noiseSuppression: "gate",
+      noiseThreshold: 500,
+      noiseHangoverMs: 300,
+      noiseHighpassHz: 0,
+      noiseFloorRatio: 0,
+      noiseStatsIntervalS: 60,
+    });
+  });
+
+  it("reads the noise suppression switches and rejects an unknown mode", () => {
+    expect(
+      loadConfig({
+        QUORUM_NOISE_SUPPRESSION: "rnnoise",
+        QUORUM_NOISE_THRESHOLD: "800",
+        QUORUM_NOISE_HANGOVER_MS: "500",
+        QUORUM_NOISE_HIGHPASS_HZ: "80",
+        QUORUM_NOISE_FLOOR_RATIO: "2.5",
+        QUORUM_NOISE_STATS_INTERVAL_S: "0",
+      }),
+    ).toMatchObject({
+      noiseSuppression: "rnnoise",
+      noiseThreshold: 800,
+      noiseHangoverMs: 500,
+      noiseHighpassHz: 80,
+      noiseFloorRatio: 2.5,
+      noiseStatsIntervalS: 0,
+    });
+    expect(loadConfig({ QUORUM_NOISE_SUPPRESSION: "off" }).noiseSuppression).toBe("off");
+    expect(() => loadConfig({ QUORUM_NOISE_SUPPRESSION: "silero" })).toThrow(
+      /QUORUM_NOISE_SUPPRESSION/,
+    );
+  });
+
   it("defaults the speech, leave and early transcription settings", () => {
     expect(loadConfig({})).toMatchObject({
       ttsCacheMaxBytes: 33_554_432,

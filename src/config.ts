@@ -40,6 +40,12 @@ export const DEFAULTS = {
   discordMinSegmentMs: 300,
   discordMaxSegmentS: 30,
   discordVadThreshold: 500,
+  noiseSuppression: "gate" as const,
+  noiseThreshold: 500,
+  noiseHangoverMs: 300,
+  noiseHighpassHz: 0,
+  noiseFloorRatio: 0,
+  noiseStatsIntervalS: 60,
   discordJoinTimeoutS: 20,
   discordRequestTtlS: 300,
   discordAudioWatchdogS: 90,
@@ -119,6 +125,22 @@ export interface Config {
   discordMaxSegmentS: number;
   /** Frame RMS (int16 scale) a Discord segment's speech must reach; quieter edges are trimmed. */
   discordVadThreshold: number;
+  /**
+   * Discord receive noise handling (QUORUM_NOISE_SUPPRESSION): `gate` (default) drops frames
+   * below the speech gate, `rnnoise` also denoises when the optional module is installed, `off`
+   * passes everything through.
+   */
+  noiseSuppression: "gate" | "rnnoise" | "off";
+  /** Frame RMS (int16 scale) that opens a Discord speaker's gate (QUORUM_NOISE_THRESHOLD). */
+  noiseThreshold: number;
+  /** How long the gate stays open after the last speech frame (QUORUM_NOISE_HANGOVER_MS). */
+  noiseHangoverMs: number;
+  /** High-pass cutoff in Hz applied before the gate; 0 disables (QUORUM_NOISE_HIGHPASS_HZ). */
+  noiseHighpassHz: number;
+  /** Adaptive floor multiplier: threshold is at least floor*ratio; 0 disables (QUORUM_NOISE_FLOOR_RATIO). */
+  noiseFloorRatio: number;
+  /** How often each speaker's gate counters are logged; 0 disables (QUORUM_NOISE_STATS_INTERVAL_S). */
+  noiseStatsIntervalS: number;
   discordJoinTimeoutS: number;
   discordRequestTtlS: number;
   /**
@@ -186,6 +208,28 @@ export function parseListen(raw: string): { host: string; port: number } {
   }
   const host = m[1] ?? (m[2] || "127.0.0.1");
   return { host, port };
+}
+
+function nonNegativeNumber(env: Env, name: string, fallback: number): number {
+  const raw = optional(env, name);
+  if (raw === undefined) {
+    return fallback;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`${name} must be a non-negative number, got ${JSON.stringify(raw)}`);
+  }
+  return n;
+}
+
+function noiseMode(env: Env): "gate" | "rnnoise" | "off" {
+  const v = (optional(env, "QUORUM_NOISE_SUPPRESSION") ?? "gate").toLowerCase();
+  if (v === "gate" || v === "rnnoise" || v === "off") {
+    return v;
+  }
+  throw new Error(
+    `QUORUM_NOISE_SUPPRESSION must be gate, rnnoise or off, got ${JSON.stringify(v)}`,
+  );
 }
 
 function bool(env: Env, name: string): boolean {
@@ -292,6 +336,16 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_DISCORD_VAD_THRESHOLD",
       DEFAULTS.discordVadThreshold,
+    ),
+    noiseSuppression: noiseMode(env),
+    noiseThreshold: nonNegativeInt(env, "QUORUM_NOISE_THRESHOLD", DEFAULTS.noiseThreshold),
+    noiseHangoverMs: nonNegativeInt(env, "QUORUM_NOISE_HANGOVER_MS", DEFAULTS.noiseHangoverMs),
+    noiseHighpassHz: nonNegativeInt(env, "QUORUM_NOISE_HIGHPASS_HZ", DEFAULTS.noiseHighpassHz),
+    noiseFloorRatio: nonNegativeNumber(env, "QUORUM_NOISE_FLOOR_RATIO", DEFAULTS.noiseFloorRatio),
+    noiseStatsIntervalS: nonNegativeInt(
+      env,
+      "QUORUM_NOISE_STATS_INTERVAL_S",
+      DEFAULTS.noiseStatsIntervalS,
     ),
     discordJoinTimeoutS: positiveInt(
       env,

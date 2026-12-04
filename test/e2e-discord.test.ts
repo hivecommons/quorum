@@ -290,6 +290,32 @@ describe("Discord voice", () => {
     expect(stt.bodies).toHaveLength(3);
   });
 
+  it("gates room noise so a noise-only utterance never reaches the transcription service", async () => {
+    await boot();
+    const id = await joinDiscord();
+    const conn = rt.connections[0];
+    conn?.speaking.emit("start", "500001");
+    const s = conn?.streams.get("500001");
+    // 25 frames of steady room noise, well below the default 500 RMS gate, never becomes speech.
+    for (let i = 0; i < 25; i++) s?.emit("data", pcm48(20, 200));
+    s?.emit("end");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(stt.bodies).toHaveLength(0);
+    expect((await H().call("transcript.read", { meeting_id: id })).segments).toHaveLength(0);
+
+    // The same speaker talking over the noise still reaches STT.
+    stt.replies.push({ status: 200, body: { text: "over the television" } });
+    conn?.speaking.emit("start", "500001");
+    const s2 = conn?.streams.get("500001");
+    for (let i = 0; i < 25; i++) s2?.emit("data", pcm48(20, 1200));
+    s2?.emit("end");
+    await until(() => stt.bodies.length === 1);
+    const segs = (await H().call("transcript.read", { meeting_id: id })).segments as {
+      text: string;
+    }[];
+    expect(segs.map((x) => x.text)).toEqual(["over the television"]);
+  });
+
   it("tracks people joining and leaving the channel", async () => {
     await boot();
     const id = await joinDiscord();
