@@ -15,7 +15,11 @@ import {
   upsampleToStereo48k,
 } from "../src/audio.js";
 import { isDisallowedIntents } from "../src/discord/adapter.js";
-import { loadDiscordRuntime } from "../src/discord/runtime.js";
+import {
+  confineOpusBuffers,
+  loadDiscordRuntime,
+  type OpusScratch,
+} from "../src/discord/runtime.js";
 import {
   buildHotwords,
   buildPrompt,
@@ -464,6 +468,70 @@ describe("loadDiscordRuntime", () => {
     const resource = rt.voice.createOpusResource(Readable.from([packet], { objectMode: true }));
     expect(resource).toBeDefined();
     player.stop(true);
+  });
+
+  it("bases each Opus scratch view on the pointer malloc returned, not twice it", () => {
+    const raw = new OpusScript(48000, 2, OpusScript.Application.AUDIO, { wasm: false });
+    const scratch = raw as unknown as OpusScratch;
+    // opusscript addresses uint16 elements, so its view starts at 2 * the reservation.
+    expect(scratch.inPCM.byteOffset).toBe(scratch.inPCMPointer * 2);
+    confineOpusBuffers(scratch);
+    expect(scratch.inPCM.byteOffset).toBe(scratch.inPCMPointer);
+    expect(scratch.outPCM.byteOffset).toBe(scratch.outPCMPointer);
+    expect(raw.encode(pcm48(20, 3000), OPUS_FRAME_SAMPLES).length).toBeGreaterThan(0);
+    raw.delete();
+  });
+
+  it("leaves an Opus layout it does not recognise untouched", () => {
+    const scratch = (inPCM: Uint16Array, outPCM: Uint16Array): OpusScratch => ({
+      inPCM,
+      outPCM,
+      inPCMPointer: 256,
+      inPCMLength: 1024,
+      outPCMPointer: 3000,
+      outPCMLength: 1024,
+    });
+    const heap = new ArrayBuffer(4096);
+    const doubling = new Uint16Array(heap, 512, 512);
+    const output = new Uint16Array(heap, 3000, 512);
+    const cases = [
+      // Missing or unusable pointers (a different opusscript shape).
+      { ...scratch(doubling, output), inPCMPointer: 0 },
+      { ...scratch(doubling, output), inPCMPointer: Number.NaN },
+      // Views from two different heaps.
+      { ...scratch(doubling, new Uint16Array(new ArrayBuffer(4096), 3000, 512)) },
+      // Already based on the reservation.
+      scratch(new Uint16Array(heap, 256, 512), output),
+      // A layout this fix does not know.
+      scratch(new Uint16Array(heap, 128, 512), output),
+      // The reservation would not fit in the heap.
+      { ...scratch(doubling, output), outPCMPointer: 4000 },
+    ];
+    for (const instance of cases) {
+      const before = instance.inPCM.byteOffset;
+      confineOpusBuffers(instance);
+      expect(instance.inPCM.byteOffset).toBe(before);
+    }
+  });
+
+  it("keeps a decoder per speaker from corrupting the shared speech encoder", async () => {
+    const rt = await loadDiscordRuntime();
+    // A live meeting keeps one decoder per speaker plus the speech encoder, all in one module.
+    const firstDecoder = rt.createDecoder();
+    const firstEncoder = rt.createEncoder();
+    const decoders = [firstDecoder, ...Array.from({ length: 7 }, () => rt.createDecoder())];
+    const encoders = [firstEncoder, ...Array.from({ length: 3 }, () => rt.createEncoder())];
+    const packet = firstEncoder.encode(pcm48(20, 4000), OPUS_FRAME_SAMPLES);
+    expect(() => {
+      for (let round = 0; round < 50; round++) {
+        for (const dec of decoders) dec.decode(packet);
+        for (const enc of encoders) enc.encode(pcm48(20, 500 + round), OPUS_FRAME_SAMPLES);
+      }
+    }).not.toThrow();
+    // Speech still encodes and decodes normally after all of that traffic.
+    const after = firstEncoder.encode(pcm48(20, 4000), OPUS_FRAME_SAMPLES);
+    expect(after.length).toBeGreaterThan(0);
+    expect(firstDecoder.decode(after).length).toBe(OPUS_FRAME_BYTES);
   });
 
   it("joinVoiceChannel goes through @discordjs/voice", async () => {
