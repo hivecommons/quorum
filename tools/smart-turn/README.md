@@ -1,0 +1,126 @@
+# smart-turn v3 sidecar (Spike C1)
+
+C1 from [RFC hivecommons/hive#21408](https://github.com/hivecommons/hive/issues/21408) and
+[spike C #21411](https://github.com/hivecommons/hive/issues/21411). A small HTTP service that
+scores whether a speaker has finished their turn, so quorum can finalize a companion segment at
+the early pause instead of always waiting out the 500 ms silence window.
+
+It runs in Python next to the shared transcription service, where `onnxruntime` and HuggingFace's
+`WhisperFeatureExtractor` already exist. That avoids two risks at once: a second native dependency
+in the single-file quorum bundle, and ONNX Runtime packaging in the companion app. C2 (the
+companion port) remains the follow-up.
+
+**Status: opt-in tooling, not wired into quorum.** On the only fixture available here (synthetic
+TTS) the detector fails the RFC's "without more false cut-ins" bar. The quorum turn route and
+barge-in are deliberately held until the consented real fixture is measured. See "Scorecard".
+
+## Wire format
+
+```
+POST /turn-complete
+Content-Type: application/octet-stream
+body: raw mono 16 kHz s16le PCM, the turn audio so far (the last 8 s are scored)
+
+200 {"complete": true, "probability": 0.93, "latency_ms": 42.1, "model": "smart-turn-v3.2-cpu"}
+400 empty body, odd byte count, missing Content-Length
+413 body over 32 s
+415 Content-Type other than application/octet-stream
+
+GET /healthz -> {"ok": true, "model": "smart-turn-v3.2-cpu"}
+```
+
+The model is `smart-turn-v3.2-cpu.onnx` (BSD-2-Clause, `pipecat-ai/smart-turn-v3`), 8,679,182
+bytes. It is fetched by `fetch-model.sh` with a pinned SHA-256 and is not committed.
+
+## Run
+
+```
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+./fetch-model.sh .
+python server.py --model ./smart-turn-v3.2-cpu.onnx --port 8081
+```
+
+Tests (the model shape test needs `SMART_TURN_MODEL`):
+
+```
+SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python -m unittest discover -s test -v
+```
+
+Score a fixture of `phrase-*.raw` files (mono 16 kHz s16le, one complete utterance each):
+
+```
+SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python score.py /path/to/fixture --json c1.json
+```
+
+Docker:
+
+```
+docker build -t smart-turn-sidecar .
+docker run --rm -p 8081:8081 smart-turn-sidecar
+```
+
+## Scorecard (synthetic fixture, 2026-12-04)
+
+Fixture: the Spike A synthetic fixture, five TTS phrases from macOS `say` over generated noise
+beds (clearly synthetic; the RFC's consented fixture is still needed). Probe: score the turn
+audio so far plus 100 ms of silence, the moment quorum would make the early-pause decision.
+
+Probability of "turn complete":
+
+| cut  | p0    | p1    | p2    | p3    | p4    | mean  |
+| ---- | ----- | ----- | ----- | ----- | ----- | ----- |
+| 40%  | 0.975 | 0.092 | 0.897 | 0.015 | 0.758 | 0.548 |
+| 60%  | 0.010 | 0.008 | 0.965 | 0.053 | 0.083 | 0.224 |
+| 80%  | 0.017 | 0.055 | 0.214 | 0.041 | 0.982 | 0.262 |
+| 100% | 0.938 | 0.044 | 0.957 | 0.829 | 0.982 | 0.750 |
+
+| threshold | false early ends | true ends |
+| --------- | ---------------- | --------- |
+| 0.5       | 5/15 (33%)       | 4/5 (80%) |
+| 0.6       | 5/15 (33%)       | 4/5 (80%) |
+| 0.7       | 5/15 (33%)       | 4/5 (80%) |
+| 0.8       | 4/15 (27%)       | 4/5 (80%) |
+| 0.9       | 3/15 (20%)       | 3/5 (60%) |
+
+- Inference: median 93 ms per call including feature extraction (model-only about 42 ms), single
+  thread, CPU.
+- Sanity: pure silence scores 0.987 and noise 0.957 on the int8 model. The fp32 export scores
+  0.462 on silence. The service is only called after Silero has just seen speech, but this is a
+  reason to prefer the fp32 export for any decision that matters.
+- `persona_timings` (heard-to-answer) is not measured: that needs a live hive, quorum, and
+  transcription stack with the addressed lines labelled, which this environment does not have.
+
+## Verdict
+
+Do not enable this yet. At every sensible threshold a third of mid-sentence pauses are called
+complete, which means cutting speakers off, and the true-end rate is 80 percent on five phrases.
+That is a small, synthetic sample and real conversational speech may behave differently, but the
+RFC's adoption condition is "clearly lowers time to answer without more false cut-ins". This does
+not clear it.
+
+Next, in order:
+
+1. Score this sidecar on the RFC Q4 fixture (consented community recordings plus a consented
+   laptop-speaker and overlap session, identities scrubbed) and a live `persona_timings` run. The
+   harness is built for that; only the data is missing.
+2. If it clears the bar, add quorum's additive `POST /companion/turn` contract route (channel,
+   seq, complete) and wire it at `QUORUM_COMPANION_EARLY_MS`, behind a flag.
+3. Barge-in as a separate `quorum.contract/v1.x` PR: settle the pending `say` with `cancelled`
+   and add `outbox.cancel_speech` for the companion to stop playback.
+4. C2, the companion port with `mel_spec` (MIT) and `ort` pinned `=2.0.0-rc.12`, only if C1 shows
+   value.
+
+## Gotcha worth recording
+
+Upstream `inference.py` left-pads to 8 s (`audio_utils.truncate_audio_to_last_n_seconds`). Right
+padding, which is what `WhisperFeatureExtractor(padding="max_length")` does on its own, puts the
+turn end in the middle of the window and makes almost every input look complete. The first probe
+here made that mistake and reported 100 percent complete at every cut point.
+
+## Licensing
+
+This code is Apache-2.0 (the repository license). The model is BSD-2-Clause
+(`pipecat-ai/smart-turn-v3`, Whisper Tiny backbone, about 8M parameters). Dependencies are
+`numpy` (BSD-3), `onnxruntime` (MIT), and `transformers` (Apache-2.0). No model weights are
+committed.

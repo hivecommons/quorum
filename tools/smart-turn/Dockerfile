@@ -1,0 +1,20 @@
+# C1 sidecar: smart-turn v3 next to the shared transcription service.
+FROM python:3.12-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY server.py score.py fetch-model.sh ./
+# Pinned model (BSD-2-Clause); fetch-model.sh verifies the SHA-256.
+RUN ./fetch-model.sh /app
+
+ENV SMART_TURN_MODEL=/app/smart-turn-v3.2-cpu.onnx \
+    SMART_TURN_HOST=0.0.0.0 \
+    SMART_TURN_PORT=8081
+EXPOSE 8081
+ENTRYPOINT ["python", "server.py"]
