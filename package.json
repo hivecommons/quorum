@@ -25,6 +25,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:tools": "node --test tools/betty-sim/test/*.test.js",
     "smoke": "node scripts/smoke.mjs dist/quorum.mjs"
   },
   "devDependencies": {

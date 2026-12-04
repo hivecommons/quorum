@@ -1,0 +1,49 @@
+{
+  "name": "two-person",
+  "description": "Ana is mid-conversation with Betty when Ben joins. Ana asks Ben a question (Betty should stay out of it), then Ben asks Betty a name-addressed question.",
+  "speakers": [
+    { "name": "Ana", "nickname": "Ana (sim)", "voice": "af_heart" },
+    { "name": "Ben", "nickname": "Ben (sim)", "voice": "am_michael" }
+  ],
+  "steps": [
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Betty, what is on the schedule for this morning?",
+      "delay_ms": 500,
+      "wait_for_reply_ms": 30000
+    },
+    {
+      "speaker": "Ben",
+      "mode": "voice",
+      "text": "Hey everyone, sorry I'm late. I just joined.",
+      "delay_ms": 1500
+    },
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Ben, did you get a chance to read the agenda?",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 5000
+    },
+    {
+      "speaker": "Ben",
+      "mode": "chat",
+      "text": "I did, thanks. Skimming the last section now.",
+      "delay_ms": 700
+    },
+    {
+      "speaker": "Ben",
+      "mode": "voice",
+      "text": "Betty, can you summarize the action items from last week?",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 45000
+    },
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Great, that covers it. Thanks Betty, we're done for now.",
+      "delay_ms": 700
+    }
+  ]
+}

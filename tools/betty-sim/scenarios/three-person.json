@@ -1,0 +1,55 @@
+{
+  "name": "three-person",
+  "description": "Three people with quick interjections, then a room-addressed question that Betty may answer, then a name-addressed follow-up.",
+  "speakers": [
+    { "name": "Ana", "nickname": "Ana (sim)", "voice": "af_heart" },
+    { "name": "Ben", "nickname": "Ben (sim)", "voice": "am_michael" },
+    { "name": "Cy", "nickname": "Cy (sim)", "voice": "bf_emma" }
+  ],
+  "steps": [
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Good morning, everyone. How is everybody doing?",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Cy",
+      "mode": "voice",
+      "text": "Pretty good, thanks. Traffic was awful, though.",
+      "delay_ms": 800
+    },
+    {
+      "speaker": "Ben",
+      "mode": "voice",
+      "text": "Same here. At least the coffee is still warm.",
+      "delay_ms": 800
+    },
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Does anyone know what time the demo starts?",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 20000
+    },
+    {
+      "speaker": "Cy",
+      "mode": "chat",
+      "text": "I think it is at ten, but I am not certain.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Ben",
+      "mode": "voice",
+      "text": "Betty, can you confirm the demo time?",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 45000
+    },
+    {
+      "speaker": "Ana",
+      "mode": "voice",
+      "text": "Perfect. Thanks everyone, and thanks Betty. Talk soon.",
+      "delay_ms": 700
+    }
+  ]
+}

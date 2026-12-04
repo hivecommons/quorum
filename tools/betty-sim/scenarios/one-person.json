@@ -1,0 +1,40 @@
+{
+  "name": "one-person",
+  "description": "One person greets Betty, asks a weather question, fills the location slot, drops a chat line, then says bye.",
+  "speakers": [{ "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" }],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Hi Betty, are you there?",
+      "delay_ms": 500,
+      "wait_for_reply_ms": 30000
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "What is the weather going to be like tomorrow?",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 45000
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "I'm in Raleigh, North Carolina.",
+      "delay_ms": 700,
+      "wait_for_reply_ms": 45000
+    },
+    {
+      "speaker": "Dana",
+      "mode": "chat",
+      "text": "Also leaving this here so the transcript has a text line: forecast for Raleigh tomorrow.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "That's all I needed. Thanks, Betty. Goodbye!",
+      "delay_ms": 700
+    }
+  ]
+}

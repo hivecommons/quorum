@@ -21,6 +21,25 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
     },
   },
+  // tools/betty-sim is a standalone Node ESM tool (plain .js with its own package.json), so it
+  // needs the Node globals explicitly.
+  {
+    files: ["tools/**/*.js"],
+    languageOptions: {
+      globals: {
+        AbortController: "readonly",
+        AbortSignal: "readonly",
+        Buffer: "readonly",
+        URL: "readonly",
+        TextEncoder: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
+        fetch: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+      },
+    },
+  },
   // Platform adapters must not import each other: code two adapters share lives in src/ (#65, #79).
   ...["companion", "discord", "vexa"].map((adapter) => ({
     files: [`src/${adapter}/**/*.ts`],
