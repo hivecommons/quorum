@@ -102,6 +102,8 @@ interface Live {
   drained?: Promise<void>;
   /** Per speaker: segments waiting for transcription, and whether one is being transcribed. */
   stt: Map<string, SpeakerQueue>;
+  /** Users who left the channel; a segment of theirs transcribed later must not re-add them. */
+  departed: Set<string>;
   /** Voice watchdog interval; undefined while the watchdog is off or a rejoin is in flight. */
   watchdog?: NodeJS.Timeout;
   /** When the connection was first seen not Ready; undefined while it is Ready. */
@@ -373,6 +375,7 @@ export class DiscordAdapter implements PlatformAdapter {
       playing: false,
       toning: false,
       stt: new Map(),
+      departed: new Set(),
       rejoined: false,
       rejoining: false,
     };
@@ -612,13 +615,18 @@ export class DiscordAdapter implements PlatformAdapter {
   private onVoiceState(before: VoiceStateLike, after: VoiceStateLike): void {
     for (const [id, live] of this.live) {
       const meeting = this.opts.registry.get(id);
-      if (!meeting || after.member?.user.bot) continue;
+      if (!meeting) continue;
       const userId = after.id;
       if (after.channelId === live.channel.id) {
+        live.departed.delete(userId);
+        if (after.member?.user.bot) continue;
         const name = nameOf(after.member ?? undefined, userId);
         live.names.set(userId, name);
         meeting.addParticipant({ id: userId, name });
       } else if (before.channelId === live.channel.id) {
+        // Bots too: a bot is not added on joining, but one that spoke is on the roster through
+        // its segments and must drop off when it leaves.
+        live.departed.add(userId);
         meeting.removeParticipant(userId);
       }
     }
@@ -795,6 +803,10 @@ export class DiscordAdapter implements PlatformAdapter {
       end: endMs / MS_PER_S,
       final: true,
     });
+    // The segment adds its speaker; one who left while it was transcribed stays off the roster.
+    if (live.departed.has(userId)) {
+      meeting.removeParticipant(userId);
+    }
   }
 
   /**

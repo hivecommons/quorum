@@ -4,7 +4,7 @@ import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
 import { silentLogger, createLogger, type Logger } from "../src/log.js";
-import { Meeting, Registry } from "../src/meeting.js";
+import { Meeting, Registry, type Person } from "../src/meeting.js";
 import type { Transcriber } from "../src/transcribe.js";
 import {
   FakeChannel,
@@ -423,6 +423,68 @@ describe("Discord voice", () => {
     );
     st = await H().call("meeting.status", { meeting_id: id });
     expect((st.participants as { name: string }[]).map((p) => p.name)).toEqual(["Ana"]);
+  });
+
+  it("attributes three simultaneous bot speakers apart and drops each from the roster on leaving", async () => {
+    await boot();
+    const id = await joinDiscord();
+    const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    const sims = [
+      member("700001", "betty-sim", true),
+      member("700002", "betty-sim-alex", true),
+      member("700003", "betty-sim-sam", true),
+    ];
+    for (const m of sims) {
+      channel.members.set(m.id, m);
+      rt.client.emit(
+        "voiceStateUpdate",
+        { id: m.id, channelId: null },
+        { id: m.id, channelId: CHANNEL, member: m },
+      );
+    }
+    const roster = async (): Promise<string[]> => {
+      const st = await H().call("meeting.status", { meeting_id: id });
+      return (st.participants as Person[]).map((p) => p.id).sort();
+    };
+    const leave = (userId: string): void => {
+      rt.client.emit(
+        "voiceStateUpdate",
+        { id: userId, channelId: CHANNEL },
+        { id: userId, channelId: null, member: sims.find((m) => m.id === userId) },
+      );
+    };
+    const speakers = (): Person[] =>
+      sse.events.filter((e) => e.type === "segment").map((e) => e.speaker as Person);
+
+    // All three are talking at once, each on a stream of its own.
+    for (const m of sims) conn.speaking.emit("start", m.id);
+    for (let i = 0; i < 25; i++) {
+      for (const m of sims) conn.streams.get(m.id)?.emit("data", pcm48(20));
+    }
+    conn.streams.get("700001")?.emit("end");
+    conn.streams.get("700002")?.emit("end");
+    await sse.waitFor(() => speakers().length === 2);
+    expect(await roster()).toEqual(["500001", "700001", "700002"]);
+
+    // The third leaves while its last line is still being transcribed: the line is kept and
+    // attributed to it, and it does not come back onto the roster.
+    conn.streams.get("700003")?.emit("end");
+    leave("700003");
+    await sse.waitFor(() => speakers().length === 3);
+    expect(speakers().map((p) => `${p.id} ${p.name}`).sort()).toEqual([
+      "700001 betty-sim",
+      "700002 betty-sim-alex",
+      "700003 betty-sim-sam",
+    ]);
+    expect(await roster()).toEqual(["500001", "700001", "700002"]);
+
+    leave("700001");
+    expect(await roster()).toEqual(["500001", "700002"]);
+    leave("700002");
+    expect(await roster()).toEqual(["500001"]);
+    sse.close();
   });
 
   it("posts chat to the voice channel's text chat and refuses say", async () => {

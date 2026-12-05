@@ -63,7 +63,7 @@ function clip(text) {
   return text.length > MAX_LOG_TEXT ? `${text.slice(0, MAX_LOG_TEXT)}...` : text;
 }
 
-async function connect(runtime, config, group, needsVoice, log) {
+export async function connect(runtime, config, group, needsVoice, log) {
   const client = runtime.createClient();
   let connection;
   try {
@@ -84,10 +84,15 @@ async function connect(runtime, config, group, needsVoice, log) {
       if (!channel?.isVoiceBased?.()) {
         throw new ConfigError(`VOICE_CHANNEL_ID ${config.voiceChannelId} is not a voice channel`);
       }
+      // @discordjs/voice keeps one connection per (group, guild) in the process and hands an
+      // existing one back. Without a group of its own, every bot after the first would get the
+      // first bot's connection: its audio heard as the first bot, and its player replacing the
+      // first bot's. One group per bot user gives each bot its own connection.
       connection = runtime.joinVoiceChannel({
         channelId: config.voiceChannelId,
         guildId: config.guildId,
         adapterCreator: guild.voiceAdapterCreator,
+        group: client.user.id,
       });
       await runtime.entersState(connection, runtime.VoiceConnectionStatus.Ready, JOIN_TIMEOUT_MS);
       player = runtime.createAudioPlayer();
