@@ -313,15 +313,24 @@ export class DiscordAdapter implements PlatformAdapter {
   /**
    * Discord gives a bot one voice state per guild: joining a second channel moves it, and tearing
    * either connection down then disconnects both. So a join for another channel of a guild this
-   * bot is in, or is joining, is refused. Another adapter is another bot and is not affected.
+   * bot is in, or is joining, is refused. A meeting that ended with its attempt still in flight
+   * holds every channel, its own included: settling that attempt destroys its connection, which
+   * would disconnect a newer one. Another adapter is another bot and is not affected.
    */
   private requireFreeGuild(meeting: Meeting): void {
     const present = [...this.live.keys()]
       .map((id) => this.opts.registry.get(id))
-      .filter((m) => m !== undefined && !m.terminal);
+      .filter((m): m is Meeting => m !== undefined && !m.terminal);
     const other = [...this.joining, ...present].find(
-      (m) => m && m.guildId === meeting.guildId && m.channelId !== meeting.channelId,
+      (m) => m.guildId === meeting.guildId && (m.terminal || m.channelId !== meeting.channelId),
     );
+    if (other?.terminal) {
+      throw new QuorumError(
+        "blocked",
+        `the bot is still dropping an earlier connection in that guild (meeting ${other.id}). ` +
+          "Try again shortly",
+      );
+    }
     if (other) {
       throw new QuorumError(
         "blocked",
@@ -337,6 +346,9 @@ export class DiscordAdapter implements PlatformAdapter {
     // Checked and claimed before the first await, so concurrent joins cannot both pass.
     this.requireFreeGuild(meeting);
     this.joining.add(meeting);
+    // Out of `requested` before the first await, so a repeat join returns this meeting instead of
+    // connecting it a second time.
+    meeting.setState("joining");
     try {
       await this.joinChannel(meeting);
     } finally {
@@ -375,7 +387,6 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     // Left while the channel was being looked up: do not connect at all.
     if (meeting.terminal) return;
-    meeting.setState("joining");
     const { voice } = this.opts.runtime;
     const connection = voice.joinVoiceChannel({
       guildId,

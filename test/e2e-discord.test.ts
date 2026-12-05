@@ -262,12 +262,41 @@ describe("Discord voice", () => {
       expect(await joinOther()).toMatchObject(busy(first));
       await H().call("meeting.leave", { meeting_id: first });
       expect(await joinOther()).toMatchObject(busy(first));
+      // Its own channel too: the old attempt's teardown would disconnect the new connection.
+      expect(
+        await H().call("meeting.join", {
+          platform: "discord",
+          guild_id: GUILD,
+          channel_id: CHANNEL,
+        }),
+      ).toMatchObject(busy(first));
       release();
       expect(await pending).toMatchObject({ ok: true, state: "ended" });
       expect(rt.connections.every((c) => c.destroyed)).toBe(true);
       expect(await joinOther()).toMatchObject({ ok: true, state: "live" });
     },
   );
+
+  it("returns the same meeting for a repeat join while the first is still looking up", async () => {
+    await boot();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const fetch = guild.channels.fetch;
+    guild.channels.fetch = async (cid: string) => {
+      await gate;
+      return fetch(cid);
+    };
+    const args = { platform: "discord", guild_id: GUILD, channel_id: CHANNEL };
+    const pending = H().call("meeting.join", args);
+    await until(() => H().q.quorum.registry.all().length === 1);
+    const repeat = await H().call("meeting.join", args);
+    expect(repeat).toMatchObject({ ok: true, state: "joining" });
+    release();
+    expect(await pending).toMatchObject({ meeting_id: repeat.meeting_id, state: "live" });
+    expect(rt.connections).toHaveLength(1);
+  });
 
   it("holds the guild through a watchdog rejoin, even one the meeting is left during", async () => {
     await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
