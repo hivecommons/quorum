@@ -20,7 +20,10 @@ async function sweep(fails: (method: string, url: string) => boolean) {
     const { method = "", url = "" } = req;
     requests.push(`${method} ${url}`);
     const meetings = url.includes("platform=google_meet")
-      ? ["old-1", "old-2"].map((id) => ({ native_meeting_id: id, ended_at: "2000-01-01T00:00:00Z" }))
+      ? ["old-1", "old-2"].map((id) => ({
+          native_meeting_id: id,
+          ended_at: "2000-01-01T00:00:00Z",
+        }))
       : [];
     res.statusCode = fails(method, url) ? 500 : 200;
     res.end(JSON.stringify({ meetings }));
