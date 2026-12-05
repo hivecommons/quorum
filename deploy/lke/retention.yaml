@@ -77,7 +77,7 @@ spec:
           automountServiceAccountToken: true
           containers:
             - name: sweep
-              image: docker.io/python:3.12-alpine@sha256:05cda9777409a9c3ffddd94a4c476b79f0779a0b4857f0c7ed9226b6800b0d6f
+              image: docker.io/python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
               env:
                 - name: GATEWAY_URL
                   value: http://vexa-gateway:8000
