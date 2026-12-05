@@ -496,9 +496,12 @@ export class DiscordAdapter implements PlatformAdapter {
         voice.entersState(live.connection, voice.Status.Connecting, RECONNECT_GRACE_MS),
       ]);
     } catch {
+      // Left, closed or taken over by a watchdog rejoin during the wait: nothing to end here.
+      if (this.live.get(meeting.id) !== live) return;
+      if (live.rejoining || live.connection !== connection) return;
       this.clearWatchdog(live);
       this.stopSpeech(live);
-      live.connection.destroy();
+      this.safeDestroy(connection);
       this.live.delete(meeting.id);
       meeting.setState("ended", "disconnected");
     }

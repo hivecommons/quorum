@@ -740,6 +740,32 @@ describe("Discord voice", () => {
     expect(rt.connections[1]?.destroyed).toBe(true);
   });
 
+  it("ignores a failed reconnect wait of a meeting that was left during it", async () => {
+    await boot();
+    const id = await joinDiscord();
+    let reject = (): void => undefined;
+    const gate = new Promise<never>((_resolve, rej) => {
+      reject = () => rej(new Error("timeout"));
+    });
+    rt.voice.entersState = () => gate;
+    const escaped: unknown[] = [];
+    const onRejection = (err: unknown): void => void escaped.push(err);
+    process.on("unhandledRejection", onRejection);
+    try {
+      rt.connections[0]?.emit("stateChange", { status: "ready" }, { status: "disconnected" });
+      expect(await H().call("meeting.leave", { meeting_id: id })).toEqual({
+        ok: true,
+        state: "ended",
+      });
+      reject();
+      await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+    expect(escaped).toEqual([]);
+    expect(H().q.quorum.registry.get(id)).toMatchObject({ state: "ended", reason: "left" });
+  });
+
   it.each([
     ["unknown guild", () => rt.client.guildMap.clear(), "not_found"],
     ["missing channel", () => guild.channelsById.clear(), "invalid_argument"],
