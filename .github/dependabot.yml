@@ -13,6 +13,18 @@ updates:
       # supports them; bundling one into the group breaks `npm ci`.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /tools/betty-sim
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /tools/smart-turn
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /tools/smart-turn
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
