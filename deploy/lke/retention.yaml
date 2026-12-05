@@ -109,11 +109,16 @@ spec:
                       return json.loads(body) if body else None
 
                   gone = kept = 0
+                  failures = []
+                  def fail(msg):
+                      failures.append(msg)
+                      print(msg, file=sys.stderr)
+
                   for platform in ("google_meet", "teams", "zoom"):
                       try:
                           data = call("GET", f"/bots?platform={platform}&limit=100")
                       except Exception as e:
-                          print(f"{platform}: list failed: {e}", file=sys.stderr)
+                          fail(f"{platform}: list failed: {e}")
                           continue
                       meetings = data.get("meetings", data) if isinstance(data, dict) else data
                       for m in meetings or []:
@@ -131,7 +136,9 @@ spec:
                                   gone += 1
                                   print(f"deleted {platform}/{native} ({when})")
                               except Exception as e:
-                                  print(f"{platform}/{native}: delete failed: {e}", file=sys.stderr)
+                                  fail(f"{platform}/{native}: delete failed: {e}")
                           else:
                               kept += 1
                   print(f"retention sweep: {gone} deleted, {kept} within {days} days")
+                  if failures:
+                      sys.exit(f"retention sweep: {len(failures)} requests failed")
