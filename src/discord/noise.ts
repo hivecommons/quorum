@@ -347,6 +347,7 @@ export class SpeechFilter {
       this.gate = new SpeechGate(opts);
       this.highPass = opts.highpassHz > 0 ? new HighPass(opts.highpassHz) : undefined;
       this.denoiser = denoiser;
+      this.stats.setDenoiser(this.denoiser !== undefined);
     }
   }
 
@@ -386,6 +387,7 @@ export class SpeechFilter {
   private dropDenoiser(): void {
     const broken = this.denoiser;
     this.denoiser = undefined;
+    this.stats.setDenoiser(false);
     try {
       broken?.destroy();
     } catch {
@@ -401,6 +403,13 @@ export class NoiseStats {
   private framesDropped = 0;
   private droppedSamples = 0;
   private lastLogMs = 0;
+  /** Whether RNNoise is active on this speaker's stream (it can drop to the gate at runtime). */
+  private denoiser = false;
+
+  /** Records that RNNoise was enabled (or disabled after a failure) for this stream. */
+  setDenoiser(on: boolean): void {
+    this.denoiser = on;
+  }
 
   record(passed: boolean, samples: number): void {
     this.framesReceived += 1;
@@ -417,12 +426,14 @@ export class NoiseStats {
     framesPassed: number;
     framesDropped: number;
     droppedMs: number;
+    denoiser: boolean;
   } {
     return {
       framesReceived: this.framesReceived,
       framesPassed: this.framesPassed,
       framesDropped: this.framesDropped,
       droppedMs: (this.droppedSamples / NOISE_SAMPLE_RATE) * 1000,
+      denoiser: this.denoiser,
     };
   }
 
@@ -462,6 +473,7 @@ export class NoiseStats {
       frames_passed: s.framesPassed,
       frames_dropped: s.framesDropped,
       dropped_ms: Math.round(s.droppedMs),
+      denoiser: s.denoiser,
     });
   }
 
