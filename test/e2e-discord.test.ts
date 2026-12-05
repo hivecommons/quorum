@@ -119,8 +119,10 @@ describe("Discord voice", () => {
     const conn = rt.connections[0];
     if (!conn) throw new Error("no connection");
 
+    // The other bot in the channel is a participant too; only quorum's own member is hidden.
     expect((await H().call("meeting.status", { meeting_id: id })).participants).toEqual([
       { id: "500001", name: "Ana" },
+      { id: "500009", name: "SomeBot" },
     ]);
 
     conn.speaking.emit("start", "500001");
@@ -148,6 +150,60 @@ describe("Discord voice", () => {
     expect(text).toContain('name="language"');
     expect((await H().call("transcript.read", { meeting_id: id })).segments).toHaveLength(1);
     sse.close();
+  });
+
+  it("attributes three speakers on one connection to their own ids and drops none", async () => {
+    await boot();
+    const id = await joinDiscord();
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    const speakers = ["500010", "500011", "500012"];
+    // Three simulated bots start talking in the same tick, as they do when three connections
+    // join seconds apart. Each must keep its own id, name and audio.
+    for (const userId of speakers) {
+      channel.members.set(userId, member(userId, `Sim ${userId.slice(-1)}`, true));
+      conn.speaking.emit("start", userId);
+      const stream = conn.streams.get(userId);
+      for (let i = 0; i < 25; i++) stream?.emit("data", pcm48(20));
+      stream?.emit("end");
+    }
+    await until(() => stt.bodies.length === 3);
+    await new Promise((r) => setTimeout(r, 50));
+    const segs = (await H().call("transcript.read", { meeting_id: id })).segments as {
+      speaker: { id: string; name: string };
+    }[];
+    expect(segs.map((s) => s.speaker.id)).toEqual(speakers);
+    expect(segs.map((s) => s.speaker.name)).toEqual(["Sim 0", "Sim 1", "Sim 2"]);
+
+    // Roster: all three simulated bots are participants, not just the first.
+    const status = await H().call("meeting.status", { meeting_id: id });
+    const ids = (status.participants as { id: string }[]).map((p) => p.id);
+    for (const userId of speakers) expect(ids).toContain(userId);
+  });
+
+  it("keeps a second meeting in the same guild on its own voice connection", async () => {
+    await boot();
+    const other = new FakeChannel("444444");
+    other.members.set("500020", member("500020", "Cy"));
+    guild.channelsById.set("444444", other);
+    const first = await joinDiscord();
+    const second = (
+      await H().call("meeting.join", {
+        platform: "discord",
+        guild_id: GUILD,
+        channel_id: "444444",
+      })
+    ).meeting_id as string;
+    // @discordjs/voice would hand the first connection back for the same (guild, group), so each
+    // meeting joining under its own id is what keeps the second connection (and its receive path)
+    // separate.
+    expect(rt.connections).toHaveLength(2);
+    expect(rt.connections[0]?.joinOpts?.group?.startsWith(`${first}:`)).toBe(true);
+    expect(rt.connections[1]?.joinOpts?.group?.startsWith(`${second}:`)).toBe(true);
+    expect(rt.connections[0]?.joinOpts?.group).not.toBe(rt.connections[1]?.joinOpts?.group);
+    expect(channel.members.has("500020")).toBe(false);
+    const status = await H().call("meeting.status", { meeting_id: second });
+    expect(status.participants).toEqual([{ id: "500020", name: "Cy" }]);
   });
 
   it("cuts long speech at QUORUM_DISCORD_MAX_SEGMENT_S, drops short blips, bad packets and failed transcriptions", async () => {
@@ -415,11 +471,22 @@ describe("Discord voice", () => {
       { id: "500006", channelId: "333333" },
     );
     let st = await H().call("meeting.status", { meeting_id: id });
-    expect((st.participants as { name: string }[]).map((p) => p.name)).toEqual(["Ana", "Bo"]);
+    expect((st.participants as { name: string }[]).map((p) => p.name)).toEqual([
+      "Ana",
+      "SomeBot",
+      "Bo",
+    ]);
     rt.client.emit(
       "voiceStateUpdate",
       { id: "500005", channelId: CHANNEL },
       { id: "500005", channelId: null, member: null },
+    );
+    // The bot also leaves the channel's member list; a refresh must not re-add it.
+    channel.members.delete("500009");
+    rt.client.emit(
+      "voiceStateUpdate",
+      { id: "500009", channelId: CHANNEL },
+      { id: "500009", channelId: null, member: null },
     );
     st = await H().call("meeting.status", { meeting_id: id });
     expect((st.participants as { name: string }[]).map((p) => p.name)).toEqual(["Ana"]);

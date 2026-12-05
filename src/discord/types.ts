@@ -113,6 +113,8 @@ export interface VoiceLib {
     adapterCreator: unknown;
     selfDeaf: boolean;
     selfMute: boolean;
+    /** @discordjs/voice registry key; distinct groups never share a connection. */
+    group?: string;
   }): VoiceConnectionLike;
   entersState(target: VoiceConnectionLike, status: string, timeoutMs: number): Promise<unknown>;
   Status: {

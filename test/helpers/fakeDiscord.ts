@@ -112,16 +112,27 @@ export async function packets(stream: Readable): Promise<Buffer[]> {
 export class FakeConnection extends EventEmitter implements VoiceConnectionLike {
   destroyed = false;
   readonly players: AudioPlayerLike[] = [];
-  joinOpts: { selfMute: boolean } | undefined;
+  joinOpts: { guildId: string; channelId: string; selfMute: boolean; group?: string } | undefined;
   /** The status the watchdog polls; tests set it directly, with or without a stateChange event. */
   state = { status: STATUS.Ready };
   subscribe(player: AudioPlayerLike): unknown {
     this.players.push(player);
+    this.subscribedPlayers.push(player);
     return {};
   }
   readonly speaking = new EventEmitter();
   readonly streams = new Map<string, EventEmitter>();
   readonly subscribeOpts: unknown[] = [];
+  /** One subscription per live connection; a second player on the same connection is the bug. */
+  readonly subscribedPlayers: AudioPlayerLike[] = [];
+  /** State changes move the polled status too, as @discordjs/voice does when it emits them. */
+  override emit(event: string | symbol, ...args: unknown[]): boolean {
+    if (event === "stateChange") {
+      const next = args[1] as { status?: string } | undefined;
+      if (next?.status) this.state.status = next.status;
+    }
+    return super.emit(event, ...args);
+  }
   receiver = {
     speaking: this.speaking,
     subscribe: (userId: string, opts: { end: { behavior: number; duration: number } }) => {
@@ -226,6 +237,22 @@ export function fakeRuntime(opts: { denoiser?: DenoiseFactory } = {}): FakeRunti
     },
     voice: {
       joinVoiceChannel: (opts) => {
+        // @discordjs/voice tracks connections by (group, guildId) and hands back a live one
+        // instead of opening a second, so model that reuse here: a joiner without its own group
+        // silently shares the first connection, with its SSRC and its single subscription.
+        const group = opts.group ?? "default";
+        const existing = rt.connections.find(
+          (c) =>
+            !c.destroyed &&
+            c.state.status !== STATUS.Destroyed &&
+            c.joinOpts !== undefined &&
+            c.joinOpts.guildId === opts.guildId &&
+            (c.joinOpts.group ?? "default") === group,
+        );
+        if (existing) {
+          existing.joinOpts = opts;
+          return existing;
+        }
         const c = new FakeConnection();
         c.joinOpts = opts;
         rt.connections.push(c);

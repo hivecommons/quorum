@@ -167,6 +167,8 @@ export class DiscordAdapter implements PlatformAdapter {
   private toneClip: Buffer | undefined;
   /** RNNoise engine when QUORUM_NOISE_SUPPRESSION=rnnoise (the default) and it loads. */
   private rnnoise: DenoiseFactory | undefined;
+  /** Distinguishes each voice connection this adapter opens; see nextVoiceGroup. */
+  private joinSeq = 0;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
     this.client = opts.runtime.createClient({ messageContent: true });
@@ -351,6 +353,7 @@ export class DiscordAdapter implements PlatformAdapter {
       adapterCreator: guild.voiceAdapterCreator,
       selfDeaf: false,
       selfMute: !this.opts.tts,
+      group: this.nextVoiceGroup(meeting),
     });
     try {
       await voice.entersState(
@@ -388,6 +391,18 @@ export class DiscordAdapter implements PlatformAdapter {
     this.syncMembers(meeting, live);
     this.armWatchdog(meeting, live);
     meeting.setState("live");
+  }
+
+  /**
+   * A fresh registry group for one voice connection. @discordjs/voice keys connections by guild
+   * and group, defaulting every connection in the process to group "default" and handing back the
+   * first live one - and with it the first connection's SSRC and single subscription. A group per
+   * join keeps two meetings in one guild, or a rejoin, on connections of their own; it carries the
+   * meeting id so a log line still names the meeting.
+   */
+  private nextVoiceGroup(meeting: Meeting): string {
+    this.joinSeq += 1;
+    return `${meeting.id}:${this.joinSeq}`;
   }
 
   /** Wires a Ready connection into a live meeting: player, receiver and state changes. */
@@ -524,6 +539,7 @@ export class DiscordAdapter implements PlatformAdapter {
         adapterCreator: guild.voiceAdapterCreator,
         selfDeaf: false,
         selfMute: !this.opts.tts,
+        group: this.nextVoiceGroup(meeting),
       });
       await voice.entersState(
         connection,
@@ -602,7 +618,10 @@ export class DiscordAdapter implements PlatformAdapter {
 
   private syncMembers(meeting: Meeting, live: Live): void {
     for (const m of live.channel.members.values()) {
-      if (m.user.bot) continue;
+      // Every member is a participant except quorum itself. Another bot in the channel (another
+      // agent, a simulated speaker) is someone whose speech must be attributed by name, so it is
+      // not hidden behind a bot flag the way quorum's own member is.
+      if (m.id === this.client.user?.id) continue;
       const name = nameOf(m, m.id);
       live.names.set(m.id, name);
       meeting.addParticipant({ id: m.id, name });
@@ -612,7 +631,7 @@ export class DiscordAdapter implements PlatformAdapter {
   private onVoiceState(before: VoiceStateLike, after: VoiceStateLike): void {
     for (const [id, live] of this.live) {
       const meeting = this.opts.registry.get(id);
-      if (!meeting || after.member?.user.bot) continue;
+      if (!meeting || after.id === this.client.user?.id) continue;
       const userId = after.id;
       if (after.channelId === live.channel.id) {
         const name = nameOf(after.member ?? undefined, userId);

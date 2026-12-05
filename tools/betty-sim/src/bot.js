@@ -84,10 +84,16 @@ async function connect(runtime, config, group, needsVoice, log) {
       if (!channel?.isVoiceBased?.()) {
         throw new ConfigError(`VOICE_CHANNEL_ID ${config.voiceChannelId} is not a voice channel`);
       }
+      // @discordjs/voice keys its connection registry by guild and group, and the default group is
+      // "default" for every connection in a process. Without a per-bot group the second and third
+      // simulated participants would reuse the first bot's voice connection: their audio would go
+      // out under the first bot's SSRC (attributed to the wrong person) and their players would
+      // compete for that one connection, dropping lines. The bot's own user id is unique here.
       connection = runtime.joinVoiceChannel({
         channelId: config.voiceChannelId,
         guildId: config.guildId,
         adapterCreator: guild.voiceAdapterCreator,
+        group: client.user.id,
       });
       await runtime.entersState(connection, runtime.VoiceConnectionStatus.Ready, JOIN_TIMEOUT_MS);
       player = runtime.createAudioPlayer();
@@ -295,11 +301,12 @@ async function cleanup(participants, log) {
 
 /**
  * Runs the scenario in order against the real guild. Returns when every step has run or the
- * abort signal fires; voice connections and clients are always torn down.
+ * abort signal fires; voice connections and clients are always torn down. `runtime` is injectable
+ * so tests can drive the run with fake clients and connections.
  */
-export async function runScenario({ config, scenario, env, log, signal }) {
+export async function runScenario({ config, scenario, env, log, signal, runtime: given }) {
   const groups = groupSpeakers(env, scenario);
-  const runtime = await loadDiscordRuntime();
+  const runtime = given ?? (await loadDiscordRuntime());
   const voiceSpeakers = new Set(
     scenario.steps.filter((s) => s.mode === "voice").map((s) => s.speaker),
   );
