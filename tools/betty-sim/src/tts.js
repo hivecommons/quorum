@@ -25,18 +25,22 @@ export async function synthesize({
   token,
   text,
   voice,
+  speed,
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers["X-API-Key"] = token;
+  const payload = { model: MODEL, input: text, voice, response_format: "pcm" };
+  // Only send speed when it is a real variation: the default request shape stays byte-identical.
+  if (typeof speed === "number" && speed > 0 && speed !== 1) payload.speed = speed;
   let res;
   let body;
   try {
     res = await fetchImpl(speechUrl(baseUrl), {
       method: "POST",
       headers,
-      body: JSON.stringify({ model: MODEL, input: text, voice, response_format: "pcm" }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs),
     });
     body = Buffer.from(await res.arrayBuffer());

@@ -1,0 +1,210 @@
+{
+  "name": "realistic-incident-triage",
+  "description": "Urgent production triage: 502s in us-east, a rollback decision, a hotfix. Rapid exchanges with interruptions; Betty is asked for the hotfix PR and main build status, then to recap the timeline.",
+  "strict": true,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" },
+    { "name": "Sam", "nickname": "Sam (sim)", "voice": "bf_emma" }
+  ],
+  "steps": [
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Hey, are you seeing this? The API is throwing 502s.",
+      "delay_ms": 400,
+      "mumble": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Which region?",
+      "delay_ms": 150,
+      "interrupt_ms": 120
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "us-east. Started about four minutes ago.",
+      "delay_ms": 150
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "I'm on the dashboard now. Error rate is climbing.",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "What changed in the last hour?",
+      "delay_ms": 150
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Nothing that I know of. The deploy this morning was clean.",
+      "delay_ms": 180
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Wait, the config map rolled out at nine.",
+      "delay_ms": 200,
+      "filler": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "That could do it. Can we roll back the config?",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Yes, it's a one-line change. I can revert it now.",
+      "delay_ms": 180
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Do it. I'll watch the error rate.",
+      "delay_ms": 150,
+      "interrupt_ms": 100
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, is the rollback PR green?",
+      "delay_ms": 400,
+      "expectation": { "reply": "yes", "by_s": 35 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "While we wait, I'm checking the ingress logs.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Error rate is flat now, not climbing.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Good. Alex, what do the logs say?",
+      "delay_ms": 250,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Upstream timeouts. The config pointed at the old service name.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Of course it did.",
+      "delay_ms": 180,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay. Revert is the fix, then. Any data loss?",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Doesn't look like it. Requests failed before they hit the database.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Small mercy.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what's the latest build on main?",
+      "delay_ms": 400,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Revert is merging now.",
+      "delay_ms": 350
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "I see pods restarting.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Give it two minutes and check the error rate again.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Already watching it.",
+      "delay_ms": 200,
+      "interrupt_ms": 150
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Errors are dropping. We're at two percent and falling.",
+      "delay_ms": 1000
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay, I think we're through the worst of it.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "I'll keep the incident channel open for another hour.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "And I'll write the postmortem draft.",
+      "delay_ms": 220,
+      "filler": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, can you recap the timeline for the postmortem?",
+      "delay_ms": 500,
+      "expectation": { "reply": "yes", "by_s": 45 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "That saves me ten minutes. Thanks.",
+      "delay_ms": 700
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Good work, everyone. Stay on it for a bit.",
+      "delay_ms": 300
+    }
+  ]
+}

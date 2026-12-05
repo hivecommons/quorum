@@ -6,9 +6,22 @@ import { readFileSync } from "node:fs";
  */
 
 export const MODES = new Set(["voice", "chat"]);
-const TOP_KEYS = new Set(["name", "description", "speakers", "steps"]);
+export const EXPECT_REPLIES = new Set(["yes", "no", "eventual"]);
+const TOP_KEYS = new Set(["name", "description", "strict", "speakers", "steps"]);
 const SPEAKER_KEYS = new Set(["name", "nickname", "voice"]);
-const STEP_KEYS = new Set(["speaker", "mode", "text", "delay_ms", "wait_for_reply_ms"]);
+const STEP_KEYS = new Set([
+  "speaker",
+  "mode",
+  "text",
+  "delay_ms",
+  "wait_for_reply_ms",
+  "overlap",
+  "interrupt_ms",
+  "mumble",
+  "filler",
+  "expectation",
+]);
+const EXPECTATION_KEYS = new Set(["reply", "by_s"]);
 const DEFAULT_VOICE = "af_heart";
 const MAX_NICKNAME = 32;
 
@@ -44,6 +57,32 @@ function nonNegativeInt(value, where, fallback) {
     fail(where, "must be a non-negative integer");
   }
   return value;
+}
+
+function boolean(value, where, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") {
+    fail(where, "must be a boolean");
+  }
+  return value;
+}
+
+function positiveNumber(value, where) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    fail(where, "must be a positive number of seconds");
+  }
+  return value;
+}
+
+function parseExpectation(raw, where) {
+  if (raw === undefined) return undefined;
+  object(raw, where);
+  knownKeys(raw, EXPECTATION_KEYS, where);
+  if (!EXPECT_REPLIES.has(raw.reply)) {
+    fail(`${where}.reply`, 'must be "yes", "no" or "eventual"');
+  }
+  const byS = positiveNumber(raw.by_s, `${where}.by_s`);
+  return { reply: raw.reply, byS };
 }
 
 function parseSpeakers(raw) {
@@ -84,12 +123,22 @@ function parseSteps(raw, speakerNames) {
     if (!MODES.has(entry.mode)) {
       fail(`${where}.mode`, 'must be "voice" or "chat"');
     }
+    const overlap = boolean(entry.overlap, `${where}.overlap`, false);
+    const interruptMs = nonNegativeInt(entry.interrupt_ms, `${where}.interrupt_ms`, 0);
+    if (overlap && interruptMs > 0) {
+      fail(where, "overlap and interrupt_ms cannot both be set");
+    }
     return {
       speaker,
       mode: entry.mode,
       text: nonEmptyString(entry.text, `${where}.text`),
       delayMs: nonNegativeInt(entry.delay_ms, `${where}.delay_ms`, 0),
       waitForReplyMs: nonNegativeInt(entry.wait_for_reply_ms, `${where}.wait_for_reply_ms`, 0),
+      overlap,
+      interruptMs,
+      mumble: boolean(entry.mumble, `${where}.mumble`, false),
+      filler: boolean(entry.filler, `${where}.filler`, false),
+      expectation: parseExpectation(entry.expectation, `${where}.expectation`),
     };
   });
 }
@@ -102,7 +151,13 @@ export function parseScenario(raw) {
   if (raw.description !== undefined) nonEmptyString(raw.description, "description");
   const speakers = parseSpeakers(raw.speakers);
   const steps = parseSteps(raw.steps, new Set(speakers.map((s) => s.name)));
-  return { name, description: raw.description, speakers, steps };
+  return {
+    name,
+    description: raw.description,
+    strict: boolean(raw.strict, "strict", false),
+    speakers,
+    steps,
+  };
 }
 
 export function parseScenarioText(text, source = "scenario") {

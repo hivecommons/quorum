@@ -1,0 +1,219 @@
+{
+  "name": "realistic-planning",
+  "description": "Three people design the contributor claim flow: slash command versus chat reply, sensitive claims, notifications. Crosstalk and interruptions throughout; Betty is asked for an opinion and then to summarize the agreement.",
+  "strict": true,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" },
+    { "name": "Sam", "nickname": "Sam (sim)", "voice": "bf_emma" }
+  ],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay, the claim flow. I think we're close. Where do we start?",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "The entry point. Slash command or just replying in the thread?",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Both, honestly. Slash command is discoverable, replying is faster.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "But two paths means two parsers, right?",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Not necessarily. We can normalize both into one claim event.",
+      "delay_ms": 250,
+      "overlap": true
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "That's what I was going to say.",
+      "delay_ms": 200,
+      "interrupt_ms": 150
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay. So one event, one lock. What about sensitive claims?",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "For sensitive claims, a maintainer has to approve. No auto-confirm.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Agreed. Otherwise anyone can grab a security issue.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "How do we know which ones are sensitive?",
+      "delay_ms": 300,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Labels, mostly. Security and anything with a CVE.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Plus a manual override list for repos we care about.",
+      "delay_ms": 220,
+      "filler": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what do you think about requiring maintainer approval for all claims?",
+      "delay_ms": 500,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "That would be slow for the common case.",
+      "delay_ms": 350
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Way too slow. People would just stop claiming.",
+      "delay_ms": 250,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Right, so approval only for the sensitive path.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Exactly.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "What about notifications? Who gets pinged?",
+      "delay_ms": 1200
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "The claimant and the maintainer on duty.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Not the whole channel, please. That got noisy last time.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Yeah, my phone was buzzing all afternoon.",
+      "delay_ms": 200,
+      "mumble": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay, so: one claim event, a lock, maintainer approval only for sensitive issues, and two notifications.",
+      "delay_ms": 1500
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "That sounds right.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "One more thing: what happens if the claimant goes quiet?",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Good question. Auto-release after a timeout?",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Maybe twenty-four hours, with a warning first.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "I'd say forty-eight. Twenty-four is aggressive.",
+      "delay_ms": 250,
+      "interrupt_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Let's split it. Warn at twenty-four, release at forty-eight.",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Works for me.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, can you summarize what we've agreed so far?",
+      "delay_ms": 600,
+      "expectation": { "reply": "yes", "by_s": 40 }
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "That'll be useful for the issue.",
+      "delay_ms": 700
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "And I'll write it up after this.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Great. Thanks, everyone.",
+      "delay_ms": 300
+    }
+  ]
+}

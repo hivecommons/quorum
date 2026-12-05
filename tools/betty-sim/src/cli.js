@@ -1,5 +1,6 @@
 import { ConfigError, loadConfig, readEnvFile } from "./config.js";
 import { groupSpeakers, describeSpeakers, runScenario } from "./bot.js";
+import { exitCodeFor } from "./expect.js";
 import { createLogger } from "./log.js";
 import { ScenarioError, readScenarioFile } from "./scenario.js";
 
@@ -67,10 +68,21 @@ export function formatPlan({ config, scenario, env }) {
   for (const speaker of describeSpeakers(env, scenario)) {
     lines.push(`  ${speaker.name} (nick ${speaker.nickname}) via ${speaker.tokenSource}`);
   }
+  if (scenario.strict) lines.push("strict: yes (a failed expectation exits nonzero)");
   lines.push("steps:");
   scenario.steps.forEach((step, i) => {
-    const wait = step.waitForReplyMs > 0 ? `, wait_for_reply_ms ${step.waitForReplyMs}` : "";
-    lines.push(`  ${i + 1}. ${step.speaker} ${step.mode}${wait}: ${step.text}`);
+    const flags = [];
+    if (step.delayMs > 0) flags.push(`delay ${step.delayMs} ms`);
+    if (step.overlap) flags.push("overlap");
+    if (step.interruptMs > 0) flags.push(`interrupt ${step.interruptMs} ms`);
+    if (step.waitForReplyMs > 0) flags.push(`wait_for_reply ${step.waitForReplyMs} ms`);
+    if (step.mumble) flags.push("mumble");
+    if (step.filler) flags.push("filler");
+    if (step.expectation) {
+      flags.push(`expect ${step.expectation.reply} within ${step.expectation.byS} s`);
+    }
+    const tail = flags.length > 0 ? ` (${flags.join(", ")})` : "";
+    lines.push(`  ${i + 1}. ${step.speaker} ${step.mode}${tail}: ${step.text}`);
   });
   return lines.join("\n");
 }
@@ -134,8 +146,8 @@ export async function main(argv) {
   process.once("SIGTERM", onSigterm);
   try {
     log.info(`running ${scenario.name}: ${scenario.steps.length} steps`);
-    await runScenario({ config, scenario, env, log, signal: controller.signal });
-    return 0;
+    const summary = await runScenario({ config, scenario, env, log, signal: controller.signal });
+    return exitCodeFor({ strict: scenario.strict, summary });
   } catch (err) {
     log.error(`scenario failed: ${err?.message ?? err}`);
     return 1;

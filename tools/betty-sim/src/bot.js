@@ -8,7 +8,10 @@ import {
   upsampleToStereo48k,
 } from "./audio.js";
 import { ConfigError, tokenKeyFor, resolveToken } from "./config.js";
+import { formatScorecard, summarize } from "./expect.js";
+import { prosodyFor } from "./prosody.js";
 import { loadDiscordRuntime } from "./runtime.js";
+import { pcmDurationMs, planStart, waitUntilMs } from "./schedule.js";
 import { synthesize } from "./tts.js";
 
 const JOIN_TIMEOUT_MS = 20_000;
@@ -216,10 +219,16 @@ function playPcm(runtime, player, pcm, log) {
 function waitForReply(participants, textChannelId, ourIds, timeoutMs, log, signal) {
   return new Promise((resolve) => {
     let settled = false;
+    const startedAt = Date.now();
     const onMessage = (message) => {
       if (message.channelId !== textChannelId) return;
       if (ourIds.has(message.author.id)) return;
-      finish({ replied: true, author: message.author.username, content: message.content });
+      finish({
+        replied: true,
+        elapsedMs: Date.now() - startedAt,
+        author: message.author.username,
+        content: message.content,
+      });
     };
     const onAbort = () => finish({ replied: false, aborted: true });
     const timer = setTimeout(() => finish({ replied: false }), timeoutMs);
@@ -252,36 +261,133 @@ function waitForReply(participants, textChannelId, ourIds, timeoutMs, log, signa
   });
 }
 
-async function performStep({ runtime, config, participant, speaker, step, log }) {
+/**
+ * Reply windows for per-line expectations. One listener per simulated bot feeds a shared queue:
+ * an incoming message is attributed to the oldest open window that expects a reply, or, when
+ * nobody expects one, to the oldest open "silence" window as a violation. This matters with
+ * `eventual` expectations, where several windows are open at once and a late answer may land
+ * while later lines are already playing.
+ */
+function createReplyTracker({ participants, textChannelId, ourIds, log, signal }) {
+  const windows = new Set();
+  let closed = false;
+
+  const onMessage = (message) => {
+    if (message.channelId !== textChannelId) return;
+    if (ourIds.has(message.author.id)) return;
+    const open = [...windows].filter((window) => !window.settled);
+    const target =
+      open.filter((window) => window.expectsReply).sort((a, b) => a.openedAt - b.openedAt)[0] ??
+      open.sort((a, b) => a.openedAt - b.openedAt)[0];
+    if (!target) {
+      log.debug(`ignoring message from ${message.author.username}: no expectation is open`);
+      return;
+    }
+    log.info(`reply from ${message.author.username}: ${clip(message.content)}`);
+    target.settle({
+      replied: true,
+      elapsedMs: Date.now() - target.openedAt,
+      author: message.author.username,
+      content: message.content,
+    });
+  };
+
+  for (const participant of participants) {
+    participant.client.on("messageCreate", onMessage);
+  }
+
+  function open(expectation) {
+    return new Promise((resolve) => {
+      const window = {
+        openedAt: Date.now(),
+        expectsReply: expectation.reply !== "no",
+        settled: false,
+        settle(outcome) {
+          if (window.settled) return;
+          window.settled = true;
+          clearTimeout(timer);
+          windows.delete(window);
+          resolve(outcome);
+        },
+      };
+      const timer = setTimeout(
+        () => window.settle({ replied: false, elapsedMs: expectation.byS * 1000 }),
+        expectation.byS * 1000,
+      );
+      timer.unref?.();
+      windows.add(window);
+      if (closed) window.settle({ replied: false, aborted: true });
+    });
+  }
+
+  function close() {
+    closed = true;
+    for (const participant of participants) {
+      participant.client.off("messageCreate", onMessage);
+    }
+    for (const window of [...windows]) {
+      window.settle({ replied: false, aborted: true });
+    }
+  }
+
+  if (signal) {
+    if (signal.aborted) close();
+    else signal.addEventListener("abort", close, { once: true });
+  }
+
+  return { open, close };
+}
+
+/**
+ * Performs one step and returns a playback handle. Chat lines (and voice lines that fall back to
+ * chat) finish before returning. A voice line starts playing and returns immediately with its
+ * estimated clip length, so the scheduler can overlap the next line with it. A speaker never has
+ * two clips in flight: Discord allows one outgoing stream per connection, so a step for a speaker
+ * whose previous line is still playing waits for it first.
+ */
+async function performStep({ runtime, config, participant, speaker, step, log, index }) {
   if (participant.group.speakers.length > 1) {
     await setNickname(participant, speaker.nickname, log);
   }
   if (step.mode === "chat") {
     await postChat(participant, config, step.text);
-    return;
+    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
   }
   if (!config.ttsEnabled) {
     log.warn("TTS_TOKEN is unset; posting this voice step to chat instead");
     await postChat(participant, config, step.text);
-    return;
+    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
   }
+  if (participant.busy) {
+    // One utterance at a time per Discord user, even when the scenario tries to overlap them.
+    await participant.busy;
+  }
+  const { text, speed } = prosodyFor(step, index);
+  if (text !== step.text) log.debug(`prosody: "${clip(text)}"`);
   let pcm;
   try {
     pcm = await synthesize({
       baseUrl: config.ttsUrl,
       token: config.ttsToken,
-      text: step.text,
+      text,
       voice: speaker.voice,
+      speed,
     });
   } catch (err) {
     log.warn(`speech synthesis failed (${err.message}); posting to chat instead`);
-    await postChat(participant, config, step.text);
-    return;
+    await postChat(participant, config, text);
+    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
   }
   const stereo = upsampleToStereo48k(pcm);
-  const seconds = stereo.length / PLAYBACK_BYTES_PER_S;
-  log.debug(`playing ${seconds.toFixed(2)} s of audio (${speaker.voice})`);
-  await playPcm(runtime, participant.player, stereo, log);
+  const durationMs = pcmDurationMs(stereo.length, PLAYBACK_BYTES_PER_S);
+  log.debug(`playing ${(durationMs / 1000).toFixed(2)} s of audio (${speaker.voice})`);
+  const startedAt = Date.now();
+  const done = playPcm(runtime, participant.player, stereo, log);
+  participant.busy = done;
+  void done.then(() => {
+    if (participant.busy === done) participant.busy = undefined;
+  });
+  return { mode: "voice", durationMs, startedAt, done };
 }
 
 async function cleanup(participants, log) {
@@ -311,6 +417,9 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
     scenario.steps.filter((s) => s.mode === "voice").map((s) => s.speaker),
   );
   const participants = [];
+  const playback = [];
+  const rawResults = [];
+  let tracker;
   try {
     for (const group of groups) {
       const needsVoice =
@@ -323,8 +432,17 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
       for (const name of participant.group.speakers) bySpeaker.set(name, participant);
     }
     const speakerByName = new Map(scenario.speakers.map((speaker) => [speaker.name, speaker]));
+    tracker = createReplyTracker({
+      participants,
+      textChannelId: config.textChannelId,
+      ourIds,
+      log,
+      signal,
+    });
 
     const total = scenario.steps.length;
+    /** The last voice clip, the anchor for overlap and interrupt timing. */
+    let prev;
     for (const [index, step] of scenario.steps.entries()) {
       if (signal?.aborted) {
         log.warn("interrupted; skipping the remaining steps");
@@ -332,11 +450,23 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
       }
       const participant = bySpeaker.get(step.speaker);
       log.info(`[${index + 1}/${total}] ${step.speaker} (${step.mode}): ${clip(step.text)}`);
-      await delay(step.delayMs, signal);
+
+      // Cadence: normal steps wait out the previous clip and pause delay_ms; overlap/interrupt
+      // steps start at a precomputed offset instead of waiting for it to finish.
+      const plan = planStart(step, prev);
+      if (plan.afterPrevEnd) {
+        if (prev) await prev.done;
+        await delay(plan.delayMs, signal);
+      } else {
+        const waitMs = waitUntilMs(plan.atMs, Date.now());
+        if (waitMs > 0) log.debug(`overlapping: starting in ${waitMs} ms`);
+        await delay(waitMs, signal);
+      }
       if (signal?.aborted) break;
-      // Arm the reply watch before speaking/posting so a fast reply is not missed.
+
+      // Legacy reply watch, kept for scenarios without expectations.
       const replyWait =
-        step.waitForReplyMs > 0
+        !step.expectation && step.waitForReplyMs > 0
           ? waitForReply(
               participants,
               config.textChannelId,
@@ -346,18 +476,55 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
               signal,
             )
           : undefined;
-      await performStep({
+
+      let pending;
+      if (step.expectation) {
+        const result = {
+          index,
+          speaker: step.speaker,
+          text: step.text,
+          expectation: step.expectation,
+          outcome: undefined,
+        };
+        pending = tracker.open(step.expectation).then((outcome) => {
+          result.outcome = outcome;
+          return outcome;
+        });
+        result.pending = pending;
+        rawResults.push(result);
+      }
+
+      // Open the reply window before the line plays so a fast reply is not missed.
+      const handle = await performStep({
         runtime,
         config,
         participant,
         speaker: speakerByName.get(step.speaker),
         step,
         log,
+        index,
       });
+      playback.push(handle.done);
+      if (handle.mode === "voice") prev = handle;
       if (replyWait) await replyWait;
+      // `yes` waits for the answer before moving on; `eventual` and `no` do not hold the room.
+      if (pending && step.expectation.reply === "yes") await pending;
+    }
+
+    // Let every open reply window run out and every clip finish before scoring and cleanup.
+    await Promise.all(rawResults.map((result) => result.pending));
+    await Promise.all(playback);
+    let summary;
+    if (rawResults.length > 0) {
+      summary = summarize(rawResults);
+      log.info(`\n${formatScorecard(scenario.name, summary, scenario.strict)}`);
     }
     log.info("scenario complete");
+    return summary;
   } finally {
+    tracker?.close();
+    // Deterministic cleanup: never destroy a connection with a clip still being written.
+    await Promise.allSettled(playback);
     await cleanup(participants, log);
     log.info("left the channel");
   }

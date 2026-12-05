@@ -219,6 +219,91 @@ test("three bots joining one channel each get their own voice connection", async
   assert.equal(byId.size, 3);
 });
 
+/**
+ * Drives a one-line scenario through the fake runtime while a non-sim user posts chat replies on
+ * an interval, so whether the reply lands inside the expectation window does not depend on exact
+ * startup timing.
+ */
+async function runWithReplies({ expectation, reply }) {
+  const tts = await startTts();
+  const runtime = fakeRuntime();
+  const sc = parseScenario({
+    name: "expectation",
+    speakers: [{ name: "Dana", voice: "af_heart" }],
+    steps: [{ speaker: "Dana", mode: "voice", text: "Betty, status?", expectation }],
+  });
+  let timer;
+  let stopped = false;
+  const run = runScenario({
+    config: {
+      guildId: GUILD,
+      voiceChannelId: VOICE_CHANNEL,
+      textChannelId: TEXT_CHANNEL,
+      fallbackToken: undefined,
+      ttsUrl: tts.url,
+      ttsToken: "fake-key",
+      ttsEnabled: true,
+    },
+    scenario: sc,
+    env: { DISCORD_TOKEN: "shared" },
+    log: silent,
+    signal: new AbortController().signal,
+    runtime,
+  });
+  if (reply) {
+    // Recursive setTimeout (not setInterval) so this file needs only the tool's known globals.
+    const tick = () => {
+      if (stopped) return;
+      for (const client of runtime.clients) {
+        client.emit("messageCreate", {
+          channelId: TEXT_CHANNEL,
+          author: { id: "900001", username: "Hive Meeting Attendee" },
+          content: "The release candidate is green.",
+        });
+      }
+      timer = setTimeout(tick, 40);
+    };
+    timer = setTimeout(tick, 40);
+  }
+  try {
+    return await run;
+  } finally {
+    stopped = true;
+    clearTimeout(timer);
+    await tts.stop();
+  }
+}
+
+test("an expectation passes when a reply lands inside the window", async () => {
+  const summary = await runWithReplies({
+    expectation: { reply: "yes", by_s: 2 },
+    reply: true,
+  });
+  assert.equal(summary.scored, 1);
+  assert.equal(summary.passed, 1);
+  assert.equal(summary.failed, 0);
+  assert.match(summary.lines[0].detail, /reply after/);
+});
+
+test("an expectation fails when the window closes with no reply", async () => {
+  const summary = await runWithReplies({
+    expectation: { reply: "yes", by_s: 0.15 },
+    reply: false,
+  });
+  assert.equal(summary.failed, 1);
+  assert.match(summary.lines[0].detail, /no reply within 0.15 s/);
+});
+
+test("a no expectation passes on silence and fails on a reply", async () => {
+  const quiet = await runWithReplies({ expectation: { reply: "no", by_s: 0.15 }, reply: false });
+  assert.equal(quiet.passed, 1);
+  assert.match(quiet.lines[0].detail, /silence held/);
+
+  const noisy = await runWithReplies({ expectation: { reply: "no", by_s: 1 }, reply: true });
+  assert.equal(noisy.failed, 1);
+  assert.match(noisy.lines[0].detail, /unexpected reply from Hive Meeting Attendee/);
+});
+
 test("a shared token keeps its one connection and one player", async () => {
   // Guards the shared-token mode: one client driving several logical speakers stays one
   // connection, so the per-bot group must not turn that into an extra join.

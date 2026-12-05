@@ -1,0 +1,184 @@
+{
+  "name": "realistic-correction-heavy",
+  "description": "Two people with repeated mishearings and repairs: names, city, and project. Betty is told the corrections and must follow them when asked to confirm and summarize.",
+  "strict": true,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" }
+  ],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "So the sync tomorrow is with Jonah.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Jonas?",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "No, Jonah. With an H.",
+      "delay_ms": 200,
+      "interrupt_ms": 120
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Got it. Jonah.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Wait, no. I said Jonah, but I meant the other one. Jonas.",
+      "delay_ms": 350,
+      "mumble": true
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Okay, now I'm lost.",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Sorry. The sync is with Jonas, the platform lead. Not Jonah from sales.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Platform lead Jonas. Fine.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, the meeting is with Jonas, the platform lead. Not Jonah.",
+      "delay_ms": 400,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "And it's at nine, right?",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Nine thirty. Albany time.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Albany, New York?",
+      "delay_ms": 200,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Albany, California. The one near Berkeley.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "There's an Albany in California?",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "There is. Small place, good coffee.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Huh. Okay. Not Albany, New York.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Right. Betty, it's Albany, California. Not New York.",
+      "delay_ms": 400,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "And which repo are we talking about?",
+      "delay_ms": 1200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "The Quorum repo. The meeting notes live there.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "The console repo?",
+      "delay_ms": 200,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "No. I said Quorum. Q-U-O-R-U-M.",
+      "delay_ms": 180,
+      "interrupt_ms": 120
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Quorum. Got it.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Sorry, I know that was a lot of corrections.",
+      "delay_ms": 350,
+      "filler": true
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "No, better now than in the meeting.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay. Betty, can you confirm the final details? Jonas, nine thirty, Albany California, Quorum repo.",
+      "delay_ms": 500,
+      "expectation": { "reply": "yes", "by_s": 45 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "If Betty gets that right, we're in good shape.",
+      "delay_ms": 700
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Thanks, Betty. And thanks for your patience, Alex.",
+      "delay_ms": 300
+    }
+  ]
+}

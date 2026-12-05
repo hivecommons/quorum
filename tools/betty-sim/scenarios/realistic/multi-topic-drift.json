@@ -1,0 +1,214 @@
+{
+  "name": "realistic-multi-topic-drift",
+  "description": "Three people drift rapidly between work and personal topics. Betty should stay quiet unless named; only two lines are addressed to her.",
+  "strict": false,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" },
+    { "name": "Sam", "nickname": "Sam (sim)", "voice": "bf_emma" }
+  ],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay, the sprint board is a mess again.",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Is it the same three tickets that keep bouncing?",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "The same three.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Sorry, quick aside, did anyone see my dog on the standup background?",
+      "delay_ms": 1200,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "The one sleeping on the couch? Adorable.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "That's the one. She has no respect for meetings.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Anyway. The build broke again last night.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Which job?",
+      "delay_ms": 150,
+      "interrupt_ms": 100
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "The integration suite. Timeout on the database tests.",
+      "delay_ms": 200,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "I saw that. It's the connection pool again.",
+      "delay_ms": 250,
+      "filler": true
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "We really should bump the pool size.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what's the failure count on the integration suite?",
+      "delay_ms": 500,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Oh, before I forget, lunch on Thursday?",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "The Thai place or the sandwich place?",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Thai. Obviously.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "I'm in.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Same. Back to the pool thing for a second.",
+      "delay_ms": 1500
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Right. Alex, can you review the pool PR today?",
+      "delay_ms": 250,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Yep, it's on my list.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Did it rain at your place last night?",
+      "delay_ms": 1200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Poured. The dog refused to go outside.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Same here. The gutter is overflowing.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "I should clean mine before the weekend.",
+      "delay_ms": 200,
+      "mumble": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what's the forecast for Saturday?",
+      "delay_ms": 500,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "If it's dry, I'm cleaning my gutters too.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "We should start a gutter support group.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Ha. Okay, one more work thing.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Of course there is.",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "The pool PR needs a changelog entry.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "I'll add one this afternoon.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "And then Thai lunch on Thursday. Priorities.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Priorities. Thanks, everyone.",
+      "delay_ms": 300
+    }
+  ]
+}

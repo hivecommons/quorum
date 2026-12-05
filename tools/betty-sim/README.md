@@ -41,7 +41,7 @@ The env file path is always given on the command line. Start from
 | `GUILD_ID`             | yes      | `testing-betty` guild id                                          |
 | `VOICE_CHANNEL_ID`     | yes      | channel the bots join                                             |
 | `TEXT_CHANNEL_ID`      | yes      | channel chat lines are posted to                                  |
-| `DISCORD_TOKEN`        | yes*     | fallback token for speakers without their own                     |
+| `DISCORD_TOKEN`        | yes\*    | fallback token for speakers without their own                     |
 | `DISCORD_TOKEN_<NAME>` | no       | per-speaker token, e.g. `DISCORD_TOKEN_ALICE`                     |
 | `TTS_URL`              | no       | Kokoro gateway, default `https://tts-gw.hivecommons.dev`          |
 | `TTS_TOKEN`            | no       | `X-API-Key` for the gateway; when unset, voice steps post to chat |
@@ -59,6 +59,7 @@ An ordered JSON list. Steps run top to bottom; order is file order, never reorde
 {
   "name": "two-person",
   "description": "optional",
+  "strict": true,
   "speakers": [
     { "name": "Ana", "nickname": "Ana (sim)", "voice": "af_heart" },
     { "name": "Ben", "nickname": "Ben (sim)", "voice": "am_michael" }
@@ -69,7 +70,15 @@ An ordered JSON list. Steps run top to bottom; order is file order, never reorde
       "mode": "voice",
       "text": "Betty, what is on the schedule?",
       "delay_ms": 500,
-      "wait_for_reply_ms": 30000
+      "expectation": { "reply": "yes", "by_s": 30 }
+    },
+    {
+      "speaker": "Ben",
+      "mode": "voice",
+      "text": "Sorry, I was on mute.",
+      "delay_ms": 250,
+      "overlap": true,
+      "filler": true
     },
     { "speaker": "Ben", "mode": "chat", "text": "Just joined." }
   ]
@@ -81,16 +90,80 @@ An ordered JSON list. Steps run top to bottom; order is file order, never reorde
 | `speaker`           | yes      |         | must match a declared speaker `name`                                                                                     |
 | `mode`              | yes      |         | `voice` (synthesize + play) or `chat` (post)                                                                             |
 | `text`              | yes      |         | the line                                                                                                                 |
-| `delay_ms`          | no       | `0`     | pause before the step                                                                                                    |
+| `delay_ms`          | no       | `0`     | pause before the step (after the previous clip, unless `overlap` is set; see cadence)                                    |
 | `wait_for_reply_ms` | no       | `0`     | after the step, wait up to this long for a chat message in `TEXT_CHANNEL_ID` that one of the simulated bots did not send |
+| `overlap`           | no       | `false` | start while the previous voice clip may still be playing: the step begins `delay_ms` after that clip **started**         |
+| `interrupt_ms`      | no       | `0`     | start this many ms before the previous voice clip ends (talk-over). Mutually exclusive with `overlap`                    |
+| `mumble`            | no       | `false` | deterministic disfluency plus a slightly faster or slower TTS rate                                                       |
+| `filler`            | no       | `false` | insert one filler ("uh", "so", "I mean", ...) at a natural seam                                                          |
+| `expectation`       | no       |         | `{ "reply": "yes" \| "no" \| "eventual", "by_s": N }`, scored per line (see expectations)                                |
+
+Top-level `strict` (default `false`) makes a failed expectation exit nonzero.
 
 Speaker fields: `name` (required), `nickname` (defaults to `name`, max 32 chars, used when one
 token drives several speakers), `voice` (defaults to `af_heart`).
+
+### Cadence
+
+Real conference calls are not strict turn-taking. A normal step waits for the previous voice clip
+to finish and then pauses `delay_ms` (the historical behaviour). Two fields loosen that:
+
+- `overlap: true` does not wait for the previous clip; the line starts `delay_ms` after the
+  previous clip _started_. Small values simulate a quick handoff, larger ones deliberate crosstalk.
+- `interrupt_ms: N` starts the line N ms before the previous clip's estimated end, for talk-over.
+  `delay_ms` is ignored on such a step.
+
+Only one voice clip per speaker can be in flight: Discord allows one outgoing stream per
+connection, so a step for a speaker whose previous line is still playing waits for it first.
+Overlap across different speakers is what makes a call sound human. Both fields need a previous
+voice clip to anchor to; the first line just uses `delay_ms`.
+
+`mumble` and `filler` are deterministic: the same scenario produces the same audio every run, so
+a failure can be reproduced.
+
+### Expectations and the scorecard
+
+`expectation` scores one line against what the room heard back:
+
+- `yes`: a reply is expected within `by_s` seconds, and the runner waits for it before scheduling
+  the next step (the room pauses, like people waiting for an answer).
+- `eventual`: a reply is expected within `by_s`, but the conversation keeps moving. Use this when
+  Betty may answer a few lines later.
+- `no`: silence is expected for `by_s` seconds; a reply is a failure.
+
+A "reply" is a chat message in `TEXT_CHANNEL_ID` from anyone other than the simulator's own bots,
+the same signal `wait_for_reply_ms` has always used. At the end of a run the tool prints one row
+per scored line plus a total:
+
+```text
+PASS [8] Dana: reply after 12.3 s (expected yes within 35 s)
+FAIL [12] Dana: no reply within 40 s (expected eventual within 40 s)
+scorecard realistic-standup: 5/6 lines passed, 1 failed STRICT FAIL
+```
+
+A strict scenario with a failed line exits `1`; other runs keep the historical exit `0`.
+Scenarios without expectations remain valid and unscored.
 
 Bundled examples: [`one-person.json`](scenarios/one-person.json) (greeting, question, weather slot
 fill, chat line, bye), [`two-person.json`](scenarios/two-person.json) (join mid-conversation,
 other-addressed line, name-addressed question), and [`three-person.json`](scenarios/three-person.json)
 (interjections, room question, name-addressed follow-up).
+
+### Realistic conference-call pack
+
+[`scenarios/realistic/`](scenarios/realistic/) holds six call scripts written to sound like people
+on a call, not scripted turn-taking: 20-40 lines each, 2-3 speakers, handoff gaps of 200-900 ms,
+1-3 s topic shifts, occasional overlap and interruption, fillers, and crosstalk.
+
+| Scenario            | People | Lines | Strict | Shape                                                                         |
+| ------------------- | ------ | ----- | ------ | ----------------------------------------------------------------------------- |
+| `standup`           | 3      | 27    | yes    | fast status round, three questions to Betty (release, blockers, summary)      |
+| `standup-2`         | 2      | 24    | yes    | two-token edition of the standup for live runs                                |
+| `planning`          | 3      | 33    | yes    | claim-flow design, crosstalk, Betty asked for an opinion and a summary        |
+| `incident-triage`   | 3      | 31    | yes    | urgent 502 triage, interruptions, Betty asked for PR/build status and a recap |
+| `casual-catchup`    | 2      | 28    | no     | greetings, travel, weather, a joke, backchannels, goodbye                     |
+| `correction-heavy`  | 2      | 27    | yes    | misheard names, "no I said...", topic repair, Betty must follow corrections   |
+| `multi-topic-drift` | 3      | 32    | no     | rapid work/personal shifts; Betty should stay quiet unless named              |
 
 ## Running
 
@@ -121,11 +194,38 @@ node tools/betty-sim/bin/betty-sim.js \
 Add `--debug` for playback timing. `npm start --prefix tools/betty-sim -- <args>` is equivalent, with
 `<args>` paths relative to `tools/betty-sim`.
 
+### Running the realistic batteries
+
+The realistic pack is a multi-person campaign, so the operator and other humans may be in the
+room; the per-line expectations still score the run. Run every script and write a report:
+
+```sh
+tools/betty-sim/scripts/run-realistic.sh ~/.config/betty-sim/discord.env
+# or a subset:
+tools/betty-sim/scripts/run-realistic.sh ~/.config/betty-sim/discord.env standup-2
+```
+
+The report goes to `/tmp/betty-sim/results/realistic/<timestamp>/report.md` (override the root
+with `RESULTS_DIR=...`), with one log per scenario. The script exits nonzero if any scenario
+fails. The 1:1 campaign (`/tmp/betty-sim/run-batch.sh`) stays separate: those batteries require a
+room holding only the sim and Betty.
+
+A single round is the same command as any scenario:
+
+```sh
+node tools/betty-sim/bin/betty-sim.js \
+  --env ~/.config/betty-sim/discord.env \
+  --scenario tools/betty-sim/scenarios/realistic/standup-2.json \
+  --confirm
+```
+
 ## Tests
 
-The unit tests cover scenario parsing/ordering, env parsing and token resolution, TTS request
-shaping (with a mocked `fetch`; no network), PCM upsampling/framing, the opusscript buffer fix,
-and CLI dry-run/refusal behaviour:
+The unit tests cover scenario parsing/ordering, the cadence timing math (normal, overlap,
+interrupt, clamping), expectation scoring and the scorecard/exit code, deterministic fillers and
+mumbles, env parsing and token resolution, TTS request shaping (with a mocked `fetch`; no
+network), PCM upsampling/framing, the opusscript buffer fix, fake-runtime runs that deliver and
+withhold replies, and CLI dry-run/refusal behaviour:
 
 ```sh
 npm test --prefix tools/betty-sim
@@ -148,12 +248,15 @@ also linted and format-checked by the repository's `npm run lint` (`eslint .` + 
   transcript still see one user. Attribution of those lines will collapse onto one speaker, and
   nickname changes are cosmetic only. Prefer one token per speaker for anything that tests
   speaker attribution.
-- A group that shares a token joins voice once; overlapping lines from speakers in that group
-  cannot play concurrently (steps are sequential anyway).
+- A group that shares a token joins voice once, and one Discord user cannot speak twice at the
+  same time: overlap between speakers that share a token is serialized. Use one token per speaker
+  for talk-over.
 - Chat replies are recognized by channel id and by not being authored by one of the simulator's
   own bots. Any other user or bot in `TEXT_CHANNEL_ID` counts as a reply.
-- `wait_for_reply_ms` listens to live `messageCreate` events only, starting just before the line
-  is spoken/posted. The tool does not fetch message history, so a reply posted between steps
-  (before the next `wait_for_reply_ms` is armed) is missed.
+- Expectations and `wait_for_reply_ms` listen to live `messageCreate` events only. The tool does
+  not fetch message history, so a reply posted before a window opens is missed. With several
+  `eventual` windows open, a reply is attributed to the oldest window expecting one.
+- Expectations detect chat replies. A voice-only answer from Betty is not observed, so a scenario
+  that expects a reply should address Betty in a way that gets a chat answer in your deployment.
 - The bot needs the Message Content intent for reply detection; voice playback and chat posting
   work without it.

@@ -22,8 +22,78 @@ test("parses a minimal scenario with defaults", () => {
       text: "hello",
       delayMs: 0,
       waitForReplyMs: 0,
+      overlap: false,
+      interruptMs: 0,
+      mumble: false,
+      filler: false,
+      expectation: undefined,
     },
   ]);
+  assert.equal(scenario.strict, false);
+});
+
+test("parses cadence, prosody and expectation fields", () => {
+  const scenario = parseScenario({
+    name: "cadence",
+    strict: true,
+    speakers: [{ name: "Alice" }, { name: "Bob" }],
+    steps: [
+      { speaker: "Alice", mode: "voice", text: "we shipped it", delay_ms: 300 },
+      {
+        speaker: "Bob",
+        mode: "voice",
+        text: "wait, really",
+        overlap: true,
+        mumble: true,
+        filler: true,
+        expectation: { reply: "eventual", by_s: 12.5 },
+      },
+      { speaker: "Alice", mode: "voice", text: "yeah", interrupt_ms: 250 },
+      { speaker: "Bob", mode: "voice", text: "nice", expectation: { reply: "no", by_s: 4 } },
+    ],
+  });
+  assert.equal(scenario.strict, true);
+  assert.equal(scenario.steps[1].overlap, true);
+  assert.equal(scenario.steps[1].mumble, true);
+  assert.equal(scenario.steps[1].filler, true);
+  assert.deepEqual(scenario.steps[1].expectation, { reply: "eventual", byS: 12.5 });
+  assert.equal(scenario.steps[2].interruptMs, 250);
+  assert.deepEqual(scenario.steps[3].expectation, { reply: "no", byS: 4 });
+});
+
+test("rejects overlap together with interrupt_ms", () => {
+  assert.throws(
+    () =>
+      parseScenario({
+        ...MINIMAL,
+        steps: [{ speaker: "Alice", mode: "voice", text: "x", overlap: true, interrupt_ms: 100 }],
+      }),
+    /cannot both be set/,
+  );
+});
+
+test("rejects a malformed expectation", () => {
+  const step = (expectation) => ({
+    ...MINIMAL,
+    steps: [{ speaker: "Alice", mode: "voice", text: "x", expectation }],
+  });
+  assert.throws(() => parseScenario(step({ reply: "maybe", by_s: 5 })), /must be "yes"/);
+  assert.throws(() => parseScenario(step({ reply: "yes", by_s: 0 })), /positive number/);
+  assert.throws(() => parseScenario(step({ reply: "yes", by_s: "5" })), /positive number/);
+  assert.throws(() => parseScenario(step({ reply: "yes" })), /positive number/);
+  assert.throws(() => parseScenario(step({ reply: "yes", by_s: 5, at: 1 })), /unknown key "at"/);
+});
+
+test("rejects non-boolean cadence flags", () => {
+  assert.throws(
+    () =>
+      parseScenario({
+        ...MINIMAL,
+        steps: [{ speaker: "Alice", mode: "voice", text: "x", overlap: "yes" }],
+      }),
+    /must be a boolean/,
+  );
+  assert.throws(() => parseScenario({ ...MINIMAL, strict: "yes" }), /must be a boolean/);
 });
 
 test("keeps steps in file order", () => {
@@ -113,5 +183,33 @@ test("every bundled example scenario parses", () => {
   for (const file of files) {
     const scenario = parseScenarioText(readFileSync(join(dir, file), "utf8"), file);
     assert.ok(scenario.steps.length > 0, `${file} has steps`);
+  }
+});
+
+test("the realistic pack parses and keeps conference-call shape", () => {
+  const dir = fileURLToPath(new URL("../scenarios/realistic/", import.meta.url));
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .sort();
+  assert.ok(files.length >= 6, "expected six realistic call scripts");
+  for (const file of files) {
+    const scenario = parseScenarioText(readFileSync(join(dir, file), "utf8"), file);
+    const where = `${file}:`;
+    assert.ok(scenario.steps.length >= 20, `${where} at least 20 lines`);
+    assert.ok(scenario.steps.length <= 40, `${where} at most 40 lines`);
+    assert.ok(
+      scenario.speakers.length >= 2 && scenario.speakers.length <= 3,
+      `${where} 2-3 people`,
+    );
+    assert.equal(typeof scenario.strict, "boolean", `${where} strict flag`);
+    const scored = scenario.steps.filter((step) => step.expectation);
+    assert.ok(scored.length >= 3, `${where} at least three scored lines`);
+    for (const step of scored) {
+      assert.ok(step.expectation.byS > 0, `${where} positive reply window`);
+    }
+    const overlapped = scenario.steps.filter((step) => step.overlap || step.interruptMs > 0);
+    assert.ok(overlapped.length >= 1, `${where} some overlap or interruption`);
+    const prosody = scenario.steps.filter((step) => step.mumble || step.filler);
+    assert.ok(prosody.length >= 2, `${where} some fillers or mumbles`);
   }
 });

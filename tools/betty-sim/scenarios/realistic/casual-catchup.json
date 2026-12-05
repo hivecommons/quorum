@@ -1,0 +1,187 @@
+{
+  "name": "realistic-casual-catchup",
+  "description": "Two colleagues catch up: greetings, a weekend trip, weather, a bad joke, backchannels, and a goodbye. Only two lines are addressed to Betty (weather and a light follow-up).",
+  "strict": false,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" }
+  ],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Hey Alex! Long time no see. How've you been?",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Good, good. Busy, but good. You?",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Same. I finally took that trip to Portland.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Oh nice. How was the weather?",
+      "delay_ms": 200,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Rained the whole time. Classic Portland.",
+      "delay_ms": 250,
+      "mumble": true
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Ha! Did you at least get the doughnuts?",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Twice. No regrets.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "That's the important part.",
+      "delay_ms": 200,
+      "overlap": true,
+      "filler": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "What about you? Any travel coming up?",
+      "delay_ms": 300,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Actually, we're driving to the coast next weekend.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Nice. Which coast?",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "The Oregon coast. Cannon Beach, probably.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what's the forecast for Cannon Beach this weekend?",
+      "delay_ms": 500,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "If it says rain, I'm not listening.",
+      "delay_ms": 600
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "You live in the Northwest. It's always rain.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "It's a lifestyle.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Speaking of lifestyle, how's the new bike?",
+      "delay_ms": 1500
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Amazing. I rode it to work three times this week.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Three times? In this traffic?",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "The bike lane is faster than the highway. Not even close.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Okay, now I want one.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Do it. Your commute will thank you.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "My wallet might not.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Details, details.",
+      "delay_ms": 150,
+      "interrupt_ms": 100
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Ha. Okay, I should get back to it.",
+      "delay_ms": 1200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Yeah, me too. Good catching up.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "You too. Say hi to the family.",
+      "delay_ms": 220
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Will do. Bye, Dana. Bye, Betty.",
+      "delay_ms": 250
+    }
+  ]
+}

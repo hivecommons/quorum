@@ -1,0 +1,186 @@
+{
+  "name": "realistic-standup",
+  "description": "Three teammates run a fast morning standup with handoffs, one talk-over and three questions to Betty: release candidate status, blockers, and a summary of action items.",
+  "strict": true,
+  "speakers": [
+    { "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" },
+    { "name": "Alex", "nickname": "Alex (sim)", "voice": "am_michael" },
+    { "name": "Sam", "nickname": "Sam (sim)", "voice": "bf_emma" }
+  ],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Morning, everyone. Let's keep this quick.",
+      "delay_ms": 500
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Morning. I have about ten minutes before my next thing.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Same. I'm on the train, so if I cut out, you know why.",
+      "delay_ms": 250,
+      "mumble": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Alex, what does the deploy look like?",
+      "delay_ms": 400,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Uh, mostly green. There's one flaky test in the auth suite.",
+      "delay_ms": 350,
+      "filler": true
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "That's the token refresh one, right?",
+      "delay_ms": 200,
+      "overlap": true,
+      "expectation": { "reply": "no", "by_s": 4 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Yeah. It's been red since Tuesday.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what's the status on the release candidate?",
+      "delay_ms": 400,
+      "expectation": { "reply": "yes", "by_s": 35 }
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "While that's coming, I finished the migration script.",
+      "delay_ms": 600
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Nice. Did the backfill run?",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Ran it twice. The second one was clean.",
+      "delay_ms": 300,
+      "mumble": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, any blockers on the release?",
+      "delay_ms": 500,
+      "expectation": { "reply": "eventual", "by_s": 40 }
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Also, do we still need the feature flag?",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "I think we can drop it Thursday.",
+      "delay_ms": 200,
+      "overlap": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Let's keep it until Friday, just in case.",
+      "delay_ms": 250,
+      "interrupt_ms": 200
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Fine by me.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Me too.",
+      "delay_ms": 220,
+      "filler": true
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Sam, can you own the flag removal?",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Yep. I'll open a PR right after this.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "I'll review it.",
+      "delay_ms": 200
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Perfect. Anything else before we wrap?",
+      "delay_ms": 400
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Nope, that's all from me.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Nothing here either.",
+      "delay_ms": 250
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, can you summarize the action items?",
+      "delay_ms": 500,
+      "expectation": { "reply": "yes", "by_s": 40 }
+    },
+    {
+      "speaker": "Sam",
+      "mode": "voice",
+      "text": "Thanks, Betty.",
+      "delay_ms": 700
+    },
+    {
+      "speaker": "Alex",
+      "mode": "voice",
+      "text": "Great. Talk tomorrow.",
+      "delay_ms": 300
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Talk tomorrow. Bye, everyone.",
+      "delay_ms": 200
+    }
+  ]
+}

@@ -57,6 +57,28 @@ test("posts the OpenAI-compatible body and sends X-API-Key when a token exists",
   });
 });
 
+test("sends speed only when it is a real variation", async () => {
+  const { impl, calls } = fakeFetch(ok(Buffer.from([1, 2])));
+  await synthesize({
+    baseUrl: "https://tts.example",
+    text: "hi",
+    voice: "af_heart",
+    speed: 0.94,
+    fetchImpl: impl,
+  });
+  assert.equal(JSON.parse(calls[0].init.body).speed, 0.94);
+
+  const plain = fakeFetch(ok(Buffer.from([1, 2])));
+  await synthesize({
+    baseUrl: "https://tts.example",
+    text: "hi",
+    voice: "af_heart",
+    speed: 1,
+    fetchImpl: plain.impl,
+  });
+  assert.equal("speed" in JSON.parse(plain.calls[0].init.body), false);
+});
+
 test("omits X-API-Key when no token is configured", async () => {
   const { impl, calls } = fakeFetch(ok(Buffer.from([0, 0])));
   await synthesize({
