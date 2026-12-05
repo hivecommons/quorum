@@ -47,9 +47,9 @@ describe("loadConfig", () => {
     expect(c.vexaUrl).toBeUndefined();
   });
 
-  it("defaults Discord noise suppression to the energy gate", () => {
+  it("defaults Discord noise suppression to RNNoise, with the gate settings kept", () => {
     expect(loadConfig({})).toMatchObject({
-      noiseSuppression: "gate",
+      noiseSuppression: "rnnoise",
       noiseThreshold: 500,
       noiseHangoverMs: 300,
       noiseHighpassHz: 0,
@@ -77,6 +77,7 @@ describe("loadConfig", () => {
       noiseStatsIntervalS: 0,
     });
     expect(loadConfig({ QUORUM_NOISE_SUPPRESSION: "off" }).noiseSuppression).toBe("off");
+    expect(loadConfig({ QUORUM_NOISE_SUPPRESSION: "GATE" }).noiseSuppression).toBe("gate");
     expect(() => loadConfig({ QUORUM_NOISE_SUPPRESSION: "silero" })).toThrow(
       /QUORUM_NOISE_SUPPRESSION/,
     );

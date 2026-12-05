@@ -165,7 +165,7 @@ export class DiscordAdapter implements PlatformAdapter {
   private readonly synth: SpeechSynth | undefined;
   /** The rendered listening tone (24 kHz mono), made on first use. */
   private toneClip: Buffer | undefined;
-  /** RNNoise engine when QUORUM_NOISE_SUPPRESSION=rnnoise and the optional module loads. */
+  /** RNNoise engine when QUORUM_NOISE_SUPPRESSION=rnnoise (the default) and it loads. */
   private rnnoise: DenoiseFactory | undefined;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
@@ -202,8 +202,9 @@ export class DiscordAdapter implements PlatformAdapter {
       await this.connect(token);
     }
     if (this.opts.config.noiseSuppression === "rnnoise") {
-      // Opt-in and optional: a missing module falls back to the energy gate rather than failing.
-      this.rnnoise = await loadRnnoise(this.opts.log);
+      // A load failure falls back to the energy gate rather than failing Discord.
+      const load = this.opts.runtime.loadDenoiser ?? loadRnnoise;
+      this.rnnoise = await load(this.opts.log);
     }
     this.ready = true;
     await this.registerCommands();

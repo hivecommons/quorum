@@ -1,9 +1,10 @@
 // Smoke-tests the release bundle from a directory with no node_modules:
 //   node scripts/smoke.mjs dist/quorum.mjs [--with-davey]
 // Checks `version`, then `serve`: /healthz, bearer auth, MCP initialize and tools/list, and
-// whether the Discord runtime loads (it needs @snazzah/davey next to the bundle).
+// whether the Discord runtime loads (it needs @snazzah/davey next to the bundle). Also checks that
+// RNNoise, the Discord receive default, is inlined with its WASM and license notice.
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -33,6 +34,13 @@ function fail(msg) {
   console.error(`smoke: FAIL ${msg}`);
   process.exit(1);
 }
+
+// RNNoise must be inside quorum.mjs: its wrapper, its WASM (base64 "\0asm" v1) and the notice.
+const text = readFileSync(bin, "utf8");
+for (const marker of ["_rnnoise_process_frame", '"AGFzbQEAAAAB', "Xiph.Org Foundation"]) {
+  if (!text.includes(marker)) fail(`bundle lacks RNNoise (${marker}); see scripts/bundle.mjs`);
+}
+console.log(`smoke: RNNoise inlined, bundle ${(statSync(bin).size / 1_048_576).toFixed(1)} MiB`);
 
 const version = execFileSync(process.execPath, [bin, "version"], {
   cwd: dir,

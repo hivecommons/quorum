@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
+import type { DenoiseFactory } from "../src/discord/noise.js";
 import { silentLogger, createLogger, type Logger } from "../src/log.js";
 import { Meeting, Registry } from "../src/meeting.js";
 import type { Transcriber } from "../src/transcribe.js";
@@ -51,8 +52,12 @@ afterAll(async () => {
   await tts.stop();
 });
 
-async function boot(env: Record<string, string> = {}, log?: Logger): Promise<void> {
-  rt = fakeRuntime();
+async function boot(
+  env: Record<string, string> = {},
+  log?: Logger,
+  denoiser?: DenoiseFactory,
+): Promise<void> {
+  rt = fakeRuntime(denoiser ? { denoiser } : {});
   guild = new FakeGuild(GUILD);
   channel = new FakeChannel(CHANNEL);
   channel.members.set("500001", member("500001", "Ana"));
@@ -314,6 +319,81 @@ describe("Discord voice", () => {
       text: string;
     }[];
     expect(segs.map((x) => x.text)).toEqual(["over the television"]);
+  });
+
+  /**
+   * A deterministic stand-in for RNNoise on the fake's constant PCM: a level below 1500 is the
+   * room's noise bed and is removed (VAD 0); anything louder is the talker and passes (VAD 0.9).
+   */
+  const roomDenoiser: DenoiseFactory = {
+    frameSize: 480,
+    create: () => ({
+      processFrame: (f: Float32Array) => {
+        let peak = 0;
+        for (const v of f) peak = Math.max(peak, Math.abs(v));
+        if (peak < 1500) {
+          f.fill(0);
+          return 0;
+        }
+        return 0.9;
+      },
+    }),
+  };
+
+  it("denoises by default, so a noise bed above the gate threshold never reaches STT", async () => {
+    const lines: string[] = [];
+    // Periodic counter lines off, so the one final line covers the whole noise-only stream.
+    await boot(
+      { QUORUM_NOISE_STATS_INTERVAL_S: "0" },
+      createLogger("debug", (l) => lines.push(l)),
+      roomDenoiser,
+    );
+    const id = await joinDiscord();
+    const conn = rt.connections[0];
+    conn?.speaking.emit("start", "500001");
+    const s = conn?.streams.get("500001");
+    // 800 RMS is above the 500 gate threshold: the gate alone would upload this as speech.
+    for (let i = 0; i < 25; i++) s?.emit("data", pcm48(20, 800));
+    s?.emit("end");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(stt.bodies).toHaveLength(0);
+    expect((await H().call("transcript.read", { meeting_id: id })).segments).toHaveLength(0);
+    // The speaker's counters still report what was dropped.
+    const final = lines
+      .filter((l) => l.includes("noise gate counters (final)"))
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(final).toEqual([
+      expect.objectContaining({
+        speaker: "500001",
+        frames_received: 25,
+        frames_passed: 0,
+        frames_dropped: 25,
+        dropped_ms: 500,
+      }),
+    ]);
+
+    // Speech over the same bed still reaches STT.
+    stt.replies.push({ status: 200, body: { text: "over the fan" } });
+    conn?.speaking.emit("start", "500001");
+    const s2 = conn?.streams.get("500001");
+    for (let i = 0; i < 25; i++) s2?.emit("data", pcm48(20, i < 5 ? 800 : 2400));
+    s2?.emit("end");
+    await until(() => stt.bodies.length === 1);
+    const segs = (await H().call("transcript.read", { meeting_id: id })).segments as {
+      text: string;
+    }[];
+    expect(segs.map((x) => x.text)).toEqual(["over the fan"]);
+  });
+
+  it("keeps the gate as the cheap mode, which lets a loud noise bed through", async () => {
+    await boot({ QUORUM_NOISE_SUPPRESSION: "gate" }, undefined, roomDenoiser);
+    await joinDiscord();
+    const conn = rt.connections[0];
+    conn?.speaking.emit("start", "500001");
+    const s = conn?.streams.get("500001");
+    for (let i = 0; i < 25; i++) s?.emit("data", pcm48(20, 800));
+    s?.emit("end");
+    await until(() => stt.bodies.length === 1);
   });
 
   it("tracks people joining and leaving the channel", async () => {

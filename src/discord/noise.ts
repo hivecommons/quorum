@@ -8,20 +8,58 @@ import type { Logger } from "../log.js";
  * and the false segment looks like speech to the rest of quorum. Two defenses, both on the
  * 16 kHz mono stream:
  *
- * - `gate` (the default): a frame-energy speech gate with hangover. A frame below the RMS
+ * - `rnnoise` (the default): RNNoise denoises each frame first, then the speech gate below runs
+ *   on the denoised audio, and RNNoise's own voice-activity score can also open the gate. The
+ *   gate alone cannot carry a noisy room: a noise floor above its RMS threshold passes straight
+ *   through. RNNoise comes from `@shiguredo/rnnoise-wasm`, which embeds its WASM build in its
+ *   JavaScript and is inlined into quorum's single-file bundle (about 4.8 MB). If it fails to
+ *   load, this mode logs once and falls back to the gate.
+ * - `gate`: a frame-energy speech gate with hangover, the cheap mode. A frame below the RMS
  *   threshold keeps the speaker's gate closed; the first frame above it opens the gate and the
  *   following `hangoverMs` are kept, so word tails and short pauses survive. Closed frames are
  *   replaced with silence of the same length, which keeps the utterance timeline exact and lets
  *   the existing `trimSilence` turn a noise-only utterance into nothing, so nothing is uploaded.
- * - `rnnoise` (opt-in): the same gate, with RNNoise applied first when the optional
- *   `@shiguredo/rnnoise-wasm` module is installed. That module embeds a ~4.8 MB WASM build and is
- *   deliberately not part of quorum's single-file bundle; without it this mode logs once and
- *   falls back to the gate.
  *
- * Both are pure JavaScript at a few operations per sample and well under 1 ms per 20 ms frame.
+ * The gate is pure JavaScript at a few operations per sample.
  *
  * `off` passes frames through untouched.
  */
+
+/*! RNNoise (https://github.com/xiph/rnnoise), inlined through @shiguredo/rnnoise-wasm.
+
+Copyright (c) 2007-2017, 2024 Jean-Marc Valin
+Copyright (c) 2023 Amazon
+Copyright (c) 2017, Mozilla
+Copyright (c) 2005-2017, Xiph.Org Foundation
+Copyright (c) 2003-2004, Mark Borgerding
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.Org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
 
 export type NoiseSuppressionMode = "gate" | "rnnoise" | "off";
 
@@ -159,27 +197,53 @@ export interface DenoiseFactory {
   create(): DenoiseStateLike;
 }
 
-interface RnnoiseModule {
+/** The slice of `@shiguredo/rnnoise-wasm` quorum uses. */
+export interface RnnoiseModule {
   Rnnoise: {
     load(): Promise<{ frameSize: number; createDenoiseState(): DenoiseStateLike }>;
   };
 }
 
+/** The bundled RNNoise module. A literal specifier, so esbuild inlines it into quorum.mjs. */
+export const importRnnoise = (): Promise<RnnoiseModule> => import("@shiguredo/rnnoise-wasm");
+
 /**
- * Loads the optional RNNoise WASM module. Returns undefined (and warns once) when it is not
- * installed, so `QUORUM_NOISE_SUPPRESSION=rnnoise` degrades to the energy gate instead of failing
- * the meeting. A variable specifier keeps the heavy module out of the esbuild bundle.
+ * The published RNNoise build is Emscripten's web target: its loader throws "not compiled for
+ * this environment" unless `window` or `WorkerGlobalScope` exists. Everything else it needs (the
+ * WASM embedded as base64, `WebAssembly`, `TextDecoder`) is in Node, so `WorkerGlobalScope` is
+ * defined for the synchronous start of `load`, where that check runs, and removed right after.
  */
-export async function loadRnnoise(log: Logger): Promise<DenoiseFactory | undefined> {
-  const specifier: string = "@shiguredo/rnnoise-wasm";
+export function asWebTarget<T>(start: () => T): T {
+  const g = globalThis as { WorkerGlobalScope?: unknown };
+  if (g.WorkerGlobalScope !== undefined) {
+    return start();
+  }
+  g.WorkerGlobalScope = {};
   try {
-    const mod = (await import(specifier)) as unknown as RnnoiseModule;
-    const engine = await mod.Rnnoise.load();
+    return start();
+  } finally {
+    delete g.WorkerGlobalScope;
+  }
+}
+
+/**
+ * Loads the bundled RNNoise engine. Returns undefined (and warns once) when it cannot load, so
+ * `QUORUM_NOISE_SUPPRESSION=rnnoise` degrades to the energy gate instead of failing the meeting.
+ */
+export async function loadRnnoise(
+  log: Logger,
+  importModule: () => Promise<RnnoiseModule> = importRnnoise,
+): Promise<DenoiseFactory | undefined> {
+  try {
+    const mod = await importModule();
+    const engine = await asWebTarget(() => mod.Rnnoise.load());
+    log.info("discord: RNNoise loaded for receive noise suppression", {
+      frame_size: engine.frameSize,
+    });
     return { frameSize: engine.frameSize, create: () => engine.createDenoiseState() };
   } catch (err) {
     log.warn(
-      "discord: RNNoise is not available; noise suppression falls back to the energy gate " +
-        `(install ${specifier} to enable it)`,
+      "discord: RNNoise failed to load; noise suppression falls back to the energy gate",
       { error: String(err) },
     );
     return undefined;

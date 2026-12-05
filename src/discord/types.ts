@@ -1,4 +1,6 @@
 import type { Readable } from "node:stream";
+import type { Logger } from "../log.js";
+import type { DenoiseFactory } from "./noise.js";
 
 /**
  * The slice of discord.js and @discordjs/voice the adapter uses, as structural types. The real
@@ -149,4 +151,9 @@ export interface DiscordRuntime {
   voice: VoiceLib;
   createDecoder(): OpusDecoderLike;
   createEncoder(): OpusEncoderLike;
+  /**
+   * Loads the RNNoise engine for QUORUM_NOISE_SUPPRESSION=rnnoise; undefined means the gate alone.
+   * Defaults to the bundled RNNoise (`loadRnnoise`); tests pass a deterministic stand-in.
+   */
+  loadDenoiser?(log: Logger): Promise<DenoiseFactory | undefined>;
 }

@@ -14,6 +14,7 @@ import type {
   MessageLike,
   VoiceConnectionLike,
 } from "../../src/discord/types.js";
+import type { DenoiseFactory } from "../../src/discord/noise.js";
 
 export const STATUS = {
   Ready: "ready",
@@ -195,9 +196,11 @@ export interface FakeRuntime extends DiscordRuntime {
   readyError: boolean;
   recover: boolean;
   decodeError: boolean;
+  /** What loadDenoiser hands the adapter; undefined (the default) means the gate alone. */
+  denoiser: DenoiseFactory | undefined;
 }
 
-export function fakeRuntime(): FakeRuntime {
+export function fakeRuntime(opts: { denoiser?: DenoiseFactory } = {}): FakeRuntime {
   const client = new FakeClient();
   const rt: FakeRuntime = {
     client,
@@ -209,6 +212,7 @@ export function fakeRuntime(): FakeRuntime {
     readyError: false,
     recover: false,
     decodeError: false,
+    denoiser: opts.denoiser,
     // The first client is rt.client; a re-login (intent fallback) gets a fresh one with the same guilds.
     createClient: (opts) => {
       const c = rt.clients.length === 0 ? client : new FakeClient();
@@ -259,6 +263,8 @@ export function fakeRuntime(): FakeRuntime {
         rt.encodersFreed += 1;
       },
     }),
+    // Never the real RNNoise: the fake audio here is constant PCM, which RNNoise would remove.
+    loadDenoiser: async () => rt.denoiser,
   };
   return rt;
 }

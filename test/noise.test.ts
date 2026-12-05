@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { trimSilence } from "../src/audio.js";
 import {
@@ -7,11 +8,13 @@ import {
   RnnoiseFilter,
   SpeechFilter,
   SpeechGate,
+  asWebTarget,
   frameRms,
+  loadRnnoise,
   type DenoiseFactory,
   type NoiseOptions,
 } from "../src/discord/noise.js";
-import type { Logger } from "../src/log.js";
+import { silentLogger, type Logger } from "../src/log.js";
 
 const FRAME_SAMPLES = 320; // 20 ms at 16 kHz
 
@@ -181,6 +184,110 @@ describe("RnnoiseFilter", () => {
     // 250 RMS is below the 500 energy threshold, but the fake reports VAD 0.75.
     const out = filter.process(frame(250));
     expect(out.speech).toBe(true);
+  });
+});
+
+/** A logger that keeps each line's level and message. */
+function capture(): { log: Logger; lines: { level: string; msg: string }[] } {
+  const lines: { level: string; msg: string }[] = [];
+  const at = (level: string) => (msg: string) => {
+    lines.push({ level, msg });
+  };
+  return {
+    lines,
+    log: { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") },
+  };
+}
+
+describe("loadRnnoise", () => {
+  it("falls back with one warning when RNNoise cannot load", async () => {
+    const { log, lines } = capture();
+    const engine = await loadRnnoise(log, () => Promise.reject(new Error("no module")));
+    expect(engine).toBeUndefined();
+    expect(lines).toEqual([
+      {
+        level: "warn",
+        msg: "discord: RNNoise failed to load; noise suppression falls back to the energy gate",
+      },
+    ]);
+  });
+
+  it("defines WorkerGlobalScope only while the loader starts, and keeps an existing one", () => {
+    const g = globalThis as { WorkerGlobalScope?: unknown };
+    expect(g.WorkerGlobalScope).toBeUndefined();
+    expect(asWebTarget(() => typeof g.WorkerGlobalScope)).toBe("object");
+    expect(g.WorkerGlobalScope).toBeUndefined();
+    const existing = {};
+    g.WorkerGlobalScope = existing;
+    try {
+      expect(asWebTarget(() => g.WorkerGlobalScope)).toBe(existing);
+      expect(g.WorkerGlobalScope).toBe(existing);
+    } finally {
+      delete g.WorkerGlobalScope;
+    }
+  });
+});
+
+describe("bundled RNNoise", () => {
+  /** Deterministic white noise (uniform), `rms` on the int16 scale. */
+  function whiteNoise(seed: number, rms: number): () => Int16Array {
+    let state = seed;
+    const peak = rms * Math.sqrt(3);
+    return () => {
+      const out = new Int16Array(FRAME_SAMPLES);
+      for (let i = 0; i < out.length; i++) {
+        // xorshift32
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        state >>>= 0;
+        out[i] = Math.round((state / 4_294_967_296) * 2 * peak - peak);
+      }
+      return out;
+    };
+  }
+
+  it("loads in Node from the installed dependency with its 480-sample frame", async () => {
+    const { log, lines } = capture();
+    const engine = await loadRnnoise(log);
+    expect(engine?.frameSize).toBe(480);
+    expect(lines.map((l) => l.level)).toEqual(["info"]);
+    expect((globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope).toBeUndefined();
+  });
+
+  it("removes a white-noise bed that the energy gate alone lets through", async () => {
+    const engine = await loadRnnoise(silentLogger);
+    if (!engine) throw new Error("RNNoise did not load");
+    const gateOnly = new SpeechFilter(options());
+    const denoised = new SpeechFilter(options(), new RnnoiseFilter(engine));
+    const next = whiteNoise(7, 2000);
+    const warmupFrames = 50;
+    let inSum = 0;
+    let outSum = 0;
+    let measured = 0;
+    let rnnoiseMs = 0;
+    for (let i = 0; i < 200; i++) {
+      const noise = next();
+      gateOnly.process(noise);
+      const started = performance.now();
+      const out = denoised.process(noise);
+      rnnoiseMs += performance.now() - started;
+      if (i >= warmupFrames) {
+        inSum += frameRms(noise) ** 2;
+        outSum += frameRms(out.samples) ** 2;
+        measured += 1;
+      }
+    }
+    // The 2000 RMS bed is far above the 500 threshold: the gate alone passes every frame.
+    expect(gateOnly.stats.snapshot().framesDropped).toBe(0);
+    const inRms = Math.sqrt(inSum / measured);
+    const outRms = Math.sqrt(outSum / measured);
+    expect(outRms).toBeLessThan(inRms / 3);
+    // Reported, not asserted: CI runners vary. Visible in the test job's output.
+    console.log(
+      `RNNoise white-noise bed: ${(20 * Math.log10(inRms / Math.max(outRms, 1))).toFixed(1)} dB ` +
+        `removed, ${(rnnoiseMs / 200).toFixed(3)} ms per 20 ms frame`,
+    );
   });
 });
 

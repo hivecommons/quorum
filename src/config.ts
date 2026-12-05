@@ -40,7 +40,7 @@ export const DEFAULTS = {
   discordMinSegmentMs: 300,
   discordMaxSegmentS: 30,
   discordVadThreshold: 500,
-  noiseSuppression: "gate" as const,
+  noiseSuppression: "rnnoise" as const,
   noiseThreshold: 500,
   noiseHangoverMs: 300,
   noiseHighpassHz: 0,
@@ -126,9 +126,9 @@ export interface Config {
   /** Frame RMS (int16 scale) a Discord segment's speech must reach; quieter edges are trimmed. */
   discordVadThreshold: number;
   /**
-   * Discord receive noise handling (QUORUM_NOISE_SUPPRESSION): `gate` (default) drops frames
-   * below the speech gate, `rnnoise` also denoises when the optional module is installed, `off`
-   * passes everything through.
+   * Discord receive noise handling (QUORUM_NOISE_SUPPRESSION): `rnnoise` (default) runs the
+   * bundled RNNoise and then the speech gate, falling back to the gate alone if RNNoise cannot
+   * load; `gate` is the cheap energy gate only; `off` passes everything through.
    */
   noiseSuppression: "gate" | "rnnoise" | "off";
   /** Frame RMS (int16 scale) that opens a Discord speaker's gate (QUORUM_NOISE_THRESHOLD). */
@@ -223,7 +223,7 @@ function nonNegativeNumber(env: Env, name: string, fallback: number): number {
 }
 
 function noiseMode(env: Env): "gate" | "rnnoise" | "off" {
-  const v = (optional(env, "QUORUM_NOISE_SUPPRESSION") ?? "gate").toLowerCase();
+  const v = (optional(env, "QUORUM_NOISE_SUPPRESSION") ?? DEFAULTS.noiseSuppression).toLowerCase();
   if (v === "gate" || v === "rnnoise" || v === "off") {
     return v;
   }
