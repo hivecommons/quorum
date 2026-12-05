@@ -185,6 +185,25 @@ describe("RnnoiseFilter", () => {
     const out = filter.process(frame(250));
     expect(out.speech).toBe(true);
   });
+
+  it("falls back to the gate, keeping the audio, when RNNoise throws at runtime", () => {
+    const failing: DenoiseFactory = {
+      frameSize: 6,
+      create: () => ({
+        processFrame: () => {
+          throw new Error("wasm trap");
+        },
+      }),
+    };
+    const errors: unknown[] = [];
+    const filter = new SpeechFilter(options(), new RnnoiseFilter(failing), (err) =>
+      errors.push(err),
+    );
+    const speech = frame(1200);
+    expect(filter.process(speech)).toMatchObject({ speech: true, samples: speech });
+    expect(filter.process(speech)).toMatchObject({ speech: true, samples: speech });
+    expect(errors).toHaveLength(1);
+  });
 });
 
 /** A logger that keeps each line's level and message. */

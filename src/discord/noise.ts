@@ -242,10 +242,9 @@ export async function loadRnnoise(
     });
     return { frameSize: engine.frameSize, create: () => engine.createDenoiseState() };
   } catch (err) {
-    log.warn(
-      "discord: RNNoise failed to load; noise suppression falls back to the energy gate",
-      { error: String(err) },
-    );
+    log.warn("discord: RNNoise failed to load; noise suppression falls back to the energy gate", {
+      error: String(err),
+    });
     return undefined;
   }
 }
@@ -337,11 +336,12 @@ export class SpeechFilter {
   readonly stats = new NoiseStats();
   private readonly gate: SpeechGate | undefined;
   private readonly highPass: HighPass | undefined;
-  private readonly denoiser: RnnoiseFilter | undefined;
+  private denoiser: RnnoiseFilter | undefined;
 
   constructor(
     private readonly opts: NoiseOptions,
     denoiser?: RnnoiseFilter,
+    private readonly onDenoiserError?: (err: unknown) => void,
   ) {
     if (opts.mode !== "off") {
       this.gate = new SpeechGate(opts);
@@ -361,7 +361,13 @@ export class SpeechFilter {
       filtered = this.highPass.process(filtered);
     }
     if (this.denoiser) {
-      filtered = this.denoiser.process(filtered);
+      try {
+        filtered = this.denoiser.process(filtered);
+      } catch (err) {
+        // A broken engine must not drop the speaker's audio: the gate carries on alone.
+        this.dropDenoiser();
+        this.onDenoiserError?.(err);
+      }
     }
     const speech =
       this.gate.isSpeech(filtered) || (this.denoiser !== undefined && this.denoiser.vad >= 0.5);
@@ -375,6 +381,16 @@ export class SpeechFilter {
 
   destroy(): void {
     this.denoiser?.destroy();
+  }
+
+  private dropDenoiser(): void {
+    const broken = this.denoiser;
+    this.denoiser = undefined;
+    try {
+      broken?.destroy();
+    } catch {
+      // the engine already failed; the caller reports the original error
+    }
   }
 }
 

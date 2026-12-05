@@ -645,6 +645,11 @@ export class DiscordAdapter implements PlatformAdapter {
         floorRatio: cfg.noiseFloorRatio,
       },
       denoiser,
+      (err) => {
+        this.opts.log.warn("discord: RNNoise failed; this stream falls back to the energy gate", {
+          error: String(err),
+        });
+      },
     );
   }
 
