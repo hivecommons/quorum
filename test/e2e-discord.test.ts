@@ -181,29 +181,151 @@ describe("Discord voice", () => {
     for (const userId of speakers) expect(ids).toContain(userId);
   });
 
-  it("keeps a second meeting in the same guild on its own voice connection", async () => {
+  const OTHER = "444444";
+  const joinOther = () =>
+    H().call("meeting.join", { platform: "discord", guild_id: GUILD, channel_id: OTHER });
+  const addOtherChannel = () => guild.channelsById.set(OTHER, new FakeChannel(OTHER));
+  const busy = (id: string) => ({
+    ok: false,
+    error: { code: "blocked", message: expect.stringContaining(id) },
+  });
+
+  it("refuses a second channel of a guild until the first meeting is over", async () => {
     await boot();
-    const other = new FakeChannel("444444");
-    other.members.set("500020", member("500020", "Cy"));
-    guild.channelsById.set("444444", other);
+    addOtherChannel();
     const first = await joinDiscord();
-    const second = (
-      await H().call("meeting.join", {
+    expect(await joinOther()).toMatchObject(busy(first));
+    // The first meeting keeps its connection and the bot is not moved.
+    expect(rt.connections).toHaveLength(1);
+    expect(rt.connections[0]?.destroyed).toBe(false);
+    expect((await H().call("meeting.status", { meeting_id: first })).state).toBe("live");
+    expect(H().q.quorum.registry.all()).toHaveLength(1);
+
+    await H().call("meeting.leave", { meeting_id: first });
+    expect(await joinOther()).toMatchObject({ ok: true, state: "live" });
+    // Every connection gets its own @discordjs/voice group.
+    expect(rt.connections[1]?.joinOpts?.group).not.toBe(rt.connections[0]?.joinOpts?.group);
+  });
+
+  it("lets only one of two concurrent joins take a guild, and frees it when a join fails", async () => {
+    await boot();
+    addOtherChannel();
+    const results = await Promise.all([
+      H().call("meeting.join", { platform: "discord", guild_id: GUILD, channel_id: CHANNEL }),
+      joinOther(),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toMatchObject({ error: { code: "blocked" } });
+    expect(rt.connections).toHaveLength(1);
+
+    await H().call("meeting.leave", { meeting_id: results.find((r) => r.ok)?.meeting_id });
+    rt.readyError = true;
+    expect(await joinOther()).toMatchObject({ error: { code: "upstream_error" } });
+    rt.readyError = false;
+    await joinDiscord();
+  });
+
+  it.each(["looking up the channel", "connecting"])(
+    "holds the guild until a join left while %s has wound down",
+    async (stage) => {
+      await boot();
+      addOtherChannel();
+      let release = (): void => undefined;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let waiting = false;
+      const hold = async (): Promise<void> => {
+        waiting = true;
+        await gate;
+      };
+      if (stage === "connecting") {
+        const enter = rt.voice.entersState;
+        rt.voice.entersState = async (...args) => {
+          await hold();
+          return enter(...args);
+        };
+      } else {
+        const fetch = guild.channels.fetch;
+        guild.channels.fetch = async (cid: string) => {
+          if (cid === CHANNEL) await hold();
+          return fetch(cid);
+        };
+      }
+      const pending = H().call("meeting.join", {
         platform: "discord",
         guild_id: GUILD,
-        channel_id: "444444",
-      })
-    ).meeting_id as string;
-    // @discordjs/voice would hand the first connection back for the same (guild, group), so each
-    // meeting joining under its own id is what keeps the second connection (and its receive path)
-    // separate.
+        channel_id: CHANNEL,
+      });
+      await until(() => waiting);
+      const first = H().q.quorum.registry.all()[0]?.id as string;
+      expect(await joinOther()).toMatchObject(busy(first));
+      await H().call("meeting.leave", { meeting_id: first });
+      expect(await joinOther()).toMatchObject(busy(first));
+      release();
+      expect(await pending).toMatchObject({ ok: true, state: "ended" });
+      expect(rt.connections.every((c) => c.destroyed)).toBe(true);
+      expect(await joinOther()).toMatchObject({ ok: true, state: "live" });
+    },
+  );
+
+  it("holds the guild through a watchdog rejoin, even one the meeting is left during", async () => {
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    addOtherChannel();
+    const first = await joinDiscord();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let waiting = false;
+    const enter = rt.voice.entersState;
+    rt.voice.entersState = async (...args) => {
+      waiting = true;
+      await gate;
+      return enter(...args);
+    };
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    conn.state.status = "signalling";
+    await until(() => waiting, 5000);
+    expect(await joinOther()).toMatchObject(busy(first));
+    expect(await H().call("meeting.leave", { meeting_id: first })).toEqual({
+      ok: true,
+      state: "ended",
+    });
+    expect(await joinOther()).toMatchObject(busy(first));
+    release();
+    await until(() => rt.connections[1]?.destroyed === true);
+    rt.voice.entersState = enter;
+    expect(await joinOther()).toMatchObject({ ok: true, state: "live" });
+  });
+
+  it("lets a separate bot client join another channel of the same guild", async () => {
+    await boot();
+    addOtherChannel();
+    await joinDiscord();
+    const rt2 = fakeRuntime();
+    rt2.client.guildMap.set(GUILD, guild);
+    // @discordjs/voice's connection registry is shared by every client in the process.
+    rt2.voice = rt.voice;
+    const registry = new Registry(1000);
+    const adapter = new DiscordAdapter({
+      runtime: rt2,
+      registry,
+      log: silentLogger,
+      config: loadConfig({}),
+      transcriber: { transcribe: async () => "x" } as unknown as Transcriber,
+    });
+    await adapter.start("t2");
+    const meeting = new Meeting({ platform: "discord", bufferSize: 10 });
+    meeting.guildId = GUILD;
+    meeting.channelId = OTHER;
+    registry.add(meeting);
+    await adapter.join(meeting, { displayName: "Hive notes", voice: false });
+    expect(meeting.state).toBe("live");
     expect(rt.connections).toHaveLength(2);
-    expect(rt.connections[0]?.joinOpts?.group?.startsWith(`${first}:`)).toBe(true);
-    expect(rt.connections[1]?.joinOpts?.group?.startsWith(`${second}:`)).toBe(true);
-    expect(rt.connections[0]?.joinOpts?.group).not.toBe(rt.connections[1]?.joinOpts?.group);
-    expect(channel.members.has("500020")).toBe(false);
-    const status = await H().call("meeting.status", { meeting_id: second });
-    expect(status.participants).toEqual([{ id: "500020", name: "Cy" }]);
+    expect(rt.connections[0]?.destroyed).toBe(false);
+    await adapter.close();
   });
 
   it("cuts long speech at QUORUM_DISCORD_MAX_SEGMENT_S, drops short blips, bad packets and failed transcriptions", async () => {

@@ -152,6 +152,8 @@ function nameOf(
 export class DiscordAdapter implements PlatformAdapter {
   private client: ClientLike;
   private readonly live = new Map<string, Live>();
+  /** Meetings with a join or watchdog rejoin in flight; they hold their guild until it settles. */
+  private readonly joining = new Set<Meeting>();
   private readonly requestTimers = new Map<string, NodeJS.Timeout>();
   private ready = false;
   private readonly now: () => number;
@@ -308,9 +310,41 @@ export class DiscordAdapter implements PlatformAdapter {
     return needed.filter(([bit]) => !perms.has(bit, false)).map(([, name]) => name);
   }
 
+  /**
+   * Discord gives a bot one voice state per guild: joining a second channel moves it, and tearing
+   * either connection down then disconnects both. So a join for another channel of a guild this
+   * bot is in, or is joining, is refused. Another adapter is another bot and is not affected.
+   */
+  private requireFreeGuild(meeting: Meeting): void {
+    const present = [...this.live.keys()]
+      .map((id) => this.opts.registry.get(id))
+      .filter((m) => m !== undefined && !m.terminal);
+    const other = [...this.joining, ...present].find(
+      (m) => m && m.guildId === meeting.guildId && m.channelId !== meeting.channelId,
+    );
+    if (other) {
+      throw new QuorumError(
+        "blocked",
+        `the bot is already in another voice channel of that guild (meeting ${other.id}). ` +
+          "Leave that meeting first",
+      );
+    }
+  }
+
   async join(meeting: Meeting, _args: JoinArgs): Promise<void> {
     this.requireReady();
     this.clearRequest(meeting.id);
+    // Checked and claimed before the first await, so concurrent joins cannot both pass.
+    this.requireFreeGuild(meeting);
+    this.joining.add(meeting);
+    try {
+      await this.joinChannel(meeting);
+    } finally {
+      this.joining.delete(meeting);
+    }
+  }
+
+  private async joinChannel(meeting: Meeting): Promise<void> {
     const guildId = meeting.guildId as string;
     const channelId = meeting.channelId as string;
     let guild: GuildLike;
@@ -339,6 +373,8 @@ export class DiscordAdapter implements PlatformAdapter {
           "Grant the bot's role View Channel, Connect and Speak on the channel (Edit Channel, Permissions)",
       );
     }
+    // Left while the channel was being looked up: do not connect at all.
+    if (meeting.terminal) return;
     meeting.setState("joining");
     const { voice } = this.opts.runtime;
     const connection = voice.joinVoiceChannel({
@@ -358,6 +394,11 @@ export class DiscordAdapter implements PlatformAdapter {
     } catch {
       connection.destroy();
       throw new QuorumError("upstream_error", "the voice connection did not become ready in time");
+    }
+    // Left while connecting: drop the connection before the guild is free for another channel.
+    if (meeting.terminal) {
+      connection.destroy();
+      return;
     }
     const live: Live = {
       connection,
@@ -391,8 +432,9 @@ export class DiscordAdapter implements PlatformAdapter {
    * A fresh registry group for one voice connection. @discordjs/voice keys connections by guild
    * and group, defaulting every connection in the process to group "default" and handing back the
    * first live one - and with it the first connection's SSRC and single subscription. A group per
-   * join keeps two meetings in one guild, or a rejoin, on connections of their own; it carries the
-   * meeting id so a log line still names the meeting.
+   * join keeps separate bots in one guild, or a rejoin, on connections of their own; it carries the
+   * meeting id so a log line still names the meeting. It does not let one bot sit in two channels
+   * of a guild (see requireFreeGuild).
    */
   private nextVoiceGroup(meeting: Meeting): string {
     this.joinSeq += 1;
@@ -517,6 +559,7 @@ export class DiscordAdapter implements PlatformAdapter {
       status,
     });
     live.rejoining = true;
+    this.joining.add(meeting);
     const { voice } = this.opts.runtime;
     this.safeDestroy(live.connection);
     let connection: VoiceConnectionLike | undefined;
@@ -544,6 +587,13 @@ export class DiscordAdapter implements PlatformAdapter {
       this.safeDestroy(connection);
       live.rejoining = false;
       this.failAudio(meeting, live, `the rejoin failed: ${(err as Error).message}`);
+      return;
+    } finally {
+      this.joining.delete(meeting);
+    }
+    // Left while rejoining: the new connection belongs to nothing.
+    if (this.live.get(meeting.id) !== live) {
+      this.safeDestroy(connection);
       return;
     }
     this.wireConnection(meeting, live, connection);
@@ -842,7 +892,8 @@ export class DiscordAdapter implements PlatformAdapter {
     meeting.setState("ended", reason);
     if (live) this.clearWatchdog(live);
     if (live) this.stopSpeech(live);
-    live?.connection.destroy();
+    // During a watchdog rejoin the old connection is already destroyed.
+    this.safeDestroy(live?.connection);
   }
 
   async refresh(meeting: Meeting): Promise<void> {
