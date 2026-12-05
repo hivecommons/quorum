@@ -71,29 +71,30 @@ enforcing.
   also caps `services.loadbalancers` and `services.nodeports` at 0).
 - Bots: one bare Pod per meeting, created by the runtime. Each is Guaranteed at 1 CPU / 2560Mi
   (`runtime.workloadResources.meetingBot`) and pinned to `kubernetes.io/arch: arm64`.
-- Transcription, three tiers (all need `TRANSCRIPTION_SERVICE_TOKEN`):
-  - realtime GPU (cutover pending the betty-gpu node): Deployment `vexa-transcription-rt-gpu`, 2 replicas
-    time-slicing the betty-gpu node's A10, CUDA image with `base.en` baked in, float16, 2-4 CPU /
-    4-8Gi + 1 GPU each). The bots and Quorum's Discord and companion paths call it. A 2-6 s clip
-    costs tens of milliseconds on the A10 - the same clip that costs 0.8-0.9 s P50 on the CPU
-    tier below - and the service's GPU-benchmarked MAX_ACTIVE_REQUESTS=20 absorbs concurrent
-    meetings without the CPU tier's 503 load-shedding. `prompt` and `hotwords` work the same.
-  - realtime CPU, selected by the Service today: Deployment `vexa-transcription-rt` (2 replicas on the x86 node,
-    model `base.en`, beam 1, 4 threads, 2-4 CPU / 1-2Gi each), NOT selected by the Service while
-    the GPU tier is deployed - flip the Service selector to `vexa-transcription-rt` to use it.
+- Transcription, three tiers (all need `TRANSCRIPTION_SERVICE_TOKEN`). The bots and Quorum's
+  Discord and companion paths call Service `vexa-transcription:8000`, which selects the CPU
+  realtime tier as committed. `prompt` and `hotwords` work on both realtime tiers.
+  - realtime CPU, selected by the Service today: Deployment `vexa-transcription-rt` (2 replicas on
+    the x86 node, model `base.en`, beam 1, 4 threads, 2-4 CPU / 1-2Gi each).
     In-cluster benchmark on 2-6 s spoken questions (beam 1, 4 threads,
     P50 / P95 per clip): tiny.en 0.5 / 0.6 s (misheard words), base.en 0.8-0.9 / 1.0 s,
     distil-small.en 1.9 / 2.0 s, small.en 2.1-2.3 / 2.5-2.8 s; 2 threads is about 1.6x slower.
     base.en is fetched at a pinned Hugging Face commit by an init container; the server runs
     offline and runs one warm-up inference before it reports ready.
+  - realtime GPU (cutover pending the betty-gpu node): Deployment `vexa-transcription-rt-gpu`,
+    2 replicas time-slicing the betty-gpu node's A10, CUDA image with `base.en` baked in, float16,
+    2-4 CPU / 4-8Gi + 1 GPU each. A 2-6 s clip costs tens of milliseconds on the A10 - the same
+    clip that costs 0.8-0.9 s P50 on the ARM CPU benchmark above - and the service's
+    GPU-benchmarked MAX_ACTIVE_REQUESTS=20 absorbs concurrent meetings without the CPU tier's 503
+    load-shedding. To cut over, point the `vexa-transcription` Service selector at
+    `vexa-transcription-rt-gpu`; flip it back to fall back.
   - batch: `vexa-transcription-batch:8000` (Deployment `vexa-transcription`, 1 replica, model
     `small`, beam 5, 2-4 CPU / 2-4Gi) for after-meeting transcription.
   - Probes time out at 5 s: a busy worker answers `/health` late, and the 1 s default once got
     the worker killed mid-meeting, which callers saw as 503s.
-- Text-to-speech: `vexa-tts:8880` (GPU tier on the betty-gpu node, Deployment `vexa-tts-gpu`,
-  1-2 CPU / 4-8Gi + 1 GPU; CPU fallback Deployment `vexa-tts` 1-2 CPU / 1.5-3Gi, about 1.05Gi
-  resident idle, a short sentence takes about 3 s on 2 CPUs). It needs `TTS_API_TOKEN`. See
-  Voice.
+- Text-to-speech: `vexa-tts:8880`, which selects the CPU Deployment `vexa-tts` as committed
+  (1-2 CPU / 1.5-3Gi, about 1.05Gi resident idle). The GPU Deployment `vexa-tts-gpu` (1-2 CPU /
+  4-8Gi + 1 GPU) takes over at cutover. It needs `TTS_API_TOKEN`. See Voice.
 - The GPU node (betty-gpu pool, one `VM.GPU.A10.1`, us-ashburn AD-2) is tainted
   `meetings-gpu=true:NoSchedule` and labelled `hivecommons.org/meetings-gpu=true`; only the two
   GPU deployments tolerate it. The OKE Cluster Autoscaler add-on keeps the pool between 0 and 1
@@ -120,15 +121,15 @@ Voice is **available per bot, off by default**.
 Apache-2.0) served by [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (Apache-2.0)
 v0.10.0, in two tiers that share ConfigMap `vexa-tts-mappings`:
 
-- **GPU** (`tts.yaml`, Deployment `vexa-tts-gpu`, Service `vexa-tts:8880` points here): the
-  upstream GPU image
-  `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b`
-  (linux/amd64, model baked in) on the betty-gpu node pool. A sentence synthesizes in well under
-  half a second instead of 1-3 s of CPU.
-- **CPU** (Deployment `vexa-tts`, the fallback): the upstream CPU image
+- **CPU** (`tts.yaml`, Deployment `vexa-tts`, Service `vexa-tts:8880` points here as committed):
+  the upstream CPU image
   `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`
   (manifest list, linux/amd64 + linux/arm64, model and voices baked in, `DOWNLOAD_MODEL=false`).
-  Flip the Service selector to `vexa-tts` to use it.
+- **GPU** (Deployment `vexa-tts-gpu`, cutover pending the betty-gpu node): the upstream GPU image
+  `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b`
+  (linux/amd64, model baked in) on the betty-gpu node pool. A sentence synthesizes in well under
+  half a second instead of 1-3 s of CPU. To cut over, point the `vexa-tts` Service selector at
+  `vexa-tts-gpu`; flip it back to fall back.
 
 Both run only in `meetings` (ClusterIP) and call no external or paid API. Chosen on 2026-11-15:
 Kokoro-FastAPI had 140 commits in the previous 90 days (v0.10.0 released 2026-11-08) and serves
