@@ -64,6 +64,7 @@ export function formatPlan({ config, scenario, env }) {
       ? `tts: enabled (${config.ttsUrl})`
       : `tts: disabled (TTS_TOKEN unset; voice steps will be posted to chat)`,
   );
+  lines.push(`voice replies count as answers: ${config.replyVoice ?? "bot"}`);
   lines.push("speakers:");
   for (const speaker of describeSpeakers(env, scenario)) {
     lines.push(`  ${speaker.name} (nick ${speaker.nickname}) via ${speaker.tokenSource}`);

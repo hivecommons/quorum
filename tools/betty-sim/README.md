@@ -36,15 +36,16 @@ In the [Discord Developer Portal](https://discord.com/developers/applications):
 The env file path is always given on the command line. Start from
 [`betty-sim.env.example`](betty-sim.env.example); keep the real file outside the repo.
 
-| Key                    | Required | Meaning                                                           |
-| ---------------------- | -------- | ----------------------------------------------------------------- |
-| `GUILD_ID`             | yes      | `testing-betty` guild id                                          |
-| `VOICE_CHANNEL_ID`     | yes      | channel the bots join                                             |
-| `TEXT_CHANNEL_ID`      | yes      | channel chat lines are posted to                                  |
-| `DISCORD_TOKEN`        | yes\*    | fallback token for speakers without their own                     |
-| `DISCORD_TOKEN_<NAME>` | no       | per-speaker token, e.g. `DISCORD_TOKEN_ALICE`                     |
-| `TTS_URL`              | no       | Kokoro gateway, default `https://tts-gw.hivecommons.dev`          |
-| `TTS_TOKEN`            | no       | `X-API-Key` for the gateway; when unset, voice steps post to chat |
+| Key                    | Required | Meaning                                                              |
+| ---------------------- | -------- | -------------------------------------------------------------------- |
+| `GUILD_ID`             | yes      | `testing-betty` guild id                                             |
+| `VOICE_CHANNEL_ID`     | yes      | channel the bots join                                                |
+| `TEXT_CHANNEL_ID`      | yes      | channel chat lines are posted to                                     |
+| `DISCORD_TOKEN`        | yes\*    | fallback token for speakers without their own                        |
+| `DISCORD_TOKEN_<NAME>` | no       | per-speaker token, e.g. `DISCORD_TOKEN_ALICE`                        |
+| `TTS_URL`              | no       | Kokoro gateway, default `https://tts-gw.hivecommons.dev`             |
+| `TTS_TOKEN`            | no       | `X-API-Key` for the gateway; when unset, voice steps post to chat    |
+| `REPLY_VOICE`          | no       | which voice speakers count as a reply: `bot` (default), `any`, `off` |
 
 \* At least one token must resolve for every speaker; otherwise validation fails.
 
@@ -131,9 +132,15 @@ a failure can be reproduced.
   Betty may answer a few lines later.
 - `no`: silence is expected for `by_s` seconds; a reply is a failure.
 
-A "reply" is a chat message in `TEXT_CHANNEL_ID` from anyone other than the simulator's own bots,
-the same signal `wait_for_reply_ms` has always used. At the end of a run the tool prints one row
-per scored line plus a total:
+A "reply" is either a chat message in `TEXT_CHANNEL_ID` from anyone other than the simulator's own
+bots (the signal `wait_for_reply_ms` has always used), or a voice utterance from a non-simulated
+speaker in the voice channel. `REPLY_VOICE=bot` (default) accepts non-simulated bots, which is how
+Betty appears in `testing-betty`; humans in the room are ignored, so multi-person batteries stay
+valid. `REPLY_VOICE=any` also accepts humans (only safe with a clear room); `REPLY_VOICE=off`
+scores chat replies only. Voice replies need the bot to see the voice channel's members; the
+speaking indicator comes from Discord's voice gateway and no audio is decoded or stored.
+
+At the end of a run the tool prints one row per scored line plus a total:
 
 ```text
 PASS [8] Dana: reply after 12.3 s (expected yes within 35 s)
@@ -225,7 +232,7 @@ The unit tests cover scenario parsing/ordering, the cadence timing math (normal,
 interrupt, clamping), expectation scoring and the scorecard/exit code, deterministic fillers and
 mumbles, env parsing and token resolution, TTS request shaping (with a mocked `fetch`; no
 network), PCM upsampling/framing, the opusscript buffer fix, fake-runtime runs that deliver and
-withhold replies, and CLI dry-run/refusal behaviour:
+withhold chat and voice replies, and CLI dry-run/refusal behaviour:
 
 ```sh
 npm test --prefix tools/betty-sim
@@ -253,10 +260,11 @@ also linted and format-checked by the repository's `npm run lint` (`eslint .` + 
   for talk-over.
 - Chat replies are recognized by channel id and by not being authored by one of the simulator's
   own bots. Any other user or bot in `TEXT_CHANNEL_ID` counts as a reply.
-- Expectations and `wait_for_reply_ms` listen to live `messageCreate` events only. The tool does
-  not fetch message history, so a reply posted before a window opens is missed. With several
-  `eventual` windows open, a reply is attributed to the oldest window expecting one.
-- Expectations detect chat replies. A voice-only answer from Betty is not observed, so a scenario
-  that expects a reply should address Betty in a way that gets a chat answer in your deployment.
+- Expectations and `wait_for_reply_ms` listen to live events only (`messageCreate` and, for
+  expectations, voice speaking starts). The tool does not fetch message history, so a reply that
+  happens before a window opens is missed. With several `eventual` windows open, a reply is
+  attributed to the oldest window expecting one.
+- A voice reply is scored as soon as the speaker starts talking. An acknowledgement ("let me
+  check") therefore counts as a reply; the transcript is the place to judge answer quality.
 - The bot needs the Message Content intent for reply detection; voice playback and chat posting
   work without it.

@@ -272,24 +272,30 @@ function createReplyTracker({ participants, textChannelId, ourIds, log, signal }
   const windows = new Set();
   let closed = false;
 
-  const onMessage = (message) => {
-    if (message.channelId !== textChannelId) return;
-    if (ourIds.has(message.author.id)) return;
+  /** Attributes one chat message or one voice utterance to the oldest window that wants it. */
+  const attribute = ({ author, content }) => {
     const open = [...windows].filter((window) => !window.settled);
     const target =
       open.filter((window) => window.expectsReply).sort((a, b) => a.openedAt - b.openedAt)[0] ??
       open.sort((a, b) => a.openedAt - b.openedAt)[0];
     if (!target) {
-      log.debug(`ignoring message from ${message.author.username}: no expectation is open`);
+      log.debug(`ignoring ${author}: no expectation is open`);
       return;
     }
-    log.info(`reply from ${message.author.username}: ${clip(message.content)}`);
+    if (content === undefined) log.info(`${author} started speaking`);
+    else log.info(`reply from ${author}: ${clip(content)}`);
     target.settle({
       replied: true,
       elapsedMs: Date.now() - target.openedAt,
-      author: message.author.username,
-      content: message.content,
+      author,
+      content,
     });
+  };
+
+  const onMessage = (message) => {
+    if (message.channelId !== textChannelId) return;
+    if (ourIds.has(message.author.id)) return;
+    attribute({ author: message.author.username, content: message.content });
   };
 
   for (const participant of participants) {
@@ -335,7 +341,58 @@ function createReplyTracker({ participants, textChannelId, ourIds, log, signal }
     else signal.addEventListener("abort", close, { once: true });
   }
 
-  return { open, close };
+  /** A non-simulated speaker started talking in the voice channel. */
+  function onVoice(userId, name) {
+    if (ourIds.has(userId)) return;
+    attribute({ author: name ?? `user ${userId}`, content: undefined });
+  }
+
+  return { open, close, onVoice };
+}
+
+/**
+ * Finds the non-simulated voice speakers that may answer Betty's lines, and wires the voice
+ * receivers so a spoken answer scores like a chat one. Betty appears in `testing-betty` as a bot
+ * ("Hive Meeting Attendee"), so "bot" mode accepts any non-simulated bot in the channel and
+ * ignores humans (the operator may be in the room). "any" accepts humans too, for a clear 1:1
+ * room. "off" disables voice replies.
+ */
+async function watchVoiceReplies({ config, participants, ourIds, tracker, log }) {
+  if (config.replyVoice === "off") return;
+  const known = new Map();
+  const accepts = (member) => config.replyVoice === "any" || member?.user?.bot === true;
+  try {
+    const channel = await participants[0].guild.channels.fetch(config.voiceChannelId);
+    for (const [id, member] of channel.members ?? []) {
+      if (ourIds.has(id) || !accepts(member)) continue;
+      known.set(id, member.displayName ?? member.user?.username ?? `user ${id}`);
+    }
+  } catch (err) {
+    log.debug(`cannot list voice channel members: ${err?.message ?? err}`);
+  }
+  // Late joiners: remember their identity before their first spoken line.
+  for (const participant of participants) {
+    participant.client.on("voiceStateUpdate", (oldState, newState) => {
+      if (newState.channelId !== config.voiceChannelId) return;
+      if (ourIds.has(newState.id) || known.has(newState.id)) return;
+      if (accepts(newState.member)) {
+        known.set(newState.id, newState.member?.displayName ?? `user ${newState.id}`);
+      }
+    });
+  }
+  for (const participant of participants) {
+    try {
+      const speaking = participant.connection?.receiver?.speaking;
+      if (!speaking) continue;
+      speaking.on("start", (userId) => {
+        if (ourIds.has(userId) || !known.has(userId)) return;
+        tracker.onVoice(userId, known.get(userId));
+      });
+      log.debug("listening for voice replies");
+    } catch (err) {
+      log.debug(`cannot listen for voice replies: ${err?.message ?? err}`);
+    }
+  }
 }
 
 /**
@@ -439,6 +496,7 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
       log,
       signal,
     });
+    await watchVoiceReplies({ config, participants, ourIds, tracker, log });
 
     const total = scenario.steps.length;
     /** The last voice clip, the anchor for overlap and interrupt timing. */

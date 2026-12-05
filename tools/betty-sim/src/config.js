@@ -9,6 +9,8 @@ export const DEFAULT_TTS_URL = "https://tts-gw.hivecommons.dev";
 /** Discord snowflakes are decimal ids; this rejects pasted URLs and token material. */
 const SNOWFLAKE = /^\d{5,25}$/;
 const ENV_LINE = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+/** Which non-simulated voice speakers count as a reply to a line addressed to Betty. */
+export const REPLY_VOICE_MODES = new Set(["bot", "any", "off"]);
 
 export class ConfigError extends Error {}
 
@@ -69,6 +71,10 @@ function snowflake(env, key) {
 export function loadConfig(env) {
   const ttsToken = env.TTS_TOKEN || undefined;
   const ttsUrl = env.TTS_URL || DEFAULT_TTS_URL;
+  const replyVoice = env.REPLY_VOICE || "bot";
+  if (!REPLY_VOICE_MODES.has(replyVoice)) {
+    throw new ConfigError(`REPLY_VOICE must be one of bot, any, off (got "${replyVoice}")`);
+  }
   return {
     guildId: snowflake(env, "GUILD_ID"),
     voiceChannelId: snowflake(env, "VOICE_CHANNEL_ID"),
@@ -79,6 +85,12 @@ export function loadConfig(env) {
     ttsToken,
     /** Without a TTS token, voice steps are posted to chat instead of spoken. */
     ttsEnabled: Boolean(ttsToken),
+    /**
+     * Voice replies count toward expectations. "bot" (default) accepts any non-simulated bot in
+     * the voice channel, which is how Betty appears; "any" also accepts humans (only safe when
+     * the room holds just the sim and Betty); "off" scores chat replies only.
+     */
+    replyVoice,
   };
 }
 

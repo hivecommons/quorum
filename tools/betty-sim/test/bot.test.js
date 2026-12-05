@@ -34,6 +34,8 @@ class FakeConnection {
     this.players = [];
     /** One buffer per played clip, in order. */
     this.played = [];
+    /** Mirrors @discordjs/voice: speaking events carry the Discord user id. */
+    this.receiver = { speaking: new EventEmitter() };
   }
   subscribe(player) {
     this.players.push(player);
@@ -78,7 +80,16 @@ class FakeClient extends EventEmitter {
         voiceAdapterCreator: { fake: true },
         members: { me: { setNickname: async () => undefined } },
         channels: {
-          fetch: async (id) => (id === VOICE_CHANNEL ? { isVoiceBased: () => true } : null),
+          fetch: async (id) =>
+            id === VOICE_CHANNEL
+              ? {
+                  isVoiceBased: () => true,
+                  // Betty is a non-simulated bot already sitting in the voice channel.
+                  members: new Map([
+                    ["900001", { displayName: "Betty", user: { bot: true, username: "Betty" } }],
+                  ]),
+                }
+              : null,
         },
       }),
     };
@@ -302,6 +313,61 @@ test("a no expectation passes on silence and fails on a reply", async () => {
   const noisy = await runWithReplies({ expectation: { reply: "no", by_s: 1 }, reply: true });
   assert.equal(noisy.failed, 1);
   assert.match(noisy.lines[0].detail, /unexpected reply from Hive Meeting Attendee/);
+});
+
+test("a spoken reply from a non-sim bot passes an expectation", async () => {
+  const tts = await startTts();
+  const runtime = fakeRuntime();
+  const sc = parseScenario({
+    name: "voice-reply",
+    speakers: [{ name: "Dana", voice: "af_heart" }],
+    steps: [
+      {
+        speaker: "Dana",
+        mode: "voice",
+        text: "Betty, what's the release status?",
+        expectation: { reply: "yes", by_s: 2 },
+      },
+    ],
+  });
+  let timer;
+  let stopped = false;
+  const run = runScenario({
+    config: {
+      guildId: GUILD,
+      voiceChannelId: VOICE_CHANNEL,
+      textChannelId: TEXT_CHANNEL,
+      fallbackToken: undefined,
+      ttsUrl: tts.url,
+      ttsToken: "fake-key",
+      ttsEnabled: true,
+      replyVoice: "bot",
+    },
+    scenario: sc,
+    env: { DISCORD_TOKEN: "shared" },
+    log: silent,
+    signal: new AbortController().signal,
+    runtime,
+  });
+  // Betty starts talking: the voice runtime reports her user id, and no chat line is posted.
+  const tick = () => {
+    if (stopped) return;
+    for (const connection of runtime.connections) {
+      connection.receiver.speaking.emit("start", "900001");
+    }
+    timer = setTimeout(tick, 40);
+  };
+  timer = setTimeout(tick, 40);
+  let summary;
+  try {
+    summary = await run;
+  } finally {
+    stopped = true;
+    clearTimeout(timer);
+    await tts.stop();
+  }
+  assert.equal(summary.passed, 1);
+  assert.match(summary.lines[0].detail, /reply after/);
 });
 
 test("a shared token keeps its one connection and one player", async () => {

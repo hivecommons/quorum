@@ -45,6 +45,13 @@ test("loads the required ids and defaults the TTS URL", () => {
   assert.equal(config.ttsUrl, DEFAULT_TTS_URL);
   assert.equal(config.ttsEnabled, false);
   assert.equal(config.fallbackToken, "shared-token");
+  assert.equal(config.replyVoice, "bot");
+});
+
+test("REPLY_VOICE selects which voice speakers count as replies", () => {
+  assert.equal(loadConfig({ ...BASE, REPLY_VOICE: "any" }).replyVoice, "any");
+  assert.equal(loadConfig({ ...BASE, REPLY_VOICE: "off" }).replyVoice, "off");
+  assert.throws(() => loadConfig({ ...BASE, REPLY_VOICE: "everyone" }), /REPLY_VOICE/);
 });
 
 test("enables TTS when TTS_TOKEN is present and honors TTS_URL", () => {
