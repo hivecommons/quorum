@@ -94,10 +94,10 @@ other-addressed line, name-addressed question), and [`three-person.json`](scenar
 
 ## Running
 
-Install the tool's dependencies once:
+All commands below run from the repository root. Install the tool's dependencies once:
 
 ```sh
-cd tools/betty-sim && npm install
+npm install --prefix tools/betty-sim
 ```
 
 Validate without connecting:
@@ -118,8 +118,8 @@ node tools/betty-sim/bin/betty-sim.js \
   --confirm
 ```
 
-Add `--debug` for playback timing. `npm start -- <args>` is equivalent from
-`tools/betty-sim`.
+Add `--debug` for playback timing. `npm start --prefix tools/betty-sim -- <args>` is equivalent, with
+`<args>` paths relative to `tools/betty-sim`.
 
 ## Tests
 
@@ -128,7 +128,7 @@ shaping (with a mocked `fetch`; no network), PCM upsampling/framing, the opusscr
 and CLI dry-run/refusal behaviour:
 
 ```sh
-cd tools/betty-sim && npm test
+npm test --prefix tools/betty-sim
 # or, without installing dependencies:
 node --test tools/betty-sim/test/*.test.js
 ```
