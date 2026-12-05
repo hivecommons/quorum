@@ -25,6 +25,13 @@ updates:
     directory: /tools/smart-turn
     schedule:
       interval: weekly
+    ignore:
+      # requirements.txt pins an onnxruntime with no wheel for Python 3.13+,
+      # and no CI builds this image to catch a bad bump.
+      - dependency-name: python
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
   - package-ecosystem: github-actions
     directory: /
     schedule:
