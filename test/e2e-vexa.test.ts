@@ -839,6 +839,25 @@ describe("chat.post and say", () => {
     expect(reads).toBe(queuedReads + speakingReads + 1);
   });
 
+  it("answers platform_unavailable to a confirm:false say that failed before first audio", async () => {
+    const id = await goLive();
+    const live = h.q.quorum.registry.get(id);
+    if (live) live.voice = true;
+    fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "q1" } });
+    let reads = 0;
+    fake.on("GET", /\/speak\/q1$/, () => {
+      reads += 1;
+      return {
+        status: 200,
+        body: reads < 2 ? { status: "queued" } : { status: "failed", reason: "mic_muted" },
+      };
+    });
+    expect(await h.call("say", { meeting_id: id, text: "One moment.", confirm: false })).toEqual({
+      ok: false,
+      error: { code: "platform_unavailable", message: "the line was not spoken: mic_muted" },
+    });
+  });
+
   it("answers platform_unavailable naming the bot's reason when a line was not spoken", async () => {
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);

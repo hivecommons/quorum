@@ -529,7 +529,10 @@ export class VexaAdapter implements PlatformAdapter {
         return fallback;
       }
       const duration = durationOf(rec.duration_ms) ?? queuedDuration;
-      if (seenSpeakingMs === undefined && rec.status !== "queued") {
+      if (
+        seenSpeakingMs === undefined &&
+        (rec.status === "speaking" || rec.status === SPEAK_SPOKEN)
+      ) {
         seenSpeakingMs = Date.now() - startedAt;
         // First audio: hand an early caller what is known, then keep watching to the end.
         early({
