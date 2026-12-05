@@ -1,5 +1,5 @@
 import type {
-  ChatDelivery,
+  ChatOutcome,
   ChatOptions,
   JoinArgs,
   PlatformAdapter,
@@ -571,7 +571,7 @@ export class CompanionAdapter implements PlatformAdapter {
    * Queues a line for the companion window. With `confirm`, waits until the companion fetched it
    * (`confirmed`) or the confirm timeout passed (`unconfirmed`); without it answers `unconfirmed`.
    */
-  async chat(meeting: Meeting, text: string, opts?: ChatOptions): Promise<ChatDelivery> {
+  async chat(meeting: Meeting, text: string, opts?: ChatOptions): Promise<ChatOutcome> {
     const live = this.liveFor(meeting);
     const { config } = this.opts;
     live.outboxSeq += 1;
@@ -581,16 +581,16 @@ export class CompanionAdapter implements PlatformAdapter {
       live.outbox.shift();
     }
     if (!opts?.confirm) {
-      return "unconfirmed";
+      return { delivery: "unconfirmed" };
     }
     const deadline = Date.now() + config.chatConfirmTimeoutMs;
     while (live.readSeq < seq) {
       if (Date.now() >= deadline) {
-        return "unconfirmed";
+        return { delivery: "unconfirmed" };
       }
       await new Promise((r) => setTimeout(r, config.chatConfirmPollMs));
     }
-    return "confirmed";
+    return { delivery: "confirmed" };
   }
 
   /**

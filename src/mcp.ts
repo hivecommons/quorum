@@ -8,7 +8,7 @@ import type { Quorum } from "./service.js";
 import { VERSION } from "./version.js";
 
 /**
- * The MCP surface: the seven contract tools with JSON Schemas. Arguments are validated by the
+ * The MCP surface: the contract tools with JSON Schemas. Arguments are validated by the
  * service, not the SDK, so a bad argument still yields the contract error shape. Each result is
  * returned both as `structuredContent` and as JSON text; `isError` is set when `ok` is false.
  */
@@ -76,6 +76,22 @@ export const TOOLS = [
       type: "object",
       properties: { meeting_id: meetingId, text: { type: "string" }, confirm: { type: "boolean" } },
       required: ["meeting_id", "text"],
+    },
+  },
+  {
+    name: "chat.edit",
+    description:
+      "Edit a line chat.post posted. Pass the message_id chat.post returned. Returns {edited:true}. " +
+      "A platform that cannot edit a posted line (Vexa, the companion) answers platform_unavailable; " +
+      "the caller keeps its original line.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        meeting_id: meetingId,
+        message_id: { type: "string", description: "The message_id chat.post returned" },
+        text: { type: "string" },
+      },
+      required: ["meeting_id", "message_id", "text"],
     },
   },
   {
@@ -147,6 +163,8 @@ export function callTool(q: Quorum, name: string, args: unknown): Promise<ToolRe
       return q.readTranscript(args);
     case "chat.post":
       return q.chatPost(args);
+    case "chat.edit":
+      return q.chatEdit(args);
     case "say":
       return q.say(args);
     case "say.tone":

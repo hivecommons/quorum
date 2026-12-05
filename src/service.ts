@@ -1,4 +1,4 @@
-import type { ChatDelivery, PlatformAdapter } from "./adapter.js";
+import type { ChatOutcome, PlatformAdapter } from "./adapter.js";
 import type { Config } from "./config.js";
 import { QuorumError, success, toFailure, type ToolResult } from "./errors.js";
 import type { Logger } from "./log.js";
@@ -13,7 +13,7 @@ import {
 import { parseMeetingUrl } from "./urls.js";
 
 /**
- * The seven contract tools (docs/contract.md section 1) over the platform adapters. Every method
+ * The contract tools (docs/contract.md section 1) over the platform adapters. Every method
  * validates its arguments, never throws, and returns `{ok:true,...}` or `{ok:false,error}`.
  */
 
@@ -332,15 +332,46 @@ export class Quorum {
     });
   }
 
-  chatPost(raw: unknown): Promise<ToolResult<{ posted_at: string; delivery: ChatDelivery }>> {
+  chatPost(
+    raw: unknown,
+  ): Promise<
+    ToolResult<{ posted_at: string; delivery: ChatOutcome["delivery"]; message_id?: string }>
+  > {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);
       const text = boundedText(args, this.opts.config.chatMaxChars);
       const confirm = optionalBool(args, "confirm") ?? false;
       this.requireLive(m);
-      const delivery = await this.adapter(m.platform).chat(m, text, { confirm });
-      return { posted_at: new Date().toISOString(), delivery };
+      const outcome = await this.adapter(m.platform).chat(m, text, { confirm });
+      return {
+        posted_at: new Date().toISOString(),
+        delivery: outcome.delivery,
+        ...(outcome.messageId === undefined ? {} : { message_id: outcome.messageId }),
+      };
+    });
+  }
+
+  /**
+   * Edits a line `chat.post` posted (chat.edit). The platform must support editing; one that does
+   * not (Vexa, the companion) answers platform_unavailable and the caller keeps its static line.
+   */
+  chatEdit(raw: unknown): Promise<ToolResult<{ edited: true }>> {
+    return this.run(async () => {
+      const args = asArgs(raw);
+      const m = this.meeting(args);
+      const messageId = requireString(args, "message_id");
+      const text = boundedText(args, this.opts.config.chatMaxChars);
+      this.requireLive(m);
+      const adapter = this.adapter(m.platform);
+      if (!adapter.edit) {
+        throw new QuorumError(
+          "platform_unavailable",
+          `editing a chat line is not available on ${m.platform}`,
+        );
+      }
+      await adapter.edit(m, messageId, text);
+      return { edited: true as const };
     });
   }
 

@@ -498,6 +498,7 @@ describe("Discord voice", () => {
     expect(await H().call("chat.post", { meeting_id: id, text: "notes are on" })).toMatchObject({
       ok: true,
       delivery: "confirmed",
+      message_id: "msg-1",
     });
     expect(channel.sent).toEqual(["notes are on"]);
     channel.sendError = new Error("Missing Permissions");
@@ -507,6 +508,33 @@ describe("Discord voice", () => {
     expect(await H().call("say", { meeting_id: id, text: "x" })).toMatchObject({
       error: { code: "platform_unavailable" },
     });
+  });
+
+  it("edits a posted line by its message id", async () => {
+    await boot();
+    const id = await joinDiscord();
+    const posted = await H().call("chat.post", { meeting_id: id, text: "Looking." });
+    const messageId = posted.message_id as string;
+    expect(messageId).toBe("msg-1");
+    expect(
+      await H().call("chat.edit", { meeting_id: id, message_id: messageId, text: "Looking.." }),
+    ).toEqual({
+      ok: true,
+      edited: true,
+    });
+    expect(channel.messagesById.get(messageId)).toBe("Looking..");
+    channel.editError = new Error("Missing Permissions");
+    expect(
+      await H().call("chat.edit", { meeting_id: id, message_id: messageId, text: "Looking..." }),
+    ).toMatchObject({
+      error: { code: "upstream_error", message: expect.stringContaining("Missing Permissions") },
+    });
+    expect(await H().call("chat.edit", { meeting_id: id, message_id: messageId })).toMatchObject({
+      error: { code: "invalid_argument" },
+    });
+    expect(
+      await H().call("chat.edit", { meeting_id: "m_nope", message_id: messageId, text: "x" }),
+    ).toMatchObject({ error: { code: "not_found" } });
   });
 
   it("is idempotent, leaves, and deletes", async () => {

@@ -575,6 +575,15 @@ describe("chat.post and say", () => {
     });
   });
 
+  it("cannot edit a posted line: Vexa has no edit route", async () => {
+    const id = await goLive();
+    const posted = await h.call("chat.post", { meeting_id: id, text: "Looking." });
+    expect(posted.message_id).toBeUndefined();
+    expect(
+      await h.call("chat.edit", { meeting_id: id, message_id: "req-1", text: "x" }),
+    ).toMatchObject({ error: { code: "platform_unavailable" } });
+  });
+
   it("validates text and the meeting state", async () => {
     const id = await joinMeet();
     expect(await h.call("chat.post", { meeting_id: id, text: "hi" })).toMatchObject({
@@ -1141,7 +1150,7 @@ describe("meeting.leave, meeting.delete and status", () => {
 });
 
 describe("tool surface", () => {
-  it("lists the nine tools and rejects unknown ones", async () => {
+  it("lists the ten tools and rejects unknown ones", async () => {
     const tools = await h.raw.listTools();
     expect(tools.tools.map((t) => t.name)).toEqual([
       "meeting.join",
@@ -1149,6 +1158,7 @@ describe("tool surface", () => {
       "meeting.status",
       "transcript.read",
       "chat.post",
+      "chat.edit",
       "say",
       "say.tone",
       "say.prewarm",

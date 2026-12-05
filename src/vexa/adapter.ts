@@ -1,6 +1,7 @@
 import type {
   ChatDelivery,
   ChatOptions,
+  ChatOutcome,
   JoinArgs,
   PlatformAdapter,
   SayOptions,
@@ -302,7 +303,7 @@ export class VexaAdapter implements PlatformAdapter {
     );
   }
 
-  async chat(meeting: Meeting, text: string, opts: ChatOptions = {}): Promise<ChatDelivery> {
+  async chat(meeting: Meeting, text: string, opts: ChatOptions = {}): Promise<ChatOutcome> {
     let requestId: string | undefined;
     try {
       const r = await this.opts.client.postChat(meeting.platform, meeting.nativeId as string, text);
@@ -312,14 +313,15 @@ export class VexaAdapter implements PlatformAdapter {
     }
     this.echoes.set(text.trim(), Date.now());
     if (!requestId) {
-      return "unconfirmed";
+      return { delivery: "unconfirmed" };
     }
     if (!opts.confirm) {
       this.lastChat.set(meeting, { requestId, text });
-      return "unconfirmed";
+      return { delivery: "unconfirmed" };
     }
     this.lastChat.delete(meeting);
-    return this.awaitChatDelivery(meeting, requestId, text);
+    // Vexa's request id is not a message id, and it has no edit route: no message_id is reported.
+    return { delivery: await this.awaitChatDelivery(meeting, requestId, text) };
   }
 
   /**

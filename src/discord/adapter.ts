@@ -1,10 +1,4 @@
-import type {
-  ChatDelivery,
-  JoinArgs,
-  PlatformAdapter,
-  SayOptions,
-  SayOutcome,
-} from "../adapter.js";
+import type { ChatOutcome, JoinArgs, PlatformAdapter, SayOptions, SayOutcome } from "../adapter.js";
 import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
@@ -859,20 +853,41 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /** Discord's send call answers once the message exists, so a post is always confirmed. */
-  async chat(meeting: Meeting, text: string): Promise<ChatDelivery> {
+  async chat(meeting: Meeting, text: string): Promise<ChatOutcome> {
     const live = this.live.get(meeting.id);
     if (!live) {
       throw new QuorumError("not_live", "the bot is not in the voice channel");
     }
     try {
-      await live.channel.send(text);
+      const message = (await live.channel.send(text)) as { id?: unknown } | undefined;
+      const id = typeof message?.id === "string" && message.id ? message.id : undefined;
+      return id ? { delivery: "confirmed", messageId: id } : { delivery: "confirmed" };
     } catch (err) {
       throw new QuorumError(
         "upstream_error",
         `discord refused the message: ${(err as Error).message}`,
       );
     }
-    return "confirmed";
+  }
+
+  /** Edits a line chat posted in this meeting's channel (chat.edit). */
+  async edit(meeting: Meeting, messageId: string, text: string): Promise<void> {
+    const live = this.live.get(meeting.id);
+    if (!live) {
+      throw new QuorumError("not_live", "the bot is not in the voice channel");
+    }
+    const messages = live.channel.messages;
+    if (!messages) {
+      throw new QuorumError("platform_unavailable", "this channel cannot edit a message");
+    }
+    try {
+      await messages.edit(messageId, text);
+    } catch (err) {
+      throw new QuorumError(
+        "upstream_error",
+        `discord refused the edit: ${(err as Error).message}`,
+      );
+    }
   }
 
   /**

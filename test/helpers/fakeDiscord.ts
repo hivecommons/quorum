@@ -26,12 +26,27 @@ export const STATUS = {
 
 export class FakeChannel implements ChannelLike {
   sent: string[] = [];
+  /** Edits made through chat.edit, as "id: text". */
+  edited: string[] = [];
+  /** The text each message id currently holds, for chat.edit tests. */
+  readonly messagesById = new Map<string, string>();
   sendError: Error | undefined;
+  editError: Error | undefined;
   joinable = true;
   voice = true;
   /** Permission bits the bot holds here; undefined models a channel that cannot report them. */
   granted: bigint | undefined;
   readonly members = new Map<string, MemberLike>();
+  private nextMessage = 0;
+  readonly messages = {
+    edit: async (id: string, content: string): Promise<unknown> => {
+      if (this.editError) throw this.editError;
+      if (!this.messagesById.has(id)) throw new Error(`unknown message ${id}`);
+      this.messagesById.set(id, content);
+      this.edited.push(`${id}: ${content}`);
+      return {};
+    },
+  };
   constructor(public id: string) {}
   permissionsFor(_user: { id: string }): { has(bit: bigint): boolean } | null {
     const granted = this.granted;
@@ -44,7 +59,10 @@ export class FakeChannel implements ChannelLike {
   async send(text: string): Promise<unknown> {
     if (this.sendError) throw this.sendError;
     this.sent.push(text);
-    return {};
+    this.nextMessage += 1;
+    const id = `msg-${this.nextMessage}`;
+    this.messagesById.set(id, text);
+    return { id };
   }
 }
 

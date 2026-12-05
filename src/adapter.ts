@@ -13,7 +13,12 @@ export interface PlatformAdapter {
    * verdict in time. Without it, `confirmed` means the platform's send call itself delivered the
    * line (Discord) and `unconfirmed` that it only accepted it (Vexa).
    */
-  chat(meeting: Meeting, text: string, opts?: ChatOptions): Promise<ChatDelivery>;
+  chat(meeting: Meeting, text: string, opts?: ChatOptions): Promise<ChatOutcome>;
+  /**
+   * Edits a line `chat` posted, when the platform supports it (`chat.edit`). Optional: a platform
+   * that cannot edit leaves it out, and the tool answers `platform_unavailable`.
+   */
+  edit?(meeting: Meeting, messageId: string, text: string): Promise<void>;
   /**
    * Speaks a line. Lines of one meeting play one after another, never over each other. Resolves
    * with the clip's real length when the platform reports it; throws when the platform reports
@@ -62,6 +67,17 @@ export interface SayOptions {
 
 /** Whether a chat line is known to be in the meeting (docs/contract.md, chat.post). */
 export type ChatDelivery = "confirmed" | "unconfirmed";
+
+/** What one chat send did: the delivery verdict and, when the platform gives one, the message id. */
+export interface ChatOutcome {
+  delivery: ChatDelivery;
+  /**
+   * The platform's id for the posted line, when it has one (Discord). A caller that needs to edit
+   * the line later (a live progress line) passes it to `chat.edit`; platforms without one leave it
+   * out.
+   */
+  messageId?: string;
+}
 
 export interface JoinArgs {
   url?: string;

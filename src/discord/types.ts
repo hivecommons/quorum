@@ -35,6 +35,8 @@ export interface ChannelLike {
   isVoiceBased(): boolean;
   members: { values(): Iterable<MemberLike>; get(id: string): MemberLike | undefined };
   send(text: string): Promise<unknown>;
+  /** Editing a posted message (chat.edit); a channel that cannot edit leaves it out. */
+  messages?: { edit(id: string, content: string): Promise<unknown> };
 }
 
 export interface GuildLike {
