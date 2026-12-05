@@ -41,7 +41,7 @@ Live streaming: hive opens `GET /events?meeting_id=...` (Server-Sent Events, sam
 
 - `{"type":"segment", "meeting_id", "seq", "speaker":{id,name}, "text", "start", "end", "final"}`
 - `{"type":"chat", "meeting_id", "seq", "author":{id,name}, "text", "at"}` On Discord these are lines people type in the voice channel's built-in text chat (only that channel; bots, webhooks and quorum's own posts are skipped), with `author.id` = the Discord user id.
-- `{"type":"state", "meeting_id", "state", "reason?"}` where `state` is one of `requested, joining, lobby, live, ended, failed, blocked`. A `requested` event raised from the platform (Discord `/hive join`) also carries `platform`, `guild_id`, `channel_id` and `requested_by:{id,name}`; hive approves it by calling `meeting.join` for that channel (same `meeting_id`) or declines it with `meeting.leave`.
+- `{"type":"state", "meeting_id", "state", "reason?", "message?"}` where `state` is one of `requested, joining, lobby, live, ended, failed, blocked`. A failed join includes the human-readable error `message` alongside its `reason` code. A `requested` event raised from the platform (Discord `/hive join`) also carries `platform`, `guild_id`, `channel_id` and `requested_by:{id,name}`; hive approves it by calling `meeting.join` for that channel (same `meeting_id`) or declines it with `meeting.leave`.
 
 `seq` is one counter per meeting shared by segment and chat events. `start` and `end` are seconds from the session start. On Vexa platforms `speaker.id` is the display name (Vexa carries no stable participant id); on Discord it is the user id.
 

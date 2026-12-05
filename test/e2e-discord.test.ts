@@ -597,10 +597,22 @@ describe("Discord voice", () => {
     ["voice timeout", () => (rt.readyError = true), "upstream_error"],
   ])("maps join failure: %s", async (_name, arrange, code) => {
     await boot();
+    const sse = await openSse(`${H().q.url}/events`);
     arrange();
-    expect(
-      await H().call("meeting.join", { platform: "discord", guild_id: GUILD, channel_id: CHANNEL }),
-    ).toMatchObject({ ok: false, error: { code } });
+    const result = await H().call("meeting.join", {
+      platform: "discord",
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code, message: expect.any(String) } });
+    const error = result.error as { message: string };
+    await sse.waitFor((events) => events.some((event) => event.state === "failed"));
+    expect(sse.events.find((event) => event.state === "failed")).toMatchObject({
+      type: "state",
+      reason: code,
+      message: error.message,
+    });
+    sse.close();
     expect(H().q.quorum.registry.all()).toEqual([]);
   });
 

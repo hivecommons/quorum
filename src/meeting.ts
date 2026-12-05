@@ -40,6 +40,7 @@ export interface StateEvent {
   meeting_id: string;
   state: MeetingState;
   reason?: string;
+  message?: string;
   /** Present on `requested` events raised from a platform (Discord slash command). */
   platform?: Platform;
   guild_id?: string;

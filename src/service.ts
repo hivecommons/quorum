@@ -191,7 +191,9 @@ export class Quorum {
           code: err instanceof QuorumError ? err.code : "join_error",
           error: (err as Error).message,
         });
-        meeting.setState("failed", err instanceof QuorumError ? err.code : "join_error");
+        meeting.setState("failed", err instanceof QuorumError ? err.code : "join_error", {
+          message: err instanceof Error ? err.message : String(err),
+        });
         this.opts.registry.remove(meeting.id);
         throw err;
       }
