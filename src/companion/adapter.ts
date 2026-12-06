@@ -12,6 +12,7 @@ import type { TtsClient } from "../tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
+import { sleep } from "../sleep.js";
 import type { Metrics } from "../metrics.js";
 import type { Meeting, Person } from "../meeting.js";
 import {
@@ -588,7 +589,7 @@ export class CompanionAdapter implements PlatformAdapter {
       if (Date.now() >= deadline) {
         return { delivery: "unconfirmed" };
       }
-      await new Promise((r) => setTimeout(r, config.chatConfirmPollMs));
+      await sleep(config.chatConfirmPollMs);
     }
     return { delivery: "confirmed" };
   }

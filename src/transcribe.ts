@@ -1,5 +1,6 @@
 import { QuorumError } from "./errors.js";
 import { timedUpstream, type Metrics } from "./metrics.js";
+import { sleep } from "./sleep.js";
 
 /**
  * Client for the shared CPU transcription service (hivecommons/vexa
@@ -161,7 +162,7 @@ export class Transcriber {
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.retry = { ...DEFAULT_RETRY, ...opts.retry };
     this.retry.maxAttempts = Math.max(1, Math.floor(this.retry.maxAttempts));
-    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.sleep = opts.sleep ?? sleep;
     this.random = opts.random ?? Math.random;
   }
 

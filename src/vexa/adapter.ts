@@ -19,6 +19,7 @@ import {
   type VexaMeeting,
 } from "./client.js";
 import type { VexaFrame, VexaStream } from "./stream.js";
+import { sleep } from "../sleep.js";
 
 /**
  * Google Meet, Teams and Zoom through Vexa. Joins with `POST /bots`, follows the meeting on the
@@ -362,7 +363,7 @@ export class VexaAdapter implements PlatformAdapter {
       if (rec.status !== CHAT_QUEUED || Date.now() + pollMs > deadline) {
         return "unconfirmed";
       }
-      await new Promise((r) => setTimeout(r, pollMs));
+      await sleep(pollMs);
     }
   }
 
@@ -573,7 +574,7 @@ export class VexaAdapter implements PlatformAdapter {
         early(out);
         return out;
       }
-      await new Promise((res) => setTimeout(res, pollMs));
+      await sleep(pollMs);
     }
   }
 
