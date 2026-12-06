@@ -89,10 +89,16 @@ interface Live {
   /** Present when QUORUM_TTS_URL is set: plays queued speech into the channel. */
   player: AudioPlayerLike | undefined;
   /** Clips in `say` order; each resolves to 48 kHz stereo PCM, or undefined if synthesis failed. */
-  clips: Promise<Buffer | undefined>[];
+  clips: QueuedClip[];
   playing: boolean;
   /** Bumped by barge-in; a playback loop of an older generation does not play its next clip. */
   speechGen: number;
+  /** Last line number a `say` took; the clips of one line share it. */
+  lineSeq: number;
+  /** The line whose clip the drain took off the queue (waiting for it or playing it). */
+  currentLine: number | undefined;
+  /** Bumped by each barge-in (cutSpeech); a line said under an older value was cancelled. */
+  speechGeneration: number;
   /** The listening tone is playing now; a `say` cuts it and a second tone is dropped. */
   toning: boolean;
   /** Settles when the queued speech has all played; undefined before the first clip. */
@@ -107,6 +113,12 @@ interface Live {
   rejoined: boolean;
   /** A watchdog rejoin is tearing the old connection down; its state changes are ignored. */
   rejoining: boolean;
+}
+
+/** One sentence's clip waiting to play, tagged with the `say` line it belongs to. */
+interface QueuedClip {
+  line: number;
+  pcm: Promise<Buffer | undefined>;
 }
 
 interface PendingSegment {
@@ -424,6 +436,9 @@ export class DiscordAdapter implements PlatformAdapter {
       clips: [],
       playing: false,
       speechGen: 0,
+      lineSeq: 0,
+      currentLine: undefined,
+      speechGeneration: 0,
       toning: false,
       stt: new Map(),
       rejoined: false,
@@ -979,6 +994,9 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     const voice = meeting.voiceId ?? this.opts.config.ttsVoice;
     const startedAt = this.now();
+    const generation = live.speechGeneration;
+    live.lineSeq += 1;
+    const line = live.lineSeq;
     const sentences = splitSentences(text);
     let failed = false;
     const allCached = sentences.every((sentence) => synth.has(sentence, voice));
@@ -990,6 +1008,10 @@ export class DiscordAdapter implements PlatformAdapter {
         if (failed) {
           throw new QuorumError("upstream_error", "an earlier sentence of the line failed");
         }
+        if (live.speechGeneration !== generation) {
+          // A barge-in dropped the line: the rest of it is never synthesized.
+          throw new QuorumError("upstream_error", "the line was cancelled");
+        }
         return synth.clip(sentence, voice).pcm.then(upsampleToStereo48k);
       });
       after = clip.then(
@@ -997,6 +1019,10 @@ export class DiscordAdapter implements PlatformAdapter {
           lengths[i] = pcm.length;
         },
         (err: unknown) => {
+          if (live.speechGeneration !== generation) {
+            // Cancelled by a barge-in, not a synthesis failure: nothing to log.
+            return;
+          }
           if (i === 0) {
             // Set here, ahead of the next sentence's turn, so nothing more of the line is asked for.
             failed = true;
@@ -1010,7 +1036,7 @@ export class DiscordAdapter implements PlatformAdapter {
       return clip;
     });
     for (const clip of clips) {
-      live.clips.push(clip.catch(() => undefined));
+      live.clips.push({ line, pcm: clip.catch(() => undefined) });
     }
     this.cutTone(live);
     this.drain(meeting, live);
@@ -1024,9 +1050,16 @@ export class DiscordAdapter implements PlatformAdapter {
       await clips[0];
     } catch (err) {
       failed = true;
+      if (live.speechGeneration !== generation) {
+        return { cancelled: true };
+      }
       throw err;
     }
     const firstAudioMs = this.now() - startedAt;
+    if (live.speechGeneration !== generation) {
+      // A barge-in stopped or dropped the line while its first sentence was being prepared.
+      return { firstAudioMs, cancelled: true };
+    }
     // Let sentences that were already cached settle, so a fully cached line reports its length.
     await new Promise((r) => setImmediate(r));
     const known = lengths.every((n) => n !== undefined);
@@ -1085,6 +1118,9 @@ export class DiscordAdapter implements PlatformAdapter {
       return;
     }
     live.speechGen += 1;
+    // Lines said before this point (queued or waiting on synthesis) settle as cancelled.
+    live.speechGeneration += 1;
+    live.currentLine = undefined;
     live.clips.length = 0;
     live.playing = false;
     live.drained = undefined;
@@ -1118,7 +1154,8 @@ export class DiscordAdapter implements PlatformAdapter {
     const gen = live.speechGen;
     try {
       for (let next = live.clips.shift(); next; next = live.clips.shift()) {
-        const pcm = await next;
+        live.currentLine = next.line;
+        const pcm = await next.pcm;
         // A barge-in after this clip was awaited drops it and leaves the rest of the queue to
         // the fresh drain a later say starts; do not consume those clips here.
         if (gen !== live.speechGen) break;
@@ -1129,7 +1166,10 @@ export class DiscordAdapter implements PlatformAdapter {
     } finally {
       // Cleared in the same tick the queue ran dry, so a say right after starts a new drain.
       // A newer generation already cleared it and owns the next drain.
-      if (gen === live.speechGen) live.playing = false;
+      if (gen === live.speechGen) {
+        live.playing = false;
+        live.currentLine = undefined;
+      }
     }
   }
 
@@ -1182,6 +1222,29 @@ export class DiscordAdapter implements PlatformAdapter {
         done();
       }
     });
+  }
+
+  /**
+   * Barge-in: a person started talking, so stop speaking. Stops the clip playing now and drops
+   * every clip queued behind it (sentences not synthesized yet are never asked for); a `say`
+   * still waiting for its first sentence resolves with `cancelled: true`. Returns how many lines
+   * were stopped or dropped; 0 when nothing was being said. Never throws.
+   */
+  async cancelSpeech(meeting: Meeting): Promise<number> {
+    const live = this.live.get(meeting.id);
+    if (!live?.player) {
+      return 0;
+    }
+    const lines = new Set(live.clips.map((c) => c.line));
+    if (live.currentLine !== undefined) {
+      lines.add(live.currentLine);
+    }
+    if (lines.size === 0) {
+      return 0;
+    }
+    this.cutSpeech(live);
+    this.opts.log.info("discord: speech cancelled (barge-in)", { cancelled: lines.size });
+    return lines.size;
   }
 
   private stopSpeech(live: Live): void {

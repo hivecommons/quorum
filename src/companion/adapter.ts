@@ -55,6 +55,12 @@ import {
  * a clip not fetched within QUORUM_COMPANION_CONNECTED_MS answers platform_unavailable, one not
  * reported within QUORUM_SAY_CONFIRM_TIMEOUT_MS answers upstream_error. Lines of one meeting are
  * handed over one at a time. Quorum never speaks on its own: only say puts a clip in the outbox.
+ *
+ * Barge-in (cancelSpeech, the say.cancel tool): when a turn detector reports a person started
+ * talking, every say in progress settles at once with `cancelled: true`. A clip the companion
+ * already fetched is named once in the next outbox fetch as `cancel_speech` so the companion stops
+ * playing it; a clip not fetched yet is withdrawn from the outbox, and says queued behind it are
+ * never synthesized or handed over.
  */
 
 export const COMPANION_CHANNELS = ["call", "mic"] as const;
@@ -101,9 +107,9 @@ export interface CompanionOutbox {
   /** Play this line now; present once per say, only on meetings joined with speech allowed. */
   speech?: OutboxSpeech;
   /**
-   * Stop this clip if it is still playing (QUORUM_BARGE_IN). Sent once, next to `tone`: the id
-   * of the clip a person talked over. An older companion ignores the field, so barge-in on the
-   * companion needs a companion release that reads it.
+   * Stop this clip if it is still playing (QUORUM_BARGE_IN or say.cancel). Sent once, next to
+   * `tone`: the id of the clip that was cut short. An older companion ignores the field, so
+   * barge-in on the companion needs a companion release that reads it.
    */
   cancel_speech?: number;
 }
@@ -115,11 +121,17 @@ export function isSpeechStatus(v: string | null | undefined): v is SpeechStatus 
   return v === "played" || v === "failed";
 }
 
+/**
+ * How a clip in progress ends: undefined when the companion reported it played, `cancelled` on a
+ * barge-in, otherwise the error its say answers.
+ */
+type SpeechEnd = QuorumError | "cancelled" | undefined;
+
 /** A clip handed to the companion that has not settled yet. */
 interface PendingSpeech {
   clip: OutboxSpeech;
   fetched: boolean;
-  settle: (err?: QuorumError, outcome?: SayOutcome) => void;
+  settle: (end?: SpeechEnd) => void;
 }
 
 /** An utterance transcribed ahead of its end; `text` is undefined when the request failed. */
@@ -187,6 +199,10 @@ interface Live {
   cancelSpeech: number | undefined;
   /** say calls run one after another so lines never play over each other. */
   sayChain: Promise<unknown>;
+  /** say calls not settled yet: the clip in progress and those queued behind it. */
+  saysInFlight: number;
+  /** Bumped by each barge-in; a say that started under an older value is cancelled. */
+  sayGeneration: number;
 }
 
 export interface CompanionAdapterOptions {
@@ -257,6 +273,8 @@ export class CompanionAdapter implements PlatformAdapter {
       speech: undefined,
       cancelSpeech: undefined,
       sayChain: Promise.resolve(),
+      saysInFlight: 0,
+      sayGeneration: 0,
     });
     meeting.setState("live");
   }
@@ -329,7 +347,7 @@ export class CompanionAdapter implements PlatformAdapter {
       clip: speech.clip.id,
       speech_ms: open.speechMs,
     });
-    speech.settle(undefined, { cancelled: true });
+    speech.settle("cancelled");
   }
 
   private speaker(live: Live, channel: CompanionChannel): Person {
@@ -558,6 +576,34 @@ export class CompanionAdapter implements PlatformAdapter {
     return true;
   }
 
+  /**
+   * Barge-in: a person started talking, so stop speaking. Every say in progress (the clip handed
+   * over and those queued behind it) resolves with `cancelled: true`. A clip the companion already
+   * fetched is named in the next outbox fetch as `cancel_speech` so it stops playing; one not
+   * fetched yet is withdrawn, and queued says are never synthesized. Returns how many says were
+   * cancelled; 0 when nothing was being said. Never throws.
+   */
+  async cancelSpeech(meeting: Meeting): Promise<number> {
+    const live = this.live.get(meeting.id);
+    if (!live || meeting.state !== "live" || live.saysInFlight === 0) {
+      return 0;
+    }
+    const cancelled = live.saysInFlight;
+    live.sayGeneration += 1;
+    const speech = live.speech;
+    if (speech) {
+      if (speech.fetched) {
+        live.cancelSpeech = speech.clip.id;
+      }
+      speech.settle("cancelled");
+    }
+    this.opts.log.info("companion: speech cancelled (barge-in)", {
+      cancelled,
+      ...(speech?.fetched ? { clip_id: speech.clip.id } : {}),
+    });
+    return cancelled;
+  }
+
   /** Whether the companion fetched its outbox within QUORUM_COMPANION_CONNECTED_MS. */
   private companionConnected(live: Live, now: number): boolean {
     return (
@@ -667,20 +713,31 @@ export class CompanionAdapter implements PlatformAdapter {
     // companion's outbox; the chain still settles when the companion reports it played, so
     // ordering and leave's drain keep their meaning. A speak that fails before the queue point
     // (synthesis error, meeting left) rejects the caller the same as it always did.
+    // A say cancelled by a barge-in before it was queued resolves the caller with its outcome.
     let queued: () => void = () => {};
+    let earlyDone: (out: SayOutcome) => void = () => {};
     let earlyFail: (err: unknown) => void = () => {};
     const early =
       opts?.confirm === false
         ? new Promise<SayOutcome>((resolve, reject) => {
             queued = () => resolve({});
+            earlyDone = resolve;
             earlyFail = reject;
           })
         : undefined;
-    const turn = live.sayChain.then(() => this.speak(meeting, live, tts, text, queued));
+    const generation = live.sayGeneration;
+    live.saysInFlight += 1;
+    const speakNext = (): Promise<SayOutcome> =>
+      this.speak(meeting, live, tts, text, generation, queued);
+    const turn = live.sayChain.then(speakNext).finally(() => {
+      live.saysInFlight -= 1;
+    });
     live.sayChain = turn.catch(() => undefined);
     if (early) {
       void turn.then(
-        () => undefined,
+        (out) => {
+          earlyDone(out);
+        },
         (err: unknown) => {
           earlyFail(err);
         },
@@ -695,10 +752,15 @@ export class CompanionAdapter implements PlatformAdapter {
     live: Live,
     tts: TtsClient,
     text: string,
+    generation: number,
     queued?: () => void,
   ): Promise<SayOutcome> {
     if (this.live.get(meeting.id) !== live) {
       throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
+    }
+    if (live.sayGeneration !== generation) {
+      // Queued behind a line a barge-in stopped: never synthesized, never handed over.
+      return { cancelled: true };
     }
     if (!this.companionConnected(live, this.now())) {
       throw new QuorumError(
@@ -712,6 +774,10 @@ export class CompanionAdapter implements PlatformAdapter {
     const synthMs = Date.now() - startedAt;
     if (this.live.get(meeting.id) !== live) {
       throw new QuorumError("not_live", `the meeting is ${meeting.state}, not live`);
+    }
+    if (live.sayGeneration !== generation) {
+      // A barge-in came while the line was being synthesized: it is never handed over.
+      return { cancelled: true, synthMs };
     }
     const samples = new Int16Array(Math.floor(pcm.length / BYTES_PER_SAMPLE));
     for (let i = 0; i < samples.length; i++) {
@@ -729,16 +795,19 @@ export class CompanionAdapter implements PlatformAdapter {
       const pending: PendingSpeech = {
         clip,
         fetched: false,
-        settle: (err, outcome) => {
+        settle: (end) => {
           clearTimeout(fetchTimer);
           clearTimeout(playTimer);
           if (live.speech === pending) {
             live.speech = undefined;
           }
-          if (err) {
-            reject(err);
+          if (end === "cancelled") {
+            // Not played to its end, so the clip's length is not what was heard.
+            resolve({ synthMs, cancelled: true });
+          } else if (end) {
+            reject(end);
           } else {
-            resolve(outcome ?? { durationMs, synthMs });
+            resolve({ durationMs, synthMs });
           }
         },
       };

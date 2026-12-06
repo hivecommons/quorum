@@ -17,6 +17,7 @@ import {
   startHarness,
   tempDir,
   TOKEN,
+  until,
   writeSecret,
   type Harness,
 } from "./helpers/harness.js";
@@ -212,13 +213,27 @@ describe("companion spoken replies", () => {
   const WAV_SAMPLE_RATE_OFFSET = 24;
 
   async function rig(
-    opts: { speechAllowed?: boolean; tts?: boolean; env?: Record<string, string> } = {},
+    opts: {
+      speechAllowed?: boolean;
+      tts?: boolean;
+      hold?: boolean;
+      env?: Record<string, string>;
+    } = {},
   ) {
     const synthesized: string[] = [];
+    // With hold, each synthesis waits until the test calls release().
+    const held: (() => void)[] = [];
+    const release = (): void => {
+      for (const go of held.splice(0)) go();
+    };
     const tts = {
       synthesize: (text: string) => {
         synthesized.push(text);
-        return Promise.resolve(Buffer.alloc(CLIP_SAMPLES * 2));
+        const pcm = Buffer.alloc(CLIP_SAMPLES * 2);
+        if (!opts.hold) return Promise.resolve(pcm);
+        return new Promise<Buffer>((res) => {
+          held.push(() => res(pcm));
+        });
       },
     } as unknown as TtsClient;
     const adapter = new CompanionAdapter({
@@ -239,7 +254,7 @@ describe("companion spoken replies", () => {
       voice: false,
       ...(opts.speechAllowed === false ? {} : { speechAllowed: true }),
     });
-    return { adapter, meeting, synthesized };
+    return { adapter, meeting, synthesized, release };
   }
 
   /** Fetches the outbox until it carries a clip (synthesis runs in the background). */
@@ -364,6 +379,79 @@ describe("companion spoken replies", () => {
       code: "platform_unavailable",
     });
     expect(Date.now() - started).toBeLessThan(SAY_TIMEOUT_MS);
+  });
+
+  it("barge-in stops the fetched clip through the outbox and cancels the says queued behind it", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    // Nothing being said: nothing to cancel, and the outbox carries no cancel.
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(0);
+    const playing = r.adapter.say(r.meeting, "A long answer.");
+    const queued = r.adapter.say(r.meeting, "More of it.");
+    const streamed = r.adapter.say(r.meeting, "And more.", { confirm: false });
+    const clip = await nextClip(r);
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(3);
+    // The say settles at once with a cancelled outcome, not an error and not the full length.
+    const out = await playing;
+    expect(out.cancelled).toBe(true);
+    expect(out.durationMs).toBeUndefined();
+    await expect(queued).resolves.toEqual({ cancelled: true });
+    await expect(streamed).resolves.toEqual({ cancelled: true });
+    // The companion is told once to stop that clip; the lines behind it were never synthesized.
+    expect(r.adapter.outbox(r.meeting, 0)).toEqual({
+      lines: [],
+      next_seq: 0,
+      tone: false,
+      cancel_speech: clip.id,
+    });
+    expect(r.adapter.outbox(r.meeting, 0).cancel_speech).toBeUndefined();
+    expect(r.synthesized).toEqual(["A long answer."]);
+    // A late report for the stopped clip is not the clip in progress.
+    expect(r.adapter.speechReport(r.meeting, clip.id, "played")).toBe(false);
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(0);
+    // Normal playback resumes for the next say.
+    const next = r.adapter.say(r.meeting, "Go ahead.");
+    const again = await nextClip(r);
+    expect(again).toMatchObject({ id: clip.id + 1, text: "Go ahead." });
+    expect(r.adapter.speechReport(r.meeting, again.id, "played")).toBe(true);
+    const done = await next;
+    expect(done).toMatchObject({ durationMs: 100 });
+    expect(done.cancelled).toBeUndefined();
+  });
+
+  it("barge-in withdraws a clip the companion has not fetched yet, with no cancel to send", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    const saying = r.adapter.say(r.meeting, "Not fetched yet.");
+    await until(() => r.synthesized.length === 1);
+    await new Promise((res) => setImmediate(res));
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(1);
+    await expect(saying).resolves.toMatchObject({ cancelled: true });
+    const out = r.adapter.outbox(r.meeting, 0);
+    expect(out.speech).toBeUndefined();
+    expect(out.cancel_speech).toBeUndefined();
+  });
+
+  it("barge-in during synthesis never hands the clip over", async () => {
+    const r = await rig({ hold: true });
+    r.adapter.outbox(r.meeting, 0);
+    const saying = r.adapter.say(r.meeting, "Being synthesized.");
+    await until(() => r.synthesized.length === 1);
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(1);
+    r.release();
+    const out = await saying;
+    expect(out).toMatchObject({ cancelled: true });
+    expect(typeof out.synthMs).toBe("number");
+    const box = r.adapter.outbox(r.meeting, 0);
+    expect(box.speech).toBeUndefined();
+    expect(box.cancel_speech).toBeUndefined();
+  });
+
+  it("barge-in cancels nothing for a meeting that is not live", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    await r.adapter.leave(r.meeting);
+    expect(await r.adapter.cancelSpeech(r.meeting)).toBe(0);
   });
 
   it("settles lines in progress as not_live when the meeting goes away", async () => {
@@ -953,6 +1041,45 @@ describe("companion platform end to end", () => {
       const ok = await report({ meeting_id: id, id: "1", status: "played" });
       expect(await ok.json()).toEqual({ id: 1, accepted: true });
       await harness().call("meeting.leave", { meeting_id: id });
+    } finally {
+      await tts.stop();
+    }
+  });
+
+  it("say.cancel stops the clip the companion is playing and names it in the next outbox fetch", async () => {
+    await harness().close();
+    const tts = new FakeTts();
+    await tts.start();
+    try {
+      h = await startHarness({ QUORUM_TRANSCRIBE_URL: stt.url, QUORUM_TTS_URL: tts.url });
+      const id = await join({ speech_allowed: true });
+      await outbox(id);
+      const said = harness().call("say", { meeting_id: id, text: "A long answer." });
+      let clip: { id: number } | undefined;
+      for (let i = 0; i < 100 && !clip; i++) {
+        const body = (await (await outbox(id)).json()) as { speech?: { id: number } };
+        clip = body.speech;
+        if (!clip) await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(clip).toMatchObject({ id: 1 });
+      expect(await harness().call("say.cancel", { meeting_id: id })).toEqual({
+        ok: true,
+        cancelled: 1,
+      });
+      expect(await said).toEqual({
+        ok: true,
+        queued: true,
+        synth_ms: expect.any(Number),
+        cancelled: true,
+      });
+      expect(await (await outbox(id)).json()).toMatchObject({ cancel_speech: 1 });
+      const late = await report({ meeting_id: id, id: "1", status: "played" });
+      expect(await late.json()).toEqual({ id: 1, accepted: false });
+      await harness().call("meeting.leave", { meeting_id: id });
+      expect(await harness().call("say.cancel", { meeting_id: id })).toMatchObject({
+        ok: false,
+        error: { code: "not_live" },
+      });
     } finally {
       await tts.stop();
     }

@@ -88,6 +88,8 @@ export interface SayResult {
   first_audio_ms?: number;
   synth_ms?: number;
   cached?: boolean;
+  /** Additive in contract v1.x: the line was stopped or dropped by say.cancel (barge-in). */
+  cancelled?: true;
 }
 
 export class Quorum {
@@ -391,6 +393,7 @@ export class Quorum {
         ...(out.firstAudioMs === undefined ? {} : { first_audio_ms: out.firstAudioMs }),
         ...(out.synthMs === undefined ? {} : { synth_ms: out.synthMs }),
         ...(out.cached === undefined ? {} : { cached: out.cached }),
+        ...(out.cancelled ? { cancelled: true as const } : {}),
       };
     });
   }
@@ -406,6 +409,20 @@ export class Quorum {
       this.requireLive(m);
       const adapter = this.adapter(m.platform);
       return { played: adapter.tone ? await adapter.tone(m) : false };
+    });
+  }
+
+  /**
+   * Barge-in: a person started talking, so the bot stops speaking. Stops the line playing and
+   * drops the lines queued behind it; {cancelled:0} when nothing was being said or the platform
+   * cannot stop its speech. The trigger a turn detector calls.
+   */
+  sayCancel(raw: unknown): Promise<ToolResult<{ cancelled: number }>> {
+    return this.run(async () => {
+      const m = this.meeting(asArgs(raw));
+      this.requireLive(m);
+      const adapter = this.adapter(m.platform);
+      return { cancelled: adapter.cancelSpeech ? await adapter.cancelSpeech(m) : 0 };
     });
   }
 

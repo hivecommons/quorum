@@ -41,6 +41,14 @@ export interface PlatformAdapter {
    * platform without it leaves this out.
    */
   tone?(meeting: Meeting): Promise<boolean>;
+  /**
+   * Barge-in (say.cancel): a person started talking, so stop speaking. Stops the line playing now
+   * and drops lines queued but not yet started; each `say` it cut short resolves with
+   * `cancelled: true` instead of failing. Returns how many lines were cancelled (0 when nothing
+   * was being said). The trigger for a turn detector; a platform that cannot stop its speech
+   * leaves this out.
+   */
+  cancelSpeech?(meeting: Meeting): Promise<number>;
   /** Erases the transcript upstream (quorum clears its own buffer afterwards). */
   erase(meeting: Meeting): Promise<void>;
 }
@@ -55,7 +63,8 @@ export interface SayOutcome {
   /** Every piece of the line came from the clip cache. */
   cached?: boolean;
   /**
-   * The line was stopped because a person started talking (QUORUM_BARGE_IN). It is a successful
+   * The line was cut short or never started because a person started talking (QUORUM_BARGE_IN or
+   * say.cancel, see cancelSpeech). It is a successful
    * outcome, not an error: the caller may treat it as spoken or not, as it prefers.
    */
   cancelled?: boolean;

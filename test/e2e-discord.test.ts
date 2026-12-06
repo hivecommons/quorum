@@ -1016,6 +1016,53 @@ describe("Discord speech", () => {
     player().finish();
   });
 
+  it("barge-in stops the line playing, drops queued lines unsynthesized, and speaks again after", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 200, body: clip(1) });
+    tts.byInput.set(S2, { status: 200, body: clip(2), delayMs: 150 });
+    tts.byInput.set(S3, { status: 200, body: clip(3) });
+    tts.byInput.set("After the barge-in.", { status: 200, body: clip(4) });
+    expect(await H().call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+    expect(await H().call("say", { meeting_id: id, text: S1 })).toMatchObject({ ok: true });
+    await until(() => player().played.length === 1);
+    // A second line waits behind the first, its first sentence still being synthesized.
+    const queued = H().call("say", { meeting_id: id, text: `${S2}  ${S3}` });
+    await until(() => tts.requests.length === 2);
+    expect(await H().call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 2 });
+    expect(player().stops).toBe(1);
+    expect(await queued).toMatchObject({ ok: true, queued: true, cancelled: true });
+    await new Promise((r) => setTimeout(r, 50));
+    // The rest of the cancelled line is never asked for and nothing more is played.
+    expect(tts.requests.map((r) => r.body.input)).toEqual([S1, S2]);
+    expect(player().played).toHaveLength(1);
+    expect(await H().call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+    // Normal playback resumes: the next line plays and is not marked cancelled.
+    const after = await H().call("say", { meeting_id: id, text: "After the barge-in." });
+    expect(after).toMatchObject({ ok: true });
+    expect(after).not.toHaveProperty("cancelled");
+    await until(() => player().played.length === 2);
+    expect(await playedValue(1)).toBe(4);
+    player().finish();
+  });
+
+  it("barge-in answers cancelled, not upstream_error, for a line whose synthesis then fails", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 503, body: "kokoro is down", delayMs: 100 });
+    const saying = H().call("say", { meeting_id: id, text: S1 });
+    await until(() => tts.requests.length === 1);
+    expect(await H().call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 1 });
+    expect(await saying).toEqual({ ok: true, queued: true, cancelled: true });
+    expect(player().played).toHaveLength(0);
+  });
+
+  it("barge-in cancels nothing when the bot has no voice", async () => {
+    await boot();
+    const id = await joinDiscord();
+    expect(await H().call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+  });
+
   it("speaks a line sentence by sentence: the first plays while the second is still synthesized", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord();

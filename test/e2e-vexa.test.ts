@@ -1169,7 +1169,7 @@ describe("meeting.leave, meeting.delete and status", () => {
 });
 
 describe("tool surface", () => {
-  it("lists the ten tools and rejects unknown ones", async () => {
+  it("lists the eleven tools and rejects unknown ones", async () => {
     const tools = await h.raw.listTools();
     expect(tools.tools.map((t) => t.name)).toEqual([
       "meeting.join",
@@ -1180,6 +1180,7 @@ describe("tool surface", () => {
       "chat.edit",
       "say",
       "say.tone",
+      "say.cancel",
       "say.prewarm",
       "meeting.delete",
     ]);
@@ -1194,6 +1195,8 @@ describe("tool surface", () => {
       ok: true,
       queued: 0,
     });
+    // Vexa has no route to stop a line its bot is speaking: barge-in cancels nothing there.
+    expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
     const res = await h.raw.callTool({ name: "meeting.nope", arguments: {} });
     expect(res.isError).toBe(true);
     expect(res.structuredContent).toMatchObject({ ok: false, error: { code: "invalid_argument" } });

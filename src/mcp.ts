@@ -127,6 +127,20 @@ export const TOOLS = [
     },
   },
   {
+    name: "say.cancel",
+    description:
+      "Barge-in: a person started talking, so stop speaking. Stops the line playing now and " +
+      "drops lines queued behind it; each say it cut short returns cancelled:true. Returns " +
+      "{cancelled}: how many lines were stopped or dropped, 0 when nothing was being said or " +
+      "the platform cannot stop its speech. Call it from the turn detector when a new speaker " +
+      "starts.",
+    inputSchema: {
+      type: "object",
+      properties: { meeting_id: meetingId },
+      required: ["meeting_id"],
+    },
+  },
+  {
     name: "say.prewarm",
     description:
       "Get fixed lines (an introduction, acknowledgements, a goodbye) ready so a later say of " +
@@ -169,6 +183,8 @@ export function callTool(q: Quorum, name: string, args: unknown): Promise<ToolRe
       return q.say(args);
     case "say.tone":
       return q.sayTone(args);
+    case "say.cancel":
+      return q.sayCancel(args);
     case "say.prewarm":
       return q.sayPrewarm(args);
     case "meeting.delete":
