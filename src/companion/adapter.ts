@@ -100,6 +100,12 @@ export interface CompanionOutbox {
   tone: boolean;
   /** Play this line now; present once per say, only on meetings joined with speech allowed. */
   speech?: OutboxSpeech;
+  /**
+   * Stop this clip if it is still playing (QUORUM_BARGE_IN). Sent once, next to `tone`: the id
+   * of the clip a person talked over. An older companion ignores the field, so barge-in on the
+   * companion needs a companion release that reads it.
+   */
+  cancel_speech?: number;
 }
 
 /** What the companion reports about a spoken clip (POST /companion/speech). */
@@ -113,7 +119,7 @@ export function isSpeechStatus(v: string | null | undefined): v is SpeechStatus 
 interface PendingSpeech {
   clip: OutboxSpeech;
   fetched: boolean;
-  settle: (err?: QuorumError) => void;
+  settle: (err?: QuorumError, outcome?: SayOutcome) => void;
 }
 
 /** An utterance transcribed ahead of its end; `text` is undefined when the request failed. */
@@ -137,6 +143,8 @@ interface ChannelState {
   speechEndMs: number;
   speechEndReceivedAt: number;
   early: Early | undefined;
+  /** The clip this channel's speech already stopped, so a clip is cancelled at most once. */
+  bargedClipId: number | undefined;
 }
 
 /**
@@ -175,6 +183,8 @@ interface Live {
   speechSeq: number;
   /** The clip the companion is to fetch or play (one at a time). */
   speech: PendingSpeech | undefined;
+  /** The clip to stop on the next outbox fetch (QUORUM_BARGE_IN), delivered once. */
+  cancelSpeech: number | undefined;
   /** say calls run one after another so lines never play over each other. */
   sayChain: Promise<unknown>;
 }
@@ -230,6 +240,7 @@ export class CompanionAdapter implements PlatformAdapter {
         speechEndMs: 0,
         speechEndReceivedAt: 0,
         early: undefined,
+        bargedClipId: undefined,
       });
     }
     this.live.set(meeting.id, {
@@ -244,6 +255,7 @@ export class CompanionAdapter implements PlatformAdapter {
       speechAllowed: args.speechAllowed === true,
       speechSeq: 0,
       speech: undefined,
+      cancelSpeech: undefined,
       sayChain: Promise.resolve(),
     });
     meeting.setState("live");
@@ -285,8 +297,39 @@ export class CompanionAdapter implements PlatformAdapter {
     for (const u of done) {
       this.enqueue(meeting, live, channel, state, u, receivedAt);
     }
+    this.bargeIn(live, channel, state);
     this.transcribeEarly(meeting, live, channel, state, receivedAt);
     return { seq, duplicate: false };
+  }
+
+  /**
+   * Stops the line in progress when a person starts talking over it (QUORUM_BARGE_IN, off by
+   * default). The trigger is the `mic` channel: an open utterance with at least
+   * QUORUM_COMPANION_MIN_SPEECH_MS of speech. That is the energy segmenter, not smart-turn: it is
+   * the conservative signal available today, and the turn model (#21472) narrows it later. The
+   * `call` channel is deliberately not used, because it carries Betty's own voice and would cut
+   * her off on her own echo. Each clip is cancelled at most once, so a person who keeps talking
+   * also stops the next line, but a repeated chunk does not re-settle a clip.
+   */
+  private bargeIn(live: Live, channel: CompanionChannel, state: ChannelState): void {
+    if (!this.opts.config.bargeIn || channel !== "mic") {
+      return;
+    }
+    const open = state.segmenter.peek();
+    if (!open || open.speechMs < this.opts.config.companionMinSpeechMs) {
+      return;
+    }
+    const speech = live.speech;
+    if (!speech || state.bargedClipId === speech.clip.id) {
+      return;
+    }
+    state.bargedClipId = speech.clip.id;
+    live.cancelSpeech = speech.clip.id;
+    this.opts.log.info("companion: barge-in, stopping the line in progress", {
+      clip: speech.clip.id,
+      speech_ms: open.speechMs,
+    });
+    speech.settle(undefined, { cancelled: true });
   }
 
   private speaker(live: Live, channel: CompanionChannel): Person {
@@ -484,6 +527,12 @@ export class CompanionAdapter implements PlatformAdapter {
       speech.fetched = true;
       out.speech = speech.clip;
     }
+    // A cancelled clip is delivered once, like the tone: the companion stops it if it is playing
+    // and ignores the field if it never fetched the clip.
+    if (live.cancelSpeech !== undefined) {
+      out.cancel_speech = live.cancelSpeech;
+      live.cancelSpeech = undefined;
+    }
     return out;
   }
 
@@ -680,7 +729,7 @@ export class CompanionAdapter implements PlatformAdapter {
       const pending: PendingSpeech = {
         clip,
         fetched: false,
-        settle: (err) => {
+        settle: (err, outcome) => {
           clearTimeout(fetchTimer);
           clearTimeout(playTimer);
           if (live.speech === pending) {
@@ -689,7 +738,7 @@ export class CompanionAdapter implements PlatformAdapter {
           if (err) {
             reject(err);
           } else {
-            resolve({ durationMs, synthMs });
+            resolve(outcome ?? { durationMs, synthMs });
           }
         },
       };

@@ -211,7 +211,9 @@ describe("companion spoken replies", () => {
   const CLIP_SAMPLES = 2400; // 100 ms at 24 kHz
   const WAV_SAMPLE_RATE_OFFSET = 24;
 
-  async function rig(opts: { speechAllowed?: boolean; tts?: boolean } = {}) {
+  async function rig(
+    opts: { speechAllowed?: boolean; tts?: boolean; env?: Record<string, string> } = {},
+  ) {
     const synthesized: string[] = [];
     const tts = {
       synthesize: (text: string) => {
@@ -223,6 +225,7 @@ describe("companion spoken replies", () => {
       config: loadConfig({
         QUORUM_COMPANION_CONNECTED_MS: String(CONNECTED_MS),
         QUORUM_SAY_CONFIRM_TIMEOUT_MS: String(SAY_TIMEOUT_MS),
+        ...opts.env,
       }),
       log: silentLogger,
       transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
@@ -289,6 +292,45 @@ describe("companion spoken replies", () => {
     expect(next).toMatchObject({ id: 2, text: "Second line." });
     expect(r.adapter.speechReport(r.meeting, 2, "played")).toBe(true);
     await expect(second).resolves.toMatchObject({ durationMs: 100 });
+  });
+
+  it("barge-in stops the line in progress when the host starts talking, and only on mic", async () => {
+    const r = await rig({
+      env: { QUORUM_BARGE_IN: "true", QUORUM_COMPANION_MIN_SPEECH_MS: "200" },
+    });
+    r.adapter.outbox(r.meeting, 0);
+    const line = r.adapter.say(r.meeting, "A long answer that gets interrupted.");
+    const clip = await nextClip(r);
+    expect(clip.id).toBe(1);
+    // Echo on the call channel (Betty's own voice) must not cut her off.
+    r.adapter.audio(r.meeting, "call", 0, bytes(tone(400)));
+    await new Promise((res) => setTimeout(res, 20));
+    expect(r.adapter.outbox(r.meeting, 0).cancel_speech).toBeUndefined();
+    // The host starting to talk on the mic does.
+    r.adapter.audio(r.meeting, "mic", 0, bytes(tone(400)));
+    await expect(line).resolves.toMatchObject({ cancelled: true });
+    expect(r.adapter.outbox(r.meeting, 0)).toMatchObject({ cancel_speech: 1 });
+    // Delivered once, like the tone.
+    expect(r.adapter.outbox(r.meeting, 0).cancel_speech).toBeUndefined();
+    // The cancelled clip is no longer in progress, and a later line still plays.
+    expect(r.adapter.speechReport(r.meeting, 1, "played")).toBe(false);
+    const next = r.adapter.say(r.meeting, "After the interruption.");
+    const nextClipOut = await nextClip(r);
+    expect(nextClipOut).toMatchObject({ id: 2, text: "After the interruption." });
+    expect(r.adapter.speechReport(r.meeting, 2, "played")).toBe(true);
+    await expect(next).resolves.toMatchObject({ durationMs: 100 });
+  });
+
+  it("does not barge in when QUORUM_BARGE_IN is unset", async () => {
+    const r = await rig({ env: { QUORUM_COMPANION_MIN_SPEECH_MS: "200" } });
+    r.adapter.outbox(r.meeting, 0);
+    const line = r.adapter.say(r.meeting, "This one plays to the end.");
+    const clip = await nextClip(r);
+    r.adapter.audio(r.meeting, "mic", 0, bytes(tone(400)));
+    await new Promise((res) => setTimeout(res, 20));
+    expect(r.adapter.outbox(r.meeting, 0).cancel_speech).toBeUndefined();
+    expect(r.adapter.speechReport(r.meeting, clip.id, "played")).toBe(true);
+    await expect(line).resolves.toMatchObject({ durationMs: 100 });
   });
 
   it("answers an error when the clip is not played in time or the companion reports it failed", async () => {

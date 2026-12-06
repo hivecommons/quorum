@@ -71,6 +71,7 @@ export const DEFAULTS = {
   companionOutboxMax: 200,
   companionConnectedMs: 5000,
   companionToneTtlMs: 4000,
+  bargeIn: false,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -164,6 +165,13 @@ export interface Config {
   companionConnectedMs: number;
   /** A listening tone the companion has not fetched this long after it was asked for is dropped. */
   companionToneTtlMs: number;
+  /**
+   * Stop a spoken line when a person starts talking (QUORUM_BARGE_IN; default false). On the
+   * companion the trigger is speech on the `mic` channel; on Discord it is a user's speaking
+   * start. Off by default because it is a behaviour change people notice and because the
+   * energy-only segmenter still false-triggers on echo and noise.
+   */
+  bargeIn: boolean;
   logLevel: string | undefined;
 }
 
@@ -423,6 +431,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_COMPANION_TONE_TTL_MS",
       DEFAULTS.companionToneTtlMs,
     ),
+    bargeIn: bool(env, "QUORUM_BARGE_IN"),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

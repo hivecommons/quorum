@@ -91,6 +91,8 @@ interface Live {
   /** Clips in `say` order; each resolves to 48 kHz stereo PCM, or undefined if synthesis failed. */
   clips: Promise<Buffer | undefined>[];
   playing: boolean;
+  /** Bumped by barge-in; a playback loop of an older generation does not play its next clip. */
+  speechGen: number;
   /** The listening tone is playing now; a `say` cuts it and a second tone is dropped. */
   toning: boolean;
   /** Settles when the queued speech has all played; undefined before the first clip. */
@@ -421,6 +423,7 @@ export class DiscordAdapter implements PlatformAdapter {
       player: undefined,
       clips: [],
       playing: false,
+      speechGen: 0,
       toning: false,
       stt: new Map(),
       rejoined: false,
@@ -459,9 +462,15 @@ export class DiscordAdapter implements PlatformAdapter {
     // Streams of the replaced connection never end; start each speaker over on the new one.
     live.listening.clear();
     if (live.player) connection.subscribe(live.player);
-    connection.receiver.speaking.on("start", (userId: string) =>
-      this.listen(meeting, live, userId),
-    );
+    connection.receiver.speaking.on("start", (userId: string) => {
+      // Barge-in: a person starting to talk stops the line and drops the clips not yet played.
+      // The bot's own user is skipped; Discord does not send a bot its own audio back, but the
+      // check keeps a re-broadcast of it from cutting Betty off on herself.
+      if (this.opts.config.bargeIn && userId !== this.client.user?.id) {
+        this.cutSpeech(live);
+      }
+      this.listen(meeting, live, userId);
+    });
     connection.on("stateChange", (_old: { status: string }, next: { status: string }) => {
       void this.onConnectionState(meeting, live, connection, next.status);
     });
@@ -1065,6 +1074,24 @@ export class DiscordAdapter implements PlatformAdapter {
     return this.toneClip;
   }
 
+  /**
+   * Stops speaking because a person started talking (QUORUM_BARGE_IN): drops the clips not yet
+   * played and stops the one playing. The generation bump makes an in-flight playback loop skip
+   * whatever it had already awaited, so nothing queued before the interruption is heard, and lets
+   * the next `say` start a fresh drain instead of waiting on the ended one.
+   */
+  private cutSpeech(live: Live): void {
+    if (live.clips.length === 0 && !live.playing && !live.toning) {
+      return;
+    }
+    live.speechGen += 1;
+    live.clips.length = 0;
+    live.playing = false;
+    live.drained = undefined;
+    live.toning = false;
+    live.player?.stop(true);
+  }
+
   /** Stops a playing tone so speech starts clean; a no-op when none is playing. */
   private cutTone(live: Live): void {
     if (live.toning) {
@@ -1088,15 +1115,21 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private async playQueued(meeting: Meeting, live: Live): Promise<void> {
+    const gen = live.speechGen;
     try {
       for (let next = live.clips.shift(); next; next = live.clips.shift()) {
         const pcm = await next;
+        // A barge-in after this clip was awaited drops it and leaves the rest of the queue to
+        // the fresh drain a later say starts; do not consume those clips here.
+        if (gen !== live.speechGen) break;
         if (!pcm || this.live.get(meeting.id) !== live) continue;
         await this.play(live, pcm);
+        if (gen !== live.speechGen) break;
       }
     } finally {
       // Cleared in the same tick the queue ran dry, so a say right after starts a new drain.
-      live.playing = false;
+      // A newer generation already cleared it and owns the next drain.
+      if (gen === live.speechGen) live.playing = false;
     }
   }
 

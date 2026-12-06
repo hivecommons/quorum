@@ -54,6 +54,11 @@ export interface SayOutcome {
   synthMs?: number;
   /** Every piece of the line came from the clip cache. */
   cached?: boolean;
+  /**
+   * The line was stopped because a person started talking (QUORUM_BARGE_IN). It is a successful
+   * outcome, not an error: the caller may treat it as spoken or not, as it prefers.
+   */
+  cancelled?: boolean;
 }
 
 export interface ChatOptions {

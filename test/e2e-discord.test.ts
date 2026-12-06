@@ -932,6 +932,40 @@ describe("Discord speech", () => {
     player().finish();
   });
 
+  it("barge-in stops the line and drops the clips not yet played when a user starts talking", async () => {
+    await boot({ ...ttsEnv(), QUORUM_BARGE_IN: "true" });
+    const id = await joinDiscord();
+    tts.byInput.set("first", { status: 200, body: clip(1) });
+    tts.byInput.set("second", { status: 200, body: clip(2) });
+    expect(await H().call("say", { meeting_id: id, text: "first" })).toMatchObject({ ok: true });
+    expect(await H().call("say", { meeting_id: id, text: "second" })).toMatchObject({ ok: true });
+    await until(() => player().played.length === 1);
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    conn.speaking.emit("start", "500001");
+    expect(player().stops).toBeGreaterThanOrEqual(1);
+    player().finish();
+    await new Promise((res) => setTimeout(res, 50));
+    // The second clip was dropped with the interruption, not played over the speaker.
+    expect(player().played).toHaveLength(1);
+  });
+
+  it("does not barge in when QUORUM_BARGE_IN is unset", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set("first", { status: 200, body: clip(1) });
+    tts.byInput.set("second", { status: 200, body: clip(2) });
+    expect(await H().call("say", { meeting_id: id, text: "first" })).toMatchObject({ ok: true });
+    expect(await H().call("say", { meeting_id: id, text: "second" })).toMatchObject({ ok: true });
+    await until(() => player().played.length === 1);
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    conn.speaking.emit("start", "500001");
+    expect(player().stops).toBe(0);
+    player().finish();
+    await until(() => player().played.length === 2);
+  });
+
   it("plays clips in say order even when a later one synthesizes first, and skips failures", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord({ voice_id: "bf_emma" });
