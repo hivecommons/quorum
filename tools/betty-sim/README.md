@@ -244,8 +244,9 @@ node tools/betty-sim/bin/betty-sim.js \
 The unit tests cover scenario parsing/ordering, the cadence timing math (normal, overlap,
 interrupt, clamping), expectation scoring and the scorecard/exit code, deterministic fillers and
 mumbles, env parsing and token resolution, TTS request shaping (with a mocked `fetch`; no
-network), PCM upsampling/framing, the opusscript buffer fix, fake-runtime runs that deliver and
-withhold chat and voice replies, and CLI dry-run/refusal behaviour:
+network), PCM upsampling/framing, the opusscript buffer fix, reply-to-step association with
+overlapping windows and out-of-order answers, fake-runtime runs that deliver and withhold chat and
+voice replies, and CLI dry-run/refusal behaviour:
 
 ```sh
 npm test --prefix tools/betty-sim
@@ -275,8 +276,13 @@ also linted and format-checked by the repository's `npm run lint` (`eslint .` + 
   own bots. Any other user or bot in `TEXT_CHANNEL_ID` counts as a reply.
 - Expectations and `wait_for_reply_ms` listen to live events only (`messageCreate` and, for
   expectations, voice speaking starts). The tool does not fetch message history, so a reply that
-  happens before a window opens is missed. With several `eventual` windows open, a reply is
-  attributed to the oldest window expecting one.
+  happens before a window opens is missed.
+- A reply is scored against the step that prompted it. When the answer carries Discord's reply
+  reference (`message.reference.messageId`) to the chat line the simulator posted for a step, it
+  settles exactly that step, even with several `eventual` windows open and answers arriving out of
+  order. Without a reference (a voice utterance, or a chat line posted without one) the reply goes
+  to the most recently asked step that expects one. An uncorrelated answer to an older question can
+  therefore be scored against a newer question; a reply reference removes that ambiguity.
 - A voice reply is scored as soon as the speaker starts talking. An acknowledgement ("let me
   check") therefore counts as a reply; the transcript is the place to judge answer quality.
 - The bot needs the Message Content intent for reply detection; voice playback and chat posting

@@ -152,7 +152,9 @@ async function postChat(participant, config, text) {
   if (!channel?.isTextBased?.()) {
     throw new ConfigError(`TEXT_CHANNEL_ID ${config.textChannelId} is not a text channel`);
   }
-  await channel.send(text);
+  const sent = await channel.send(text);
+  // Kept so a platform reply reference to this line can be traced back to the step that asked.
+  return sent?.id;
 }
 
 /** Plays 48 kHz stereo PCM as Opus packets; resolves when the player is idle or the guard expires. */
@@ -263,22 +265,52 @@ function waitForReply(participants, textChannelId, ourIds, timeoutMs, log, signa
 }
 
 /**
- * Reply windows for per-line expectations. One listener per simulated bot feeds a shared queue:
- * an incoming message is attributed to the oldest open window that expects a reply, or, when
- * nobody expects one, to the oldest open "silence" window as a violation. This matters with
- * `eventual` expectations, where several windows are open at once and a late answer may land
- * while later lines are already playing.
+ * Reply windows for per-line expectations. One listener per simulated bot feeds a shared queue.
+ *
+ * A reply belongs to the step that prompted it, so attribution prefers an explicit correlation
+ * over arrival order. When the platform carries one - Discord's reply reference
+ * (`message.reference.messageId`) naming the chat line the simulator posted for that step - the
+ * reply settles exactly that step's window, even while several windows are open and answers come
+ * back out of order. An uncorrelated reply (a voice utterance, or a chat line posted without a
+ * reply reference) goes to the most recently opened window that expects one, because that is the
+ * step that just asked. It used to go to the oldest open window, which let a stale `eventual`
+ * window swallow a later step's answer and fail the line that had just been answered
+ * (hivecommons/hive#21629).
  */
-function createReplyTracker({ participants, textChannelId, ourIds, log, signal }) {
+export function createReplyTracker({ participants, textChannelId, ourIds, log, signal }) {
   const windows = new Set();
   let closed = false;
 
-  /** Attributes one chat message or one voice utterance to the oldest window that wants it. */
-  const attribute = ({ author, content }) => {
-    const open = [...windows].filter((window) => !window.settled);
-    const target =
-      open.filter((window) => window.expectsReply).sort((a, b) => a.openedAt - b.openedAt)[0] ??
-      open.sort((a, b) => a.openedAt - b.openedAt)[0];
+  /** The open window matching `predicate` that was opened last. */
+  const newest = (predicate) => {
+    let best;
+    for (const window of windows) {
+      if (window.settled || !predicate(window)) continue;
+      if (!best || window.openedAt >= best.openedAt) best = window;
+    }
+    return best;
+  };
+
+  /** Attributes one chat message or one voice utterance to the step that prompted it. */
+  const attribute = ({ author, content, referenceId }) => {
+    let target;
+    if (referenceId) {
+      target = newest((window) => window.messageId === referenceId);
+      if (!target) {
+        log.debug(`ignoring ${author}: reply references a line no open window posted`);
+        return;
+      }
+    } else {
+      target = newest((window) => window.expectsReply) ?? newest(() => true);
+      if (target) {
+        const competing = [...windows].filter((w) => !w.settled && w.expectsReply).length;
+        if (competing > 1) {
+          log.debug(
+            `${competing} reply windows are open; attributing to the most recent (step ${target.step})`,
+          );
+        }
+      }
+    }
     if (!target) {
       log.debug(`ignoring ${author}: no expectation is open`);
       return;
@@ -290,31 +322,45 @@ function createReplyTracker({ participants, textChannelId, ourIds, log, signal }
       elapsedMs: Date.now() - target.openedAt,
       author,
       content,
+      step: target.step,
+      correlated: Boolean(referenceId),
     });
   };
 
   const onMessage = (message) => {
     if (message.channelId !== textChannelId) return;
     if (ourIds.has(message.author.id)) return;
-    attribute({ author: message.author.username, content: message.content });
+    attribute({
+      author: message.author.username,
+      content: message.content,
+      referenceId: message.reference?.messageId,
+    });
   };
 
   for (const participant of participants) {
     participant.client.on("messageCreate", onMessage);
   }
 
-  function open(expectation) {
-    return new Promise((resolve) => {
-      const window = {
+  function open(expectation, meta = {}) {
+    let window;
+    const outcome = new Promise((resolve) => {
+      window = {
+        step: meta.index,
+        text: meta.text,
+        /** Discord id of the chat line posted for this step, when it was a chat step. */
+        messageId: undefined,
         openedAt: Date.now(),
         expectsReply: expectation.reply !== "no",
         settled: false,
-        settle(outcome) {
+        attachMessageId(id) {
+          if (!window.settled) window.messageId = id;
+        },
+        settle(result) {
           if (window.settled) return;
           window.settled = true;
           clearTimeout(timer);
           windows.delete(window);
-          resolve(outcome);
+          resolve(result);
         },
       };
       const timer = setTimeout(
@@ -325,6 +371,8 @@ function createReplyTracker({ participants, textChannelId, ourIds, log, signal }
       windows.add(window);
       if (closed) window.settle({ replied: false, aborted: true });
     });
+    outcome.attachMessageId = (id) => window.attachMessageId(id);
+    return outcome;
   }
 
   function close() {
@@ -396,6 +444,17 @@ async function watchVoiceReplies({ config, participants, ourIds, tracker, log })
   }
 }
 
+/** A finished playback handle for a line that went out as a chat message. */
+function chatHandle(messageId) {
+  return {
+    mode: "chat",
+    messageId,
+    durationMs: 0,
+    startedAt: Date.now(),
+    done: Promise.resolve(),
+  };
+}
+
 /**
  * Performs one step and returns a playback handle. Chat lines (and voice lines that fall back to
  * chat) finish before returning. A voice line starts playing and returns immediately with its
@@ -417,13 +476,13 @@ async function performStep({
     await setNickname(participant, speaker.nickname, log);
   }
   if (step.mode === "chat") {
-    await postChat(participant, config, step.text);
-    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
+    const messageId = await postChat(participant, config, step.text);
+    return chatHandle(messageId);
   }
   if (!config.ttsEnabled) {
     log.warn("TTS_TOKEN is unset; posting this voice step to chat instead");
-    await postChat(participant, config, step.text);
-    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
+    const messageId = await postChat(participant, config, step.text);
+    return chatHandle(messageId);
   }
   if (participant.busy) {
     // One utterance at a time per Discord user, even when the scenario tries to overlap them.
@@ -442,8 +501,7 @@ async function performStep({
     });
   } catch (err) {
     log.warn(`speech synthesis failed (${err.message}); posting to chat instead`);
-    await postChat(participant, config, text);
-    return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
+    return chatHandle(await postChat(participant, config, text));
   }
   if (noiseSnrDb !== undefined) {
     // Seeded by step index: the same scenario always plays the same noise bed.
@@ -551,6 +609,7 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
           : undefined;
 
       let pending;
+      let window;
       if (step.expectation) {
         const result = {
           index,
@@ -559,7 +618,10 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
           expectation: step.expectation,
           outcome: undefined,
         };
-        pending = tracker.open(step.expectation).then((outcome) => {
+        // The window carries the step identity so a reply can be traced back to the step that
+        // asked, and so a chat line can bind the message id a reply reference would name.
+        window = tracker.open(step.expectation, { index, text: step.text });
+        pending = window.then((outcome) => {
           result.outcome = outcome;
           return outcome;
         });
@@ -578,6 +640,7 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
         index,
         noiseSnrDb: scenario.noiseSnrDb,
       });
+      if (window && handle.messageId) window.attachMessageId(handle.messageId);
       playback.push(handle.done);
       if (handle.mode === "voice") prev = handle;
       if (replyWait) await replyWait;

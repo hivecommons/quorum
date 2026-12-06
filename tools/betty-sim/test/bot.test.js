@@ -71,9 +71,20 @@ class FakeClient extends EventEmitter {
     super();
     this.user = { id };
     this.destroyed = false;
+    /** Chat lines this client posted, with the Discord id a reply reference would name. */
+    this.sent = [];
     this.channels = {
       fetch: async (id) =>
-        id === TEXT_CHANNEL ? { isTextBased: () => true, send: async () => ({}) } : null,
+        id === TEXT_CHANNEL
+          ? {
+              isTextBased: () => true,
+              send: async (text) => {
+                const message = { id: `msg-${this.sent.length + 1}`, text };
+                this.sent.push(message);
+                return message;
+              },
+            }
+          : null,
     };
     this.guilds = {
       fetch: async () => ({
@@ -368,6 +379,78 @@ test("a spoken reply from a non-sim bot passes an expectation", async () => {
   }
   assert.equal(summary.passed, 1);
   assert.match(summary.lines[0].detail, /reply after/);
+});
+
+/**
+ * Reproduces hivecommons/hive#21629: two `eventual` steps are posted back to back and one reply
+ * comes back referencing the second step's line. The oldest-window queue scored it against the
+ * first line, which then passed while the line that had just been answered failed.
+ */
+test("a reply is scored against the step whose message it references", async (t) => {
+  // The reply windows use unref'd timers; keep the test runner's event loop alive while awaiting.
+  const hold = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(hold));
+  const runtime = fakeRuntime();
+  const sc = parseScenario({
+    name: "shared-queue",
+    speakers: [{ name: "Dana", voice: "af_heart" }],
+    steps: [
+      {
+        speaker: "Dana",
+        mode: "chat",
+        text: "Betty, what's the latest build on main?",
+        expectation: { reply: "eventual", by_s: 1.5 },
+      },
+      {
+        speaker: "Dana",
+        mode: "chat",
+        text: "Betty, can you recap the timeline?",
+        expectation: { reply: "eventual", by_s: 1.5 },
+      },
+    ],
+  });
+  let timer;
+  const answerSecond = () => {
+    const posted = runtime.clients.flatMap((client) => client.sent);
+    if (posted.length < 2) {
+      timer = setTimeout(answerSecond, 10);
+      return;
+    }
+    // Both windows are open; the answer references the second step's chat line.
+    for (const client of runtime.clients) {
+      client.emit("messageCreate", {
+        channelId: TEXT_CHANNEL,
+        author: { id: "900001", username: "Hive Meeting Attendee" },
+        content: "The timeline was: 502s, rollback, recovery.",
+        reference: { messageId: posted[1].id },
+      });
+    }
+  };
+  timer = setTimeout(answerSecond, 10);
+  let summary;
+  try {
+    summary = await runScenario({
+      config: {
+        guildId: GUILD,
+        voiceChannelId: VOICE_CHANNEL,
+        textChannelId: TEXT_CHANNEL,
+        fallbackToken: undefined,
+        ttsEnabled: false,
+      },
+      scenario: sc,
+      env: { DISCORD_TOKEN: "shared" },
+      log: silent,
+      signal: new AbortController().signal,
+      runtime,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  assert.equal(summary.scored, 2);
+  assert.equal(summary.lines[0].pass, false, "the build-status line was not answered");
+  assert.match(summary.lines[0].detail, /no reply within 1.5 s/);
+  assert.equal(summary.lines[1].pass, true, "the recap line is the one that was answered");
+  assert.match(summary.lines[1].detail, /reply after/);
 });
 
 test("a shared token keeps its one connection and one player", async () => {
