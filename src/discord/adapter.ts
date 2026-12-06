@@ -91,14 +91,15 @@ interface Live {
   /** Clips in `say` order; each resolves to 48 kHz stereo PCM, or undefined if synthesis failed. */
   clips: QueuedClip[];
   playing: boolean;
-  /** Bumped by barge-in; a playback loop of an older generation does not play its next clip. */
+  /**
+   * Bumped by barge-in (cutSpeech): a line said under an older value was cancelled, and a
+   * playback loop of an older generation does not play its next clip.
+   */
   speechGen: number;
   /** Last line number a `say` took; the clips of one line share it. */
   lineSeq: number;
   /** The line whose clip the drain took off the queue (waiting for it or playing it). */
   currentLine: number | undefined;
-  /** Bumped by each barge-in (cutSpeech); a line said under an older value was cancelled. */
-  speechGeneration: number;
   /** The listening tone is playing now; a `say` cuts it and a second tone is dropped. */
   toning: boolean;
   /** Settles when the queued speech has all played; undefined before the first clip. */
@@ -144,6 +145,9 @@ export interface DiscordAdapterOptions {
 }
 
 class DisallowedIntentsError extends Error {}
+
+/** Thrown inside a line's synthesis chain when a barge-in dropped the line; not a failure. */
+class SpeechCancelled extends Error {}
 
 /** Whether a login failure means Discord refused the privileged MessageContent intent. */
 export function isDisallowedIntents(err: unknown): boolean {
@@ -438,7 +442,6 @@ export class DiscordAdapter implements PlatformAdapter {
       speechGen: 0,
       lineSeq: 0,
       currentLine: undefined,
-      speechGeneration: 0,
       toning: false,
       stt: new Map(),
       rejoined: false,
@@ -994,7 +997,7 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     const voice = meeting.voiceId ?? this.opts.config.ttsVoice;
     const startedAt = this.now();
-    const generation = live.speechGeneration;
+    const generation = live.speechGen;
     live.lineSeq += 1;
     const line = live.lineSeq;
     const sentences = splitSentences(text);
@@ -1008,9 +1011,9 @@ export class DiscordAdapter implements PlatformAdapter {
         if (failed) {
           throw new QuorumError("upstream_error", "an earlier sentence of the line failed");
         }
-        if (live.speechGeneration !== generation) {
+        if (live.speechGen !== generation) {
           // A barge-in dropped the line: the rest of it is never synthesized.
-          throw new QuorumError("upstream_error", "the line was cancelled");
+          throw new SpeechCancelled();
         }
         return synth.clip(sentence, voice).pcm.then(upsampleToStereo48k);
       });
@@ -1019,7 +1022,7 @@ export class DiscordAdapter implements PlatformAdapter {
           lengths[i] = pcm.length;
         },
         (err: unknown) => {
-          if (live.speechGeneration !== generation) {
+          if (err instanceof SpeechCancelled || live.speechGen !== generation) {
             // Cancelled by a barge-in, not a synthesis failure: nothing to log.
             return;
           }
@@ -1050,13 +1053,13 @@ export class DiscordAdapter implements PlatformAdapter {
       await clips[0];
     } catch (err) {
       failed = true;
-      if (live.speechGeneration !== generation) {
+      if (live.speechGen !== generation) {
         return { cancelled: true };
       }
       throw err;
     }
     const firstAudioMs = this.now() - startedAt;
-    if (live.speechGeneration !== generation) {
+    if (live.speechGen !== generation) {
       // A barge-in stopped or dropped the line while its first sentence was being prepared.
       return { firstAudioMs, cancelled: true };
     }
@@ -1119,7 +1122,6 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     live.speechGen += 1;
     // Lines said before this point (queued or waiting on synthesis) settle as cancelled.
-    live.speechGeneration += 1;
     live.currentLine = undefined;
     live.clips.length = 0;
     live.playing = false;

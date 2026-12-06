@@ -196,7 +196,7 @@ interface Live {
   /** The clip the companion is to fetch or play (one at a time). */
   speech: PendingSpeech | undefined;
   /** The clip to stop on the next outbox fetch (QUORUM_BARGE_IN), delivered once. */
-  cancelSpeech: number | undefined;
+  cancelClipId: number | undefined;
   /** say calls run one after another so lines never play over each other. */
   sayChain: Promise<unknown>;
   /** say calls not settled yet: the clip in progress and those queued behind it. */
@@ -271,7 +271,7 @@ export class CompanionAdapter implements PlatformAdapter {
       speechAllowed: args.speechAllowed === true,
       speechSeq: 0,
       speech: undefined,
-      cancelSpeech: undefined,
+      cancelClipId: undefined,
       sayChain: Promise.resolve(),
       saysInFlight: 0,
       sayGeneration: 0,
@@ -342,7 +342,7 @@ export class CompanionAdapter implements PlatformAdapter {
       return;
     }
     state.bargedClipId = speech.clip.id;
-    live.cancelSpeech = speech.clip.id;
+    live.cancelClipId = speech.clip.id;
     this.opts.log.info("companion: barge-in, stopping the line in progress", {
       clip: speech.clip.id,
       speech_ms: open.speechMs,
@@ -547,9 +547,9 @@ export class CompanionAdapter implements PlatformAdapter {
     }
     // A cancelled clip is delivered once, like the tone: the companion stops it if it is playing
     // and ignores the field if it never fetched the clip.
-    if (live.cancelSpeech !== undefined) {
-      out.cancel_speech = live.cancelSpeech;
-      live.cancelSpeech = undefined;
+    if (live.cancelClipId !== undefined) {
+      out.cancel_speech = live.cancelClipId;
+      live.cancelClipId = undefined;
     }
     return out;
   }
@@ -593,7 +593,7 @@ export class CompanionAdapter implements PlatformAdapter {
     const speech = live.speech;
     if (speech) {
       if (speech.fetched) {
-        live.cancelSpeech = speech.clip.id;
+        live.cancelClipId = speech.clip.id;
       }
       speech.settle("cancelled");
     }
