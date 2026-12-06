@@ -1,4 +1,4 @@
 # Pinned for reproducibility. Python 3.12 (no onnxruntime wheel for 3.13+ yet).
 numpy==2.5.5
 onnxruntime==1.32.0
-transformers==5.25.0
+transformers==5.25.1
