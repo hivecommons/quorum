@@ -125,7 +125,7 @@ echo "==> web search for hive Betty (SearXNG)"
 k apply -f "$HERE/searxng.yaml"
 k rollout status deploy/searxng --timeout="$ROLLOUT_TIMEOUT"
 
-echo "==> gateway ingress and the retention sweeper"
+echo "==> public endpoint ingresses and the retention sweeper"
 kubectl --context "$CTX" apply -f "$HERE/ingress.yaml"
 kubectl --context "$CTX" apply -f "$HERE/retention.yaml"
 

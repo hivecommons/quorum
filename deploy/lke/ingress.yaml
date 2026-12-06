@@ -1,10 +1,26 @@
-# The one public surface of the central meetings service: the gateway, on
-# https://meetings-gw.hivecommons.dev. This is what every hive spoke's quorum points at
-# (QUORUM_VEXA_URL), from any cluster; the tenant API key is the boundary. Everything else in
-# the namespace stays ClusterIP. The certificate is issued by cert-manager (ClusterIssuer
-# `letsencrypt`, HTTP-01 through this same ingress) into Secret meetings-gw-tls, which the
-# smoke test created and verified on 2026-12-02; the gateway NetworkPolicy (policy.yaml)
-# admits the ingress-nginx namespace on port 8000.
+# The public endpoints of the central meetings service. Every hive spoke's quorum points at all
+# three, from any cluster, and each backing Service checks its own credential:
+#
+#   meetings-gw   https://meetings-gw.hivecommons.dev   -> Service vexa-gateway:8000
+#                 QUORUM_VEXA_URL. Tenant API key (Secret vexa-tenant-<name>) is the boundary.
+#   meetings-stt  https://stt-gw.hivecommons.dev        -> Service vexa-transcription:8000
+#                 QUORUM_TRANSCRIBE_URL (Discord and companion audio). TRANSCRIPTION_SERVICE_TOKEN
+#                 from Secret vexa-admin.
+#   meetings-tts  https://tts-gw.hivecommons.dev        -> Service vexa-tts:8880
+#                 QUORUM_TTS_URL (Kokoro speech). TTS_API_TOKEN from Secret vexa-tts.
+#
+# The stt and tts Ingresses reproduce what has been live in `meetings` since 2026-12-02 and was
+# applied then from a manifest that was never committed; without them a rebuild from this
+# directory would leave the endpoints gone and spokes without transcription or speech.
+#
+# Certificates are issued by cert-manager (ClusterIssuer `letsencrypt`, HTTP-01 through these
+# same ingresses) into Secrets meetings-gw-tls, meetings-stt-tls and meetings-tts-tls. The gateway
+# NetworkPolicy (policy.yaml) admits the ingress-nginx namespace on port 8000; the transcription
+# and TTS Services have no NetworkPolicy because the namespace has no default-deny, so
+# ingress-nginx reaches them directly. If a default-deny is ever added, each needs an ingress
+# rule from the ingress-nginx namespace.
+#
+# Services below are ClusterIP; this file is the only public exposure this directory creates.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -31,3 +47,63 @@ spec:
                 name: vexa-gateway
                 port:
                   number: 8000
+---
+# Realtime transcription endpoint. The service checks X-API-Key against its API_TOKEN, which is
+# TRANSCRIPTION_SERVICE_TOKEN from Secret vexa-admin (see transcription.yaml). Quorum sends it
+# from the file named by QUORUM_TRANSCRIBE_TOKEN_FILE.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: meetings-stt
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription
+    app.kubernetes.io/part-of: quorum
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [stt-gw.hivecommons.dev]
+      secretName: meetings-stt-tls
+  rules:
+    - host: stt-gw.hivecommons.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vexa-transcription
+                port:
+                  number: 8000
+---
+# Speech endpoint. Kokoro-FastAPI checks X-API-Key against API_KEYS, the same value as
+# TTS_API_TOKEN in Secret vexa-tts (see tts.yaml). Quorum sends it from the file named by
+# QUORUM_TTS_TOKEN_FILE; meeting-api hands the same token to voice bots.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: meetings-tts
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-tts
+    app.kubernetes.io/part-of: quorum
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [tts-gw.hivecommons.dev]
+      secretName: meetings-tts-tls
+  rules:
+    - host: tts-gw.hivecommons.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vexa-tts
+                port:
+                  number: 8880
