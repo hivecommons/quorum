@@ -19,7 +19,7 @@ import {
   type VexaMeeting,
 } from "./client.js";
 import type { VexaFrame, VexaStream } from "./stream.js";
-import { sleep } from "../sleep.js";
+import { sleep, waitUpTo } from "../sleep.js";
 
 /**
  * Google Meet, Teams and Zoom through Vexa. Joins with `POST /bots`, follows the meeting on the
@@ -252,14 +252,7 @@ export class VexaAdapter implements PlatformAdapter {
     if (pending.length === 0) {
       return;
     }
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      Promise.all(pending),
-      new Promise<void>((r) => {
-        timer = setTimeout(r, waitMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    await waitUpTo(Promise.all(pending), waitMs);
   }
 
   async leave(meeting: Meeting): Promise<void> {

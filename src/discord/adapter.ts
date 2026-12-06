@@ -4,6 +4,7 @@ import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Metrics } from "../metrics.js";
 import { Meeting, type Person, type Registry } from "../meeting.js";
+import { waitUpTo } from "../sleep.js";
 import { Readable } from "node:stream";
 import {
   encodeWav,
@@ -882,14 +883,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const live = this.live.get(meeting.id);
     const waitMs = this.opts.config.leaveDrainTimeoutMs;
     if (live?.drained && waitMs > 0) {
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([
-        live.drained,
-        new Promise<void>((r) => {
-          timer = setTimeout(r, waitMs);
-        }),
-      ]);
-      clearTimeout(timer);
+      await waitUpTo(live.drained, waitMs);
       // The meeting may have ended while this waited (/hive leave, a delete, a lost connection):
       // its state and reason stand.
       if (meeting.terminal) {
