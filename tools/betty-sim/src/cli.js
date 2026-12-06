@@ -70,6 +70,9 @@ export function formatPlan({ config, scenario, env }) {
     lines.push(`  ${speaker.name} (nick ${speaker.nickname}) via ${speaker.tokenSource}`);
   }
   if (scenario.strict) lines.push("strict: yes (a failed expectation exits nonzero)");
+  if (scenario.noiseSnrDb !== undefined) {
+    lines.push(`noise bed: white noise at ${scenario.noiseSnrDb} dB SNR on every voice line`);
+  }
   lines.push("steps:");
   scenario.steps.forEach((step, i) => {
     const flags = [];

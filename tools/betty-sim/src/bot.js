@@ -4,6 +4,7 @@ import {
   OPUS_FRAME_MS,
   OPUS_FRAME_SAMPLES,
   PLAYBACK_BYTES_PER_S,
+  mixWhiteNoise,
   pcmFrames,
   upsampleToStereo48k,
 } from "./audio.js";
@@ -402,7 +403,16 @@ async function watchVoiceReplies({ config, participants, ourIds, tracker, log })
  * two clips in flight: Discord allows one outgoing stream per connection, so a step for a speaker
  * whose previous line is still playing waits for it first.
  */
-async function performStep({ runtime, config, participant, speaker, step, log, index }) {
+async function performStep({
+  runtime,
+  config,
+  participant,
+  speaker,
+  step,
+  log,
+  index,
+  noiseSnrDb,
+}) {
   if (participant.group.speakers.length > 1) {
     await setNickname(participant, speaker.nickname, log);
   }
@@ -434,6 +444,11 @@ async function performStep({ runtime, config, participant, speaker, step, log, i
     log.warn(`speech synthesis failed (${err.message}); posting to chat instead`);
     await postChat(participant, config, text);
     return { mode: "chat", durationMs: 0, startedAt: Date.now(), done: Promise.resolve() };
+  }
+  if (noiseSnrDb !== undefined) {
+    // Seeded by step index: the same scenario always plays the same noise bed.
+    pcm = mixWhiteNoise(pcm, noiseSnrDb, index + 1);
+    log.debug(`mixed a white-noise bed at ${noiseSnrDb} dB SNR`);
   }
   const stereo = upsampleToStereo48k(pcm);
   const durationMs = pcmDurationMs(stereo.length, PLAYBACK_BYTES_PER_S);
@@ -561,6 +576,7 @@ export async function runScenario({ config, scenario, env, log, signal, runtime:
         step,
         log,
         index,
+        noiseSnrDb: scenario.noiseSnrDb,
       });
       playback.push(handle.done);
       if (handle.mode === "voice") prev = handle;

@@ -32,6 +32,27 @@ test("parses a minimal scenario with defaults", () => {
   assert.equal(scenario.strict, false);
 });
 
+test("parses the noise bed SNR and rejects out-of-range values", () => {
+  assert.equal(parseScenario(MINIMAL).noiseSnrDb, undefined);
+  assert.equal(parseScenario({ ...MINIMAL, noise_snr_db: 8 }).noiseSnrDb, 8);
+  assert.equal(parseScenario({ ...MINIMAL, noise_snr_db: -2.5 }).noiseSnrDb, -2.5);
+  for (const bad of ["8", -11, 61, Number.NaN, null]) {
+    assert.throws(
+      () => parseScenario({ ...MINIMAL, noise_snr_db: bad }),
+      /noise_snr_db: must be a number of dB from -10 to 60/,
+    );
+  }
+});
+
+test("the noisy-room scenario carries the 8 dB fixture and scored voice lines", () => {
+  const path = fileURLToPath(new URL("../scenarios/noisy-room.json", import.meta.url));
+  const scenario = parseScenarioText(readFileSync(path, "utf8"), "noisy-room.json");
+  assert.equal(scenario.noiseSnrDb, 8);
+  assert.equal(scenario.strict, true);
+  const scored = scenario.steps.filter((step) => step.mode === "voice" && step.expectation);
+  assert.ok(scored.length >= 2);
+});
+
 test("parses cadence, prosody and expectation fields", () => {
   const scenario = parseScenario({
     name: "cadence",

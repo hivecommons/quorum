@@ -57,3 +57,54 @@ export function pcmFrames(pcm) {
   }
   return frames;
 }
+
+const INT16_MAX = 32_767;
+const INT16_MIN = -32_768;
+
+/** Deterministic 32-bit PRNG (mulberry32) so a noisy run is reproducible from its seed. */
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/** Root-mean-square of mono s16le PCM; 0 for an empty or silent clip. */
+export function pcmRms(pcm) {
+  const samples = Math.floor(pcm.length / BYTES_PER_SAMPLE);
+  if (samples === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples; i++) {
+    const v = pcm.readInt16LE(i * BYTES_PER_SAMPLE);
+    sum += v * v;
+  }
+  return Math.sqrt(sum / samples);
+}
+
+/**
+ * Mixes a white-noise bed into mono s16le PCM at `snrDb` relative to the clip's RMS, the noisy-room
+ * fixture the RNNoise receive path is measured against (hivecommons/hive#21487). Noise is uniform,
+ * scaled so its RMS is `rms(clip) / 10^(snrDb / 20)`, and drawn from a seeded PRNG, so the same
+ * clip, SNR and seed always give the same audio. A silent clip is returned unchanged. Sums are
+ * clamped to the s16 range.
+ */
+export function mixWhiteNoise(pcm, snrDb, seed = 1) {
+  const signalRms = pcmRms(pcm);
+  const samples = Math.floor(pcm.length / BYTES_PER_SAMPLE);
+  const out = Buffer.alloc(samples * BYTES_PER_SAMPLE);
+  pcm.copy(out, 0, 0, out.length);
+  if (signalRms === 0) return out;
+  // A uniform draw on [-a, a] has RMS a / sqrt(3).
+  const amplitude = (signalRms / 10 ** (snrDb / 20)) * Math.sqrt(3);
+  const next = mulberry32(seed);
+  for (let i = 0; i < samples; i++) {
+    const at = i * BYTES_PER_SAMPLE;
+    const noisy = out.readInt16LE(at) + Math.round((next() * 2 - 1) * amplitude);
+    out.writeInt16LE(Math.max(INT16_MIN, Math.min(INT16_MAX, noisy)), at);
+  }
+  return out;
+}

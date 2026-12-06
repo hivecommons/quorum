@@ -101,6 +101,10 @@ An ordered JSON list. Steps run top to bottom; order is file order, never reorde
 
 Top-level `strict` (default `false`) makes a failed expectation exit nonzero.
 
+Top-level `noise_snr_db` (optional, -10 to 60) mixes a white-noise bed into every voice line at
+that signal-to-noise ratio, measured against the line's own RMS, before it is sent to Discord.
+The noise is seeded by step index, so a run is reproducible.
+
 Speaker fields: `name` (required), `nickname` (defaults to `name`, max 32 chars, used when one
 token drives several speakers), `voice` (defaults to `af_heart`).
 
@@ -155,6 +159,15 @@ Bundled examples: [`one-person.json`](scenarios/one-person.json) (greeting, ques
 fill, chat line, bye), [`two-person.json`](scenarios/two-person.json) (join mid-conversation,
 other-addressed line, name-addressed question), and [`three-person.json`](scenarios/three-person.json)
 (interjections, room question, name-addressed follow-up).
+
+### Noisy-room battery
+
+[`noisy-room.json`](scenarios/noisy-room.json) is the 8 dB SNR fixture from
+hivecommons/hive#21487: one speaker asks Betty two questions with a white-noise bed at
+`noise_snr_db: 8` under every line, and the scenario is strict. Run it twice against the same
+quorum build, once with the default `QUORUM_NOISE_SUPPRESSION=rnnoise` and once with `gate`, and
+compare the scorecards and quorum's per-speaker noise counters. RNNoise should keep the words; the
+gate alone is the baseline it is measured against.
 
 ### Realistic conference-call pack
 

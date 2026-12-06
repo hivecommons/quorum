@@ -1,0 +1,29 @@
+{
+  "name": "noisy-room",
+  "description": "One person asks Betty two questions with a white-noise bed at 8 dB SNR mixed into every line, the fixture from hivecommons/hive#21487. Run once with quorum's default QUORUM_NOISE_SUPPRESSION=rnnoise and once with gate to compare.",
+  "strict": true,
+  "noise_snr_db": 8,
+  "speakers": [{ "name": "Dana", "nickname": "Dana (sim)", "voice": "af_heart" }],
+  "steps": [
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Hi Betty, can you hear me over this fan?",
+      "delay_ms": 500,
+      "expectation": { "reply": "yes", "by_s": 45 }
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Betty, what is the weather going to be like tomorrow in Raleigh?",
+      "delay_ms": 700,
+      "expectation": { "reply": "yes", "by_s": 60 }
+    },
+    {
+      "speaker": "Dana",
+      "mode": "voice",
+      "text": "Great, thanks Betty. That's all.",
+      "delay_ms": 700
+    }
+  ]
+}

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 
 export const MODES = new Set(["voice", "chat"]);
 export const EXPECT_REPLIES = new Set(["yes", "no", "eventual"]);
-const TOP_KEYS = new Set(["name", "description", "strict", "speakers", "steps"]);
+const TOP_KEYS = new Set(["name", "description", "strict", "noise_snr_db", "speakers", "steps"]);
 const SPEAKER_KEYS = new Set(["name", "nickname", "voice"]);
 const STEP_KEYS = new Set([
   "speaker",
@@ -70,6 +70,23 @@ function boolean(value, where, fallback) {
 function positiveNumber(value, where) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     fail(where, "must be a positive number of seconds");
+  }
+  return value;
+}
+
+/** SNR bounds for the noise bed: below -10 dB is mostly noise, above 60 dB is inaudible. */
+const MIN_SNR_DB = -10;
+const MAX_SNR_DB = 60;
+
+function snrDb(value, where) {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < MIN_SNR_DB ||
+    value > MAX_SNR_DB
+  ) {
+    fail(where, `must be a number of dB from ${MIN_SNR_DB} to ${MAX_SNR_DB}`);
   }
   return value;
 }
@@ -155,6 +172,7 @@ export function parseScenario(raw) {
     name,
     description: raw.description,
     strict: boolean(raw.strict, "strict", false),
+    noiseSnrDb: snrDb(raw.noise_snr_db, "noise_snr_db"),
     speakers,
     steps,
   };

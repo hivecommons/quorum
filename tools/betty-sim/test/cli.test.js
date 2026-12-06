@@ -88,6 +88,19 @@ test("the plan names token sources but never token values", () => {
   assert.doesNotMatch(plan, /fake-tts-key/);
 });
 
+test("the plan names the noise bed only when the scenario sets one", () => {
+  const config = { guildId: "1", voiceChannelId: "2", textChannelId: "3", ttsEnabled: false };
+  const env = { DISCORD_TOKEN: FAKE_TOKEN };
+  const quiet = formatPlan({ config, scenario: parseScenario(SCENARIO), env });
+  assert.doesNotMatch(quiet, /noise bed/);
+  const noisy = formatPlan({
+    config,
+    scenario: parseScenario({ ...SCENARIO, noise_snr_db: 8 }),
+    env,
+  });
+  assert.match(noisy, /noise bed: white noise at 8 dB SNR/);
+});
+
 test("--dry-run validates and prints the plan without connecting", async () => {
   const { envPath, scenarioPath } = tempFiles();
   const { code, output } = await capture(() =>
