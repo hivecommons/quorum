@@ -46,7 +46,7 @@
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "discord.js": "^14.28.1",
     "opusscript": "^0.1.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "overrides": {
     "opusscript": "$opusscript"
