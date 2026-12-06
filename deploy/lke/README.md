@@ -36,6 +36,42 @@ anything still older than 7 days through the same gateway route, as defense in d
 Raw audio is never recorded (`capture_signal` off fleet-wide), so there is no recording
 store to age: what transfers to the hive is the transcript.
 
+### Pinning and verifying the sweeper
+
+The sweeper runs `python:3.12-alpine` pinned by digest. Docker Hub only answers a digest
+that belongs to the manifest list it holds: a digest copied from another tag (the
+`python:3.12-slim` digest in `smoke.sh` differs by one character) or mistyped by a
+character returns `MANIFEST_UNKNOWN`. The Job then cannot pull its image, retries until
+`activeDeadlineSeconds`, and ends `Failed` with reason `DeadlineExceeded` without listing
+or deleting anything, so the 7-day promise silently stops being enforced. The schedule
+keeps firing, so a failed run looks like activity in `get jobs` unless the status is read.
+
+Two tests guard the pin without network access:
+
+- `test/deploy-retention-pin.test.ts` asserts `retention.yaml` carries the verified digest.
+- `test/deploy-pins.test.ts` applies the Vexa-image pin gate to `deploy/lke` as well as
+  `deploy/hive-oke`.
+
+To bump the image, resolve the digest for the `3.12-alpine` manifest list on Docker Hub
+(`GET /v2/library/python/manifests/3.12-alpine` with
+`Accept: application/vnd.oci.image.index.v1+json`), confirm the registry returns that
+digest for the tag, then change `retention.yaml` and the digest constant in
+`test/deploy-retention-pin.test.ts` in the same commit.
+
+A merged manifest change does not update the running cluster by itself: `install.sh`
+applies `retention.yaml`, so re-run it (or `kubectl apply -f deploy/lke/retention.yaml`)
+after the change. Verify the live CronJob with cluster access:
+
+```bash
+kubectl --context hive-ci -n meetings get cronjob meetings-retention
+kubectl --context hive-ci -n meetings get jobs -l app.kubernetes.io/name=meetings-retention
+kubectl --context hive-ci -n meetings logs job/meetings-retention-<suffix>
+```
+
+A healthy run ends with `retention sweep: N deleted, M within 7 days` and the Job reaches
+`Complete`. A Job that ends `Failed` with reason `DeadlineExceeded` and no container logs
+is almost always an unpullable image: re-check the pin before increasing the deadline.
+
 ## Install / upgrade
 
 ```bash
