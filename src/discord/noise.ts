@@ -1,4 +1,7 @@
+import { frameRms } from "../audio.js";
 import type { Logger } from "../log.js";
+
+export { frameRms };
 
 /**
  * Noise handling for Discord voice receive, before any audio reaches Whisper.
@@ -78,19 +81,6 @@ export interface NoiseOptions {
   highpassHz: number;
   /** Effective threshold is at least `floor * floorRatio`; 0 disables the adaptive floor. */
   floorRatio: number;
-}
-
-/** Root mean square of one frame on the int16 scale. */
-export function frameRms(samples: Int16Array): number {
-  if (samples.length === 0) {
-    return 0;
-  }
-  let sum = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const v = samples[i] ?? 0;
-    sum += v * v;
-  }
-  return Math.sqrt(sum / samples.length);
 }
 
 /**

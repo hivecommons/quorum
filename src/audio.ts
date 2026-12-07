@@ -134,8 +134,8 @@ const TRIM_FRAME_MS = 20;
 /** Audio kept on each side of the speech the trim finds, so word onsets and tails survive. */
 export const TRIM_PAD_MS = 200;
 
-/** Root mean square of one frame on the int16 scale. */
-function frameRms(samples: Int16Array, from: number, to: number): number {
+/** Root mean square of `samples[from, to)` (the whole array by default) on the int16 scale. */
+export function frameRms(samples: Int16Array, from = 0, to = samples.length): number {
   let sum = 0;
   for (let i = from; i < to; i++) {
     const v = samples[i] ?? 0;
