@@ -88,4 +88,4 @@ jobs:
 
           Discord voice also needs @snazzah/davey installed next to quorum.mjs; see the README."
           gh release create "${TAG}" dist/quorum.mjs dist/quorum.mjs.sha256 \
-            --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --notes "${notes}" --verify-tag
+            --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --notes "${notes}" --generate-notes --verify-tag
