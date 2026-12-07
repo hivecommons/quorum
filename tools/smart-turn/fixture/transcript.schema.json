@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Smart-turn fixture transcript (JSONL)",
+  "description": "One JSON object per line; each line validates against this schema. Times are seconds (float) into the case WAV named by 'case_file'. One utterance is one complete spoken turn; a mid-sentence pause stays inside the utterance.",
+  "type": "object",
+  "required": ["utterance", "case_file", "speaker", "text", "start", "end", "addressed"],
+  "properties": {
+    "utterance": {
+      "type": "string",
+      "pattern": "^u[0-9]{3}$",
+      "description": "Utterance id, unique across the whole recording, e.g. u001."
+    },
+    "case_file": {
+      "type": "string",
+      "pattern": "^case-[0-9]+-[a-z-]+\\.wav$"
+    },
+    "speaker": {
+      "type": "string",
+      "pattern": "^[A-Z]$",
+      "description": "Speaker alias."
+    },
+    "text": {
+      "type": "string",
+      "description": "Hand-corrected transcript of the utterance."
+    },
+    "start": { "type": "number", "minimum": 0 },
+    "end": { "type": "number", "minimum": 0 },
+    "addressed": {
+      "type": "boolean",
+      "description": "True when the utterance addresses Betty (contains the wake word)."
+    }
+  }
+}
