@@ -47,7 +47,9 @@ Tests (the model shape test needs `SMART_TURN_MODEL`):
 SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python -m unittest discover -s test -v
 ```
 
-Score a fixture of `phrase-*.raw` files (mono 16 kHz s16le, one complete utterance each):
+Score a fixture of `phrase-*.raw` files (mono 16 kHz s16le, one complete utterance each). To
+build one from a consented recording, follow [fixture/README.md](fixture/README.md), which covers
+the recording session and `fixture/prepare.sh`:
 
 ```
 SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python score.py /path/to/fixture --json c1.json
@@ -103,7 +105,8 @@ Next, in order:
 
 1. Score this sidecar on the RFC Q4 fixture (consented community recordings plus a consented
    laptop-speaker and overlap session, identities scrubbed) and a live `persona_timings` run. The
-   harness is built for that; only the data is missing.
+   harness is built for that; only the data is missing. [fixture/README.md](fixture/README.md) is
+   the recording guide and turns the recording into the fixture.
 2. If it clears the bar, add quorum's additive `POST /companion/turn` contract route (channel,
    seq, complete) and wire it at `QUORUM_COMPANION_EARLY_MS`, behind a flag.
 3. Barge-in as a separate `quorum.contract/v1.x` PR: settle the pending `say` with `cancelled`

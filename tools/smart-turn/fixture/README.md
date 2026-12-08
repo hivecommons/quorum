@@ -22,6 +22,10 @@ consents, in their own voice at the top of the first recording or by signing
 > CC BY 4.0 as a test fixture for the Hive Betty project, and I agree that
 > my name is removed from the fixture."
 
+`prepare.sh` refuses to run without `CONSENT.md`, so write it either way; for
+consent given in a speaker's own voice, it records which recording holds the
+statement.
+
 Use aliases A/B everywhere in the manifest and transcript. Do not say real
 surnames in the audio.
 
