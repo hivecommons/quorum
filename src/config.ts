@@ -72,6 +72,7 @@ export const DEFAULTS = {
   companionConnectedMs: 5000,
   companionToneTtlMs: 4000,
   bargeIn: false,
+  companionTextSegments: false,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -172,6 +173,14 @@ export interface Config {
    * energy-only segmenter still false-triggers on echo and noise.
    */
   bargeIn: boolean;
+  /**
+   * Accept text segments from a companion that transcribes on the person's own computer
+   * (QUORUM_COMPANION_TEXT_SEGMENTS; default false, spike B on hivecommons/hive#21410): the
+   * companion POSTs transcribed utterances to /companion/segments instead of PCM to
+   * /companion/audio, so a companion meeting needs no QUORUM_TRANSCRIBE_URL. Off by default:
+   * the route answers 404, exactly as before, and audio chunks remain the only input.
+   */
+  companionTextSegments: boolean;
   logLevel: string | undefined;
 }
 
@@ -432,6 +441,7 @@ export function loadConfig(env: Env = process.env): Config {
       DEFAULTS.companionToneTtlMs,
     ),
     bargeIn: bool(env, "QUORUM_BARGE_IN"),
+    companionTextSegments: bool(env, "QUORUM_COMPANION_TEXT_SEGMENTS"),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

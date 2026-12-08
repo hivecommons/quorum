@@ -31,6 +31,12 @@ import {
  * Each channel is segmented at silences (segmenter.ts) and every utterance is transcribed by the
  * shared Whisper service, one at a time per meeting so segments keep their spoken order.
  *
+ * Text segments (QUORUM_COMPANION_TEXT_SEGMENTS, off by default, spike B on
+ * hivecommons/hive#21410): a companion that transcribes on the person's own computer POSTs the
+ * transcribed utterances (with their times) to /companion/segments instead of PCM, and quorum
+ * turns each into the same `segment` event with the same speaker attribution, without needing
+ * QUORUM_TRANSCRIBE_URL. The audio routes are untouched; the flag only adds the input.
+ *
  * Early transcription: the end of an utterance is only known once QUORUM_COMPANION_SILENCE_MS of
  * silence followed it, and the companion sends audio in chunks (one second in the desktop app), so
  * waiting for that before asking Whisper costs up to a whole chunk plus the transcription time.
@@ -117,6 +123,43 @@ export interface CompanionOutbox {
 /** What the companion reports about a spoken clip (POST /companion/speech). */
 export type SpeechStatus = "played" | "failed";
 
+/** The longest text a companion segment may carry (a 20 s utterance is a few hundred). */
+export const COMPANION_SEGMENT_MAX_CHARS = 2000;
+
+/** One transcribed utterance (POST /companion/segments), times in ms on the channel's clock. */
+export interface TextSegmentInput {
+  start_ms: number;
+  end_ms: number;
+  /** Where the last speech ended, when the companion reports it (optional, for timing). */
+  speech_end_ms?: number;
+  text: string;
+}
+
+/** Whether a body parses as a text segment an utterance could have produced. */
+export function parseTextSegment(body: unknown): TextSegmentInput | undefined {
+  if (typeof body !== "object" || body === null) {
+    return undefined;
+  }
+  const b = body as Record<string, unknown>;
+  const { start_ms, end_ms, speech_end_ms, text } = b;
+  if (
+    typeof start_ms !== "number" ||
+    !Number.isFinite(start_ms) ||
+    start_ms < 0 ||
+    typeof end_ms !== "number" ||
+    !Number.isFinite(end_ms) ||
+    end_ms < start_ms ||
+    (speech_end_ms !== undefined &&
+      (typeof speech_end_ms !== "number" || !Number.isFinite(speech_end_ms) || speech_end_ms < 0))
+  ) {
+    return undefined;
+  }
+  if (typeof text !== "string" || text.length === 0 || text.length > COMPANION_SEGMENT_MAX_CHARS) {
+    return undefined;
+  }
+  return { start_ms, end_ms, ...(speech_end_ms !== undefined ? { speech_end_ms } : {}), text };
+}
+
 export function isSpeechStatus(v: string | null | undefined): v is SpeechStatus {
   return v === "played" || v === "failed";
 }
@@ -146,6 +189,13 @@ interface Early {
 interface ChannelState {
   segmenter: Segmenter;
   nextSeq: number;
+  /**
+   * The next text-segment seq this channel wants (QUORUM_COMPANION_TEXT_SEGMENTS). A channel's
+   * text seqs are independent of its audio seqs, so a companion that switches modes mid-meeting
+   * cannot trip the audio gap check (both routes at once is not a supported state, but it must
+   * not corrupt either).
+   */
+  textNextSeq: number;
   /**
    * Wall clock minus audio clock, the least seen: a chunk cannot arrive before its last sample
    * was captured, so the smallest difference is the best estimate of when audio time zero was.
@@ -229,13 +279,17 @@ export class CompanionAdapter implements PlatformAdapter {
     this.now = opts.now ?? Date.now;
   }
 
-  /** For quorum_adapter_connected: whether a join can succeed (audio can be transcribed). */
+  /**
+   * For quorum_adapter_connected: whether a join can succeed. Audio can be transcribed, or the
+   * companion sends text segments instead (QUORUM_COMPANION_TEXT_SEGMENTS, off by default), in
+   * which case quorum needs no transcription service of its own.
+   */
   connected(): boolean {
-    return this.opts.transcriber !== undefined;
+    return this.opts.transcriber !== undefined || this.opts.config.companionTextSegments;
   }
 
   async join(meeting: Meeting, args: JoinArgs): Promise<void> {
-    if (!this.opts.transcriber) {
+    if (!this.opts.transcriber && !this.opts.config.companionTextSegments) {
       throw new QuorumError(
         "platform_unavailable",
         "QUORUM_TRANSCRIBE_URL is not set, so companion audio cannot be transcribed",
@@ -252,6 +306,7 @@ export class CompanionAdapter implements PlatformAdapter {
           threshold: config.companionVadThreshold,
         }),
         nextSeq: 0,
+        textNextSeq: 0,
         clockOffsetMs: Number.POSITIVE_INFINITY,
         speechEndMs: 0,
         speechEndReceivedAt: 0,
@@ -317,6 +372,50 @@ export class CompanionAdapter implements PlatformAdapter {
     }
     this.bargeIn(live, channel, state);
     this.transcribeEarly(meeting, live, channel, state, receivedAt);
+    return { seq, duplicate: false };
+  }
+
+  /**
+   * Stores text segment `seq` of one channel (QUORUM_COMPANION_TEXT_SEGMENTS, off by default):
+   * an utterance the companion transcribed on the person's own computer, with its times on the
+   * channel's audio clock. The seq follows the audio route's rules (in order from 0, a gap
+   * throws ChunkGapError, a resend is acknowledged and ignored). Speaker attribution is the
+   * audio route's, so hive sees the same `segment` events it always did; consent gating is
+   * unchanged too: it happens at the meeting start, not per chunk.
+   *
+   * Returns the stored seq and whether it was a duplicate.
+   */
+  textSegment(
+    meeting: Meeting,
+    channel: CompanionChannel,
+    seq: number,
+    segment: TextSegmentInput,
+  ): ChunkResult {
+    const live = this.liveFor(meeting);
+    const state = live.channels.get(channel) as ChannelState;
+    if (seq < state.textNextSeq) {
+      return { seq, duplicate: true };
+    }
+    if (seq > state.textNextSeq) {
+      throw new ChunkGapError(state.textNextSeq);
+    }
+    state.textNextSeq += 1;
+    const added = meeting.addSegment({
+      key: `text:${channel}:${Math.round(segment.start_ms)}`,
+      speaker: this.speaker(live, channel),
+      text: segment.text,
+      start: segment.start_ms / MS_PER_S,
+      end: segment.end_ms / MS_PER_S,
+      final: true,
+    });
+    if (added) {
+      this.opts.log.info("companion: text segment", {
+        seq: added.seq,
+        channel,
+        clip_ms: Math.round(segment.end_ms - segment.start_ms),
+        chars: segment.text.length,
+      });
+    }
     return { seq, duplicate: false };
   }
 

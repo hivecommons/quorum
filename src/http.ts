@@ -5,6 +5,7 @@ import {
   ChunkGapError,
   isCompanionChannel,
   isSpeechStatus,
+  parseTextSegment,
   type CompanionAdapter,
 } from "./companion/adapter.js";
 import type { Config } from "./config.js";
@@ -20,8 +21,9 @@ import { CONTRACT_VERSION, VERSION } from "./version.js";
  * The loopback HTTP surface: `GET /healthz` (no auth), `POST /mcp` (MCP streamable HTTP,
  * stateless, JSON responses), `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus
  * text), and the companion platform's
- * `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`. Everything except /healthz needs
- * `Authorization: Bearer <token>`.
+ * `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`, plus
+ * `POST /companion/segments` when QUORUM_COMPANION_TEXT_SEGMENTS is set (off by default).
+ * Everything except /healthz needs `Authorization: Bearer <token>`.
  */
 
 const HTTP_OK = 200;
@@ -305,6 +307,58 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
   }
 
+  /**
+   * A transcribed utterance from a companion that transcribes on the person's own computer
+   * (spike B): ?meeting_id=&channel=call|mic&seq=N, JSON body {start_ms, end_ms, text}. Off
+   * unless QUORUM_COMPANION_TEXT_SEGMENTS is set: the route then answers 404, as it always did.
+   */
+  async function handleCompanionSegments(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    adapter: CompanionAdapter,
+  ): Promise<void> {
+    if (req.method !== "POST") {
+      sendJson(res, HTTP_METHOD_NOT_ALLOWED, { error: "POST only" }, { Allow: "POST" });
+      return;
+    }
+    const channel = url.searchParams.get("channel");
+    if (!isCompanionChannel(channel)) {
+      sendJson(res, HTTP_BAD_REQUEST, { error: "channel must be call or mic" });
+      return;
+    }
+    const seq = nonNegativeInt(url.searchParams.get("seq"));
+    if (seq === undefined) {
+      sendJson(res, HTTP_BAD_REQUEST, { error: "seq must be a non-negative integer" });
+      return;
+    }
+    const meeting = companionMeeting(res, url);
+    if (!meeting) {
+      return;
+    }
+    let body: unknown;
+    try {
+      body = await readJson(req, config.companionMaxChunkBytes);
+    } catch (err) {
+      sendJson(res, err instanceof BodyTooLarge ? HTTP_TOO_LARGE : HTTP_BAD_REQUEST, {
+        error: err instanceof BodyTooLarge ? "request body too large" : "invalid JSON body",
+      });
+      return;
+    }
+    const segment = parseTextSegment(body);
+    if (!segment) {
+      sendJson(res, HTTP_BAD_REQUEST, {
+        error: "body must be {start_ms, end_ms, text} with end_ms >= start_ms",
+      });
+      return;
+    }
+    try {
+      sendJson(res, HTTP_OK, adapter.textSegment(meeting, channel, seq, segment));
+    } catch (err) {
+      companionError(res, err);
+    }
+  }
+
   /** The companion reports a spoken clip: ?id=N&status=played|failed[&reason=...]. */
   function handleCompanionSpeech(
     req: IncomingMessage,
@@ -375,6 +429,10 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
     if (url.pathname === "/events") {
       handleEvents(req, res, url);
+      return;
+    }
+    if (companion && config.companionTextSegments && url.pathname === "/companion/segments") {
+      void handleCompanionSegments(req, res, url, companion);
       return;
     }
     if (companion && url.pathname === "/companion/audio") {
