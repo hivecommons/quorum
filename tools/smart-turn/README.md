@@ -118,6 +118,68 @@ padding, which is what `WhisperFeatureExtractor(padding="max_length")` does on i
 turn end in the middle of the window and makes almost every input look complete. The first probe
 here made that mistake and reported 100 percent complete at every cut point.
 
+## Q2 placement cost
+
+What each RFC Q2 model placement would cost to package. All three need the same 8,679,182 byte
+model file, fetched with a pinned SHA-256 as `fetch-model.sh` does.
+
+| placement                              | runtime                                                           | native dependency                                             | size cost                                                                                                                            | new service                                 |
+| -------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| C1 sidecar (this tool)                 | Python `onnxruntime` (MIT)                                        | none in quorum                                                | none in `quorum.mjs`; its Python deps already exist in transcription                                                                 | yes, one HTTP service next to transcription |
+| Companion (`ort`)                      | Rust `ort` `=2.0.0-rc.12`, ONNX Runtime 1.24.4 loaded dynamically | ONNX Runtime library in each companion bundle                 | roughly 20-35 MB per OS, model included ([hivecommons/quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94)) | no                                          |
+| Quorum in-process (`onnxruntime-node`) | `onnxruntime-node@1.31.1` (MIT)                                   | per-platform `.node` binding plus ONNX Runtime shared library | about 48.1 MB on linux x64, 25.8 MB on linux arm64, next to `quorum.mjs`                                                             | no                                          |
+
+`onnxruntime-node@1.31.1` figures, from `npm view onnxruntime-node@1.31.1 --json` and
+`npm pack onnxruntime-node@1.31.1 --dry-run` (latest on 2026-12-07):
+
+- License MIT. Dependencies: `adm-zip` `^0.6.0`, `global-agent` `^4.1.3`, `onnxruntime-common`
+  `1.31.1`. A `postinstall` script (`script/install`) runs on install; by default it only fetches
+  files not in the tarball, such as the CUDA execution provider.
+- Tarball 115,391,311 bytes, `dist.unpackedSize` 307,626,018 bytes, 43 files. Almost all of it is
+  native binaries for every platform at once.
+- Platforms shipped under `bin/napi-v6/`: linux x64 and arm64, darwin arm64, win32 x64 and arm64.
+  There is no darwin x64 build.
+- Per platform, quorum's release targets: linux x64 is `libonnxruntime.so.1` (47,552,704 bytes)
+  plus `onnxruntime_binding.node` (519,712 bytes); linux arm64 is `libonnxruntime.so.1`
+  (25,266,408 bytes) plus `onnxruntime_binding.node` (551,752 bytes). The binaries are glibc
+  builds; there is no musl build.
+- darwin arm64 is `libonnxruntime.1.31.1.dylib` (45,331,560 bytes, shipped twice, also as
+  `libonnxruntime.1.dylib`) plus the binding. win32 x64 and arm64 also ship `DirectML.dll` and
+  `dxcompiler.dll` next to `onnxruntime.dll`.
+- No `engines` field and no `cpu` field; `os` is `win32`, `darwin`, `linux`. The binaries are
+  N-API v6 builds, so they do not depend on the Node ABI and load on quorum's Node 22.12 or later.
+- The ONNX Runtime shared library is built from microsoft/onnxruntime, which is MIT. The tarball
+  ships no separate license or third-party notice file, so a release that bundles it would need
+  to add the ONNX Runtime notice itself.
+
+Image compatibility: quorum ships no container image of its own; the release is `quorum.mjs`
+run by the host's Node 22. The glibc-only binaries load on Debian or Ubuntu based hosts and
+images, and do not load on Alpine (musl) without a glibc compatibility layer.
+
+How it fits the single-file bundle: it does not. `scripts/bundle.mjs` inlines only pure
+JavaScript and keeps native modules in `EXTERNAL`, loaded at runtime through `createRequire` from
+the bundle's directory. `onnxruntime-node` loads its binding with a computed path,
+``require(`../bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`)``,
+which esbuild cannot resolve or embed, and the binding in turn needs the ONNX Runtime shared
+library beside it. To use it, quorum would have to:
+
+1. Add `onnxruntime-node` to `EXTERNAL` in `scripts/bundle.mjs` and load it lazily inside
+   try/catch, the way `@snazzah/davey` is handled, so a missing install disables turn scoring
+   instead of crashing quorum.
+2. Document an `npm install --prefix /opt/quorum --no-save onnxruntime-node@1.31.1` step next
+   to the bundle, as the README does for Discord. That pulls the full 307.6 MB unpacked package
+   unless the unused platforms are pruned afterwards.
+3. Smoke-test the bundle with and without it on the amd64 and arm64 runners, and ship the model
+   file alongside.
+
+This is the second native dependency the C1 design set out to avoid. The release would stop being
+"one file plus one optional native module" for anyone who wants turn scoring.
+
+What these figures do not tell us yet: inference time, CPU load and memory of `onnxruntime-node`
+inside quorum's event loop are not measured here. They should be measured on the consented
+real-speech fixture, with the same `score.py` cut points, before the placements are compared on
+speed.
+
 ## Licensing
 
 This code is Apache-2.0 (the repository license). The model is BSD-2-Clause
