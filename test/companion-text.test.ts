@@ -10,6 +10,34 @@ import { openSse, startHarness, TOKEN, type Harness } from "./helpers/harness.js
  * meetings join without QUORUM_TRANSCRIBE_URL when it is.
  */
 
+const SAMPLE_RATE = 16_000;
+const MS_PER_S = 1000;
+const LOUD = 3000;
+
+/** A square wave loud enough to count as speech (as in companion.test.ts). */
+function tone(ms: number): Int16Array {
+  const out = new Int16Array((SAMPLE_RATE * ms) / MS_PER_S);
+  for (let i = 0; i < out.length; i++) out[i] = i % 2 === 0 ? LOUD : -LOUD;
+  return out;
+}
+
+function silence(ms: number): Int16Array {
+  return new Int16Array((SAMPLE_RATE * ms) / MS_PER_S);
+}
+
+function bytes(...parts: Int16Array[]): Uint8Array {
+  const n = parts.reduce((sum, p) => sum + p.length, 0);
+  const buf = Buffer.alloc(n * 2);
+  let at = 0;
+  for (const p of parts) {
+    for (const v of p) {
+      buf.writeInt16LE(v, at);
+      at += 2;
+    }
+  }
+  return new Uint8Array(buf);
+}
+
 describe("parseTextSegment", () => {
   it("accepts an utterance and rejects what one could not be", () => {
     expect(parseTextSegment({ start_ms: 0, end_ms: 900, text: "hello Betty" })).toEqual({
@@ -183,5 +211,54 @@ describe("companion text segments", () => {
     // ...and the audio chunk is stored as seq 0 (no gap), even after text seq 0.
     expect(audio.status).toBe(200);
     expect(await audio.json()).toEqual({ seq: 0, duplicate: false });
+  });
+
+  it("segments mic speech without a transcriber: no 500, no drop, no segment from audio", async () => {
+    // Text-segment mode with no QUORUM_TRANSCRIBE_URL: the companion keeps streaming mic audio
+    // for barge-in, and that audio contains speech. It must be accepted and segmented, but not
+    // transcribed (there is no service) and not counted as dropped.
+    h = await startHarness({ QUORUM_COMPANION_TEXT_SEGMENTS: "true", QUORUM_BARGE_IN: "true" });
+    const id = await join();
+    const sse = await openSse(`${harness().q.url}/events?meeting_id=${id}`);
+    const chunks = [
+      // Speech then a short silence: long enough to start an early transcription.
+      bytes(tone(400), silence(200)),
+      // More silence: the utterance ends and would be sent for a final transcription.
+      bytes(silence(600)),
+      bytes(tone(400), silence(800)),
+    ];
+    for (const [seq, body] of chunks.entries()) {
+      const r = await fetch(
+        `${harness().q.url}/companion/audio?meeting_id=${id}&channel=mic&seq=${seq}`,
+        { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` }, body },
+      );
+      expect(r.status, `chunk ${seq}`).toBe(200);
+      expect(await r.json()).toEqual({ seq, duplicate: false });
+    }
+    // A text segment after the audio: once its event arrives, any segment the audio could have
+    // produced would have arrived before it.
+    await segment(id, "mic", 0, { start_ms: 0, end_ms: 400, text: "from the companion" });
+    await sse.waitFor((evs) => evs.some((e) => e.type === "segment"));
+    expect(sse.events.filter((e) => e.type === "segment")).toEqual([
+      expect.objectContaining({ text: "from the companion" }),
+    ]);
+    const metrics = await (
+      await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).not.toContain('quorum_transcript_segments_dropped_total{adapter="companion"}');
+    sse.close();
+  });
+
+  it("answers 413 for a JSON body over QUORUM_COMPANION_MAX_CHUNK_BYTES", async () => {
+    h = await startHarness({
+      QUORUM_COMPANION_TEXT_SEGMENTS: "true",
+      QUORUM_COMPANION_MAX_CHUNK_BYTES: "1024",
+    });
+    const id = await join();
+    const big = await segment(id, "mic", 0, { start_ms: 0, end_ms: 900, text: "x".repeat(1500) });
+    expect(big.status).toBe(413);
+    // The rejected body did not take the seq.
+    const ok = await segment(id, "mic", 0, { start_ms: 0, end_ms: 900, text: "hello" });
+    expect(await ok.json()).toEqual({ seq: 0, duplicate: false });
   });
 });

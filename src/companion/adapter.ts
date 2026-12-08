@@ -274,6 +274,8 @@ export interface ChunkResult {
 export class CompanionAdapter implements PlatformAdapter {
   private readonly live = new Map<string, Live>();
   private readonly now: () => number;
+  /** Whether the one debug line about audio left untranscribed has been written. */
+  private untranscribedLogged = false;
 
   constructor(private readonly opts: CompanionAdapterOptions) {
     this.now = opts.now ?? Date.now;
@@ -482,6 +484,11 @@ export class CompanionAdapter implements PlatformAdapter {
       state.speechEndMs = open.speechEndMs;
       state.speechEndReceivedAt = receivedAt;
     }
+    // No transcriber (text-segment mode): the audio is segmented for barge-in only.
+    const transcriber = this.opts.transcriber;
+    if (!transcriber) {
+      return;
+    }
     const { companionEarlyMs, companionMinSpeechMs } = this.opts.config;
     if (
       companionEarlyMs <= 0 ||
@@ -500,7 +507,7 @@ export class CompanionAdapter implements PlatformAdapter {
       sentAt: this.now(),
       doneAt: undefined,
       // One try: a busy service is asked again, with retries, when the utterance ends.
-      text: (this.opts.transcriber as Transcriber)
+      text: transcriber
         .transcribe(encodeWav(this.padToEnd(open)), {
           hints: nameHints(meeting.displayName),
           maxAttempts: 1,
@@ -562,16 +569,34 @@ export class CompanionAdapter implements PlatformAdapter {
     const early =
       held && held.startMs === u.startMs && held.speechEndMs === u.speechEndMs ? held : undefined;
     state.early = undefined;
+    const transcriber = this.opts.transcriber;
+    if (!transcriber) {
+      // Text-segment mode (QUORUM_COMPANION_TEXT_SEGMENTS): the companion sends the text itself
+      // and mic audio arrives only to drive barge-in, so there is nothing to transcribe and
+      // nothing was dropped.
+      if (!this.untranscribedLogged) {
+        this.untranscribedLogged = true;
+        this.opts.log.debug("companion: no transcriber; audio utterances are not transcribed", {
+          channel,
+        });
+      }
+      return;
+    }
     const speechReceivedAt = this.speechReceivedAt(state, u, endedAt);
     const speechAt = Number.isFinite(state.clockOffsetMs)
       ? state.clockOffsetMs + u.speechEndMs
       : speechReceivedAt;
     live.chain = live.chain.then(() =>
-      this.transcribe(meeting, live, channel, u, early, { speechAt, speechReceivedAt, endedAt }),
+      this.transcribe(transcriber, meeting, live, channel, u, early, {
+        speechAt,
+        speechReceivedAt,
+        endedAt,
+      }),
     );
   }
 
   private async transcribe(
+    transcriber: Transcriber,
     meeting: Meeting,
     live: Live,
     channel: CompanionChannel,
@@ -585,7 +610,7 @@ export class CompanionAdapter implements PlatformAdapter {
     if (text === undefined) {
       const sentAt = this.now();
       try {
-        text = await (this.opts.transcriber as Transcriber).transcribe(encodeWav(u.samples), {
+        text = await transcriber.transcribe(encodeWav(u.samples), {
           hints: nameHints(meeting.displayName),
         });
       } catch (err) {
