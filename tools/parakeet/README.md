@@ -5,12 +5,12 @@ tracked by [hivecommons/hive#21410](https://github.com/hivecommons/hive/issues/2
 Parakeet TDT 0.6B v3 a better speech-to-text model for Betty than the realtime tier's Whisper
 `base.en`, and what would it cost on a server and on a laptop?
 
-**Status: opt-in tooling. Nothing in quorum calls it, and the contract is unchanged.** Following
+**Status: opt-in tooling. Nothing in quorum calls it.** Following
 the RFC's direction (Betty is cloud-first; the server variant is the one that matters for her),
 this spike measures Parakeet against `base.en` on the same runtime and ships an
 OpenAI-compatible Parakeet server that quorum can use without any change, by pointing
-`QUORUM_TRANSCRIBE_URL` at it. The on-device companion variant was not built; its quorum route is
-proposed below so the contract question (RFC Q3) is answered.
+`QUORUM_TRANSCRIBE_URL` at it. The on-device companion variant was not built; the quorum route it would use
+shipped separately (see [On-device transcription route](#on-device-transcription-route-rfc-q3)).
 
 ## What is here
 
@@ -143,22 +143,14 @@ On-device transcription in the companion is not worth building for Betty on this
 server change gives the accuracy gain to every platform without a 487 MB download and about 1 GB
 of memory on the host's laptop.
 
-## Proposed route for on-device transcription (RFC Q3)
+## On-device transcription route (RFC Q3)
 
-If the companion variant is ever built, it fits `quorum.contract/v1` as an addition:
-
-- `meeting.join` for `platform:"companion"` gains `local_transcription` (boolean, default false).
-  With it, the join does not need `QUORUM_TRANSCRIBE_URL`, and `POST /companion/audio` for that
-  meeting answers 409.
-- `POST /companion/text?meeting_id=&channel=call|mic&seq=N`, same bearer as `/companion/audio`,
-  JSON body `{"start_ms", "end_ms", "text", "final"}`: one utterance per `seq`, per channel, in
-  order from 0, with the audio route's rules (a gap answers 409 `{error, expected_seq}`, a repeat
-  `seq` 200 `{seq, duplicate:true}`; 400 for a bad channel, seq or body; 404 unknown meeting; 409
-  once the meeting is no longer live; 413 for text over `QUORUM_COMPANION_MAX_TEXT_CHARS`).
-  `final:false` posts a draft that a later post with the same `seq` replaces.
-- quorum attributes and publishes it exactly as it does a transcribed utterance (`speaker`
-  `host`/`call`, `start`/`end` from the session start), so hive sees the same `segment` events
-  and consent gating is unchanged. Behind `QUORUM_COMPANION_TEXT_SEGMENTS`, default off.
+The route a companion that transcribes on the person's own computer would use is part of quorum,
+as an addition to `quorum.contract/v1` behind `QUORUM_COMPANION_TEXT_SEGMENTS` (default off):
+`POST /companion/segments`, one JSON utterance `{start_ms, end_ms, speech_end_ms?, text}` per `seq`
+per channel. [docs/contract.md](../../docs/contract.md) is the normative description (body,
+limits, status codes, and how it interacts with `QUORUM_TRANSCRIBE_URL` and barge-in); this spike
+did not change it.
 
 ## Licensing
 
