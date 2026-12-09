@@ -70,6 +70,10 @@ jobs:
       # The betty-sim unit tests import only Node built-ins, so they need no npm install.
       - name: betty-sim unit tests
         run: node --test tools/betty-sim/test/*.test.js
+      # The parakeet unit tests import only Node built-ins too; only src/engines.js
+      # loads sherpa-onnx-node, and no test imports it.
+      - name: parakeet unit tests
+        run: node --test tools/parakeet/test/*.test.js
 
   smart-turn:
     runs-on: ubuntu-latest
