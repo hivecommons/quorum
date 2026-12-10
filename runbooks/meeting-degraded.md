@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -26,15 +26,16 @@ when quorum restarts, so compare two reads a minute apart rather than one
 absolute value. Logs are JSON lines on stderr; every failed tool call logs
 `tool call failed` with `tool` and `error_code`.
 
-| Signal                                                                        | What people see                                                          | Go to                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                  | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising       | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
-| `quorum_transcript_segments_dropped_total` rising                             | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising        | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
-| `quorum_adapter_connected{adapter="discord"} 0`                               | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above      | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+| Signal                                                                            | What people see                                                          | Go to                           |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 
 The `vexa` and `discord` series exist only when that adapter is configured; a
 missing series is a configuration question, not an outage. The companion series
@@ -109,8 +110,14 @@ replayed later.
    the person's own computer POSTs text to `/companion/segments`, so none of
    the signals above move for it: its audio is never sent upstream and nothing
    is counted as dropped. Each accepted segment logs `companion: text segment`.
-   A companion transcript that stops while no such line appears is a problem
-   on the person's computer: follow the companion's
+   A segment quorum refuses logs nothing; it is counted in
+   `quorum_companion_requests_rejected_total{route="segments"}`. A `400` or
+   `413` there is a companion sending segments quorum cannot store (a version
+   mismatch, or text over `QUORUM_COMPANION_MAX_CHUNK_BYTES`), and that speech
+   is lost; a few `409`s are seq gaps the companion resyncs on its own. A
+   companion transcript that stops while no `companion: text segment` line
+   appears and that counter is flat is a problem on the person's computer:
+   follow the companion's
    [capture runbook](https://github.com/hivecommons/quorum-companion/blob/main/runbooks/capture-not-streaming.md).
    If `QUORUM_TRANSCRIBE_URL` is unset, a companion that sends only PCM to
    `/companion/audio` is not transcribed at all, so its meeting has no

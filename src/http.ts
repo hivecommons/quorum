@@ -11,7 +11,7 @@ import {
 import type { Config } from "./config.js";
 import { QuorumError } from "./errors.js";
 import type { Logger } from "./log.js";
-import type { Metrics } from "./metrics.js";
+import type { CompanionRoute, Metrics } from "./metrics.js";
 import type { QuorumEvent, StateEvent } from "./meeting.js";
 import { createMcpServer } from "./mcp.js";
 import type { Quorum } from "./service.js";
@@ -230,6 +230,22 @@ export function createHttpServer(opts: HttpOptions): Server {
     return meeting;
   }
 
+  /**
+   * Counts a companion request quorum answers with a 4xx or 5xx. A refused text segment or audio
+   * chunk leaves no log line, so without this an operator cannot tell a companion whose requests
+   * quorum rejects from one that stopped sending.
+   */
+  function countRejected(res: ServerResponse, route: CompanionRoute): void {
+    if (!metrics) {
+      return;
+    }
+    res.on("finish", () => {
+      if (res.statusCode >= HTTP_BAD_REQUEST) {
+        metrics.companionRejected(route, res.statusCode);
+      }
+    });
+  }
+
   function companionError(res: ServerResponse, err: unknown): void {
     if (err instanceof ChunkGapError) {
       sendJson(res, HTTP_CONFLICT, { error: err.message, expected_seq: err.expected });
@@ -432,18 +448,22 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     if (companion && config.companionTextSegments && url.pathname === "/companion/segments") {
+      countRejected(res, "segments");
       void handleCompanionSegments(req, res, url, companion);
       return;
     }
     if (companion && url.pathname === "/companion/audio") {
+      countRejected(res, "audio");
       void handleCompanionAudio(req, res, url, companion);
       return;
     }
     if (companion && url.pathname === "/companion/outbox") {
+      countRejected(res, "outbox");
       handleCompanionOutbox(req, res, url, companion);
       return;
     }
     if (companion && url.pathname === "/companion/speech") {
+      countRejected(res, "speech");
       handleCompanionSpeech(req, res, url, companion);
       return;
     }
