@@ -39,10 +39,11 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 The `vexa` and `discord` series exist only when that adapter is configured; a
 missing series is a configuration question, not an outage. The companion series
 is always exported: `quorum_adapter_connected{adapter="companion"}` is 1 when
-`QUORUM_TRANSCRIBE_URL` is set and 0 when it is not, so on a deployment without
-the companion it reads 0 permanently. It never reflects the transcription
-service's health; for the companion use the `transcribe` and `tts` counters
-instead.
+`QUORUM_TRANSCRIBE_URL` is set or `QUORUM_COMPANION_TEXT_SEGMENTS` is on, and 0
+when neither is, so on a deployment without the companion it reads 0
+permanently. It never reflects the transcription service's health; for the
+companion use the `transcribe` and `tts` counters instead, or, in text-segment
+mode, the step in [Transcription](#transcription).
 
 If a scraper is added later, these expressions are the user-impact alerts:
 
@@ -104,6 +105,18 @@ replayed later.
    longer matches the service; quorum reads the file on use.
 3. Long `stt_ms` in the `companion: segment timing` lines with no errors is
    slowness, not an outage: check the replicas' CPU before anything else.
+4. With `QUORUM_COMPANION_TEXT_SEGMENTS` on, a companion that transcribes on
+   the person's own computer POSTs text to `/companion/segments`, so none of
+   the signals above move for it: its audio is never sent upstream and nothing
+   is counted as dropped. Each accepted segment logs `companion: text segment`.
+   A companion transcript that stops while no such line appears is a problem
+   on the person's computer: follow the companion's
+   [capture runbook](https://github.com/hivecommons/quorum-companion/blob/main/runbooks/capture-not-streaming.md).
+   If `QUORUM_TRANSCRIBE_URL` is unset, a companion that sends only PCM to
+   `/companion/audio` is not transcribed at all, so its meeting has no
+   transcript while the gauge reads 1. That audio only drives barge-in, and
+   quorum logs it once, at debug level:
+   `companion: no transcriber; audio utterances are not transcribed`.
 
 ## TTS
 
