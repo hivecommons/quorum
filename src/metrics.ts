@@ -1,7 +1,8 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error), never from caller input: no meeting ids, user ids, URLs or error strings.
+ * ok/error, the companion routes and status codes), never from caller input: no meeting ids, user
+ * ids, URLs or error strings.
  */
 
 export type Outcome = "ok" | "error";
@@ -9,6 +10,10 @@ export type UpstreamService = "transcribe" | "tts" | "vexa";
 export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
+export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+
+/** Status codes the companion routes answer with; any other is recorded as `other`. */
+const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
 
 /** Seconds; spans a cached local call to a transcription request that runs into its timeout. */
 export const DURATION_BUCKETS = [
@@ -128,6 +133,10 @@ export class Metrics {
     "quorum_transcript_segments_dropped_total",
     "Speech segments lost from the transcript because transcription failed after every retry.",
   );
+  private readonly companionRejections = new CounterFamily(
+    "quorum_companion_requests_rejected_total",
+    "Companion requests answered with a 4xx or 5xx status, by route and status.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -146,6 +155,12 @@ export class Metrics {
     this.segmentsDropped.inc({ adapter });
   }
 
+  /** A companion request quorum refused or failed; `status` is the HTTP status it answered. */
+  companionRejected(route: CompanionRoute, status: number): void {
+    const code = String(status);
+    this.companionRejections.inc({ route, status: COMPANION_STATUSES.has(code) ? code : "other" });
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -158,6 +173,7 @@ export class Metrics {
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
+      ...this.companionRejections.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

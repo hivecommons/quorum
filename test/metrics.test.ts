@@ -52,6 +52,27 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 1');
   });
 
+  it("counts rejected companion requests by route and a bounded status", () => {
+    const m = new Metrics();
+    m.companionRejected("segments", 400);
+    m.companionRejected("segments", 400);
+    m.companionRejected("audio", 409);
+    m.companionRejected("speech", 418);
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_requests_rejected_total counter");
+    expect(text).toContain(
+      'quorum_companion_requests_rejected_total{route="segments",status="400"} 2',
+    );
+    expect(text).toContain(
+      'quorum_companion_requests_rejected_total{route="audio",status="409"} 1',
+    );
+    // A status outside the routes' fixed set cannot add a series of its own.
+    expect(text).toContain(
+      'quorum_companion_requests_rejected_total{route="speech",status="other"} 1',
+    );
+    expect(text).not.toContain('status="418"');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");

@@ -192,7 +192,17 @@ describe("companion text segments", () => {
     await harness().call("meeting.leave", { meeting_id: id });
     expect((await segment(id, "call", 1, { start_ms: 0, end_ms: 1, text: "late" })).status).toBe(
       409,
-    );
+    ); // Every refusal is counted by route and status; the accepted requests are not.
+    const metrics = await (
+      await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    const rejected = (status: string): string =>
+      `quorum_companion_requests_rejected_total{route="segments",status="${status}"}`;
+    expect(metrics).toContain(`${rejected("409")} 3`);
+    expect(metrics).toContain(`${rejected("400")} 5`);
+    expect(metrics).toContain(`${rejected("404")} 1`);
+    expect(metrics).toContain(`${rejected("405")} 1`);
+    expect(metrics).not.toContain('route="audio"');
   });
 
   it("keeps the audio route working unchanged alongside the flag", async () => {
