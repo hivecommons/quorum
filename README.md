@@ -159,7 +159,7 @@ curl -sN 'http://127.0.0.1:8765/events?meeting_id=<meeting_id>' -H 'Authorizatio
 
 ## Built on
 
-- [Vexa](https://github.com/Vexa-ai/vexa) (Apache-2.0) joins Teams, Meet and Zoom and produces the transcript. Quorum contributes upstream; hivecommons/vexa carries only what upstream has not released yet.
+- [Vexa](https://github.com/Vexa-ai/vexa) (Apache-2.0) joins Teams, Meet and Zoom and produces the transcript. Quorum uses [hivecommons/vexa](https://github.com/hivecommons/vexa), a maintained fork that carries patches upstream does not have; none of them have been offered upstream yet.
 - [discord.js](https://discord.js.org) and [@discordjs/voice](https://github.com/discordjs/discord.js/tree/main/packages/voice) (Apache-2.0) for Discord, with [@snazzah/davey](https://github.com/Snazzah/davey) (MIT) for DAVE and [opusscript](https://github.com/abalabahaha/opusscript) (MIT) for Opus.
 - [joinly](https://github.com/joinly-ai/joinly) (MIT) is the design reference for exposing a meeting as MCP tools.
 
