@@ -1,0 +1,142 @@
+name: smart-turn-cost
+
+# Spike C (hivecommons/hive#21411): the measured half of the Q2 placement cost comparison the
+# maintainer asked for on 2026-12-12 - startup and per-utterance latency, resident memory and
+# CPU for the sidecar, onnxruntime-node and the companion's in-process ort, on synthetic
+# audio, on a branch that is never merged (the PR this runs on is a draft by that decision).
+# The packaging half is in tools/smart-turn/README.md; the sidecar's Docker image size is
+# measured here. See tools/smart-turn/cost/README.md.
+
+on:
+  pull_request:
+    paths:
+      - tools/smart-turn/cost/**
+      - .github/workflows/smart-turn-cost.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-turn-cost-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sidecar-and-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/smart-turn/requirements.txt
+      - run: pip install -r tools/smart-turn/requirements.txt
+      - name: Fetch the pinned smart-turn model
+        run: tools/smart-turn/fetch-model.sh "$RUNNER_TEMP/smart-turn"
+      - name: Generate the synthetic cost fixture
+        run: python tools/smart-turn/cost/gen_synth.py --out "$RUNNER_TEMP/fixture"
+      - name: Bench the sidecar placement
+        run: |
+          python tools/smart-turn/cost/bench_sidecar.py \
+            --model "$RUNNER_TEMP/smart-turn/smart-turn-v3.2-cpu.onnx" \
+            --fixture "$RUNNER_TEMP/fixture" \
+            --json "$RUNNER_TEMP/sidecar.json"
+      - name: Precompute the Whisper features for the Node bench
+        run: |
+          python tools/smart-turn/cost/precompute_features.py \
+            --model "$RUNNER_TEMP/smart-turn/smart-turn-v3.2-cpu.onnx" \
+            --fixture "$RUNNER_TEMP/fixture" \
+            --out "$RUNNER_TEMP/features"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install onnxruntime-node next to a bundle, as the Q2 section documents
+        run: |
+          mkdir -p "$RUNNER_TEMP/ortnode"
+          cd "$RUNNER_TEMP/ortnode"
+          npm install --no-package-lock --no-save onnxruntime-node@1.31.1
+          echo "linux x64 install size:"
+          du -sb node_modules/onnxruntime-node/bin/napi-v6/linux/x64 || true
+      - name: Bench the onnxruntime-node placement
+        run: |
+          node tools/smart-turn/cost/bench_node.mjs \
+            --model "$RUNNER_TEMP/smart-turn/smart-turn-v3.2-cpu.onnx" \
+            --features-dir "$RUNNER_TEMP/features" \
+            --ort-dir "$RUNNER_TEMP/ortnode" \
+            --json "$RUNNER_TEMP/node.json"
+      - name: Sidecar Docker image size
+        run: |
+          docker build -t smart-turn-sidecar tools/smart-turn
+          bytes="$(docker image inspect smart-turn-sidecar --format '{{.Size}}')"
+          {
+            echo "## Sidecar Docker image"
+            echo
+            echo "$(python -c "print(f'{$bytes/1e6:.1f}')") MB (python:3.12-slim + pinned model + onnxruntime/transformers)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Step summary
+        run: |
+          {
+            echo "## Q2 placement costs (sidecar, onnxruntime-node)"
+            echo
+            python tools/smart-turn/cost/render_summary.py "$RUNNER_TEMP/sidecar.json" "$RUNNER_TEMP/node.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smart-turn-cost-sidecar-node
+          path: |
+            ${{ runner.temp }}/sidecar.json
+            ${{ runner.temp }}/node.json
+          retention-days: 14
+
+  companion-ort:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The bench includes the companion's own smart_turn.rs and ort_runtime.rs by path, so it
+      # measures the companion's real code. Pinned to the commit this spike was built against;
+      # move it forward deliberately.
+      - name: Checkout quorum-companion at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hivecommons/quorum-companion
+          ref: cb44409675cb5f6e674426499dd7d2b04a9dc042
+          path: companion
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # The companion's own pinned fetch: ONNX Runtime 1.24.4 (linux x64) and the same model
+      # file the sidecar pins.
+      - name: Stage the pinned ONNX Runtime and model
+        run: companion/scripts/fetch-smart-turn.sh x86_64-unknown-linux-gnu
+      - name: Build the bench
+        run: cargo build --release --manifest-path tools/smart-turn/cost/companion-bench/Cargo.toml
+      - name: Generate the synthetic cost fixture
+        run: python3 tools/smart-turn/cost/gen_synth.py --out "$RUNNER_TEMP/fixture"
+      - name: Bench the companion ort placement
+        run: |
+          tools/smart-turn/cost/companion-bench/target/release/smart-turn-cost-bench \
+            --runtime companion/src-tauri/smart-turn/libonnxruntime.so \
+            --model companion/src-tauri/smart-turn/smart-turn-v3.2-cpu.onnx \
+            --fixture "$RUNNER_TEMP/fixture" \
+            --json "$RUNNER_TEMP/companion.json"
+      - name: Step summary
+        run: |
+          {
+            echo "## Q2 placement costs (companion ort)"
+            echo
+            python3 tools/smart-turn/cost/render_summary.py "$RUNNER_TEMP/companion.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smart-turn-cost-companion
+          path: ${{ runner.temp }}/companion.json
+          retention-days: 14

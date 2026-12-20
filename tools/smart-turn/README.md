@@ -183,6 +183,19 @@ inside quorum's event loop are not measured here. They should be measured on the
 real-speech fixture, with the same `score.py` cut points, before the placements are compared on
 speed.
 
+## Q2 runtime cost
+
+The measured half of the comparison — startup and per-utterance latency, resident memory and
+CPU for all three placements, plus the sidecar's Docker image size — lives in
+[cost/](cost/) on the spike branch (hivecommons/hive#21411, maintainer decision of 2026-12-12:
+measured on a branch or draft PR that is never merged). The benches run in CI on any pull
+request touching that directory: [`smart-turn-cost`](../../.github/workflows/smart-turn-cost.yml)
+writes each placement's table into the job's step summary and uploads the raw JSON. See
+[cost/README.md](cost/README.md) for what each bench measures and how to read the numbers;
+the caveats that matter most are that the fixture is synthetic (right for cost, not for
+quality) and that the Node bench measures inference only, since the Whisper front end has no
+JavaScript port in the spike.
+
 ## Licensing
 
 This code is Apache-2.0 (the repository license). The model is BSD-2-Clause
