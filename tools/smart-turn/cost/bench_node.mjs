@@ -10,26 +10,26 @@
 // Usage: node bench_node.mjs --model PATH --features-dir DIR --ort-dir DIR
 //        [--warmup N] [--calls N] [--json OUT]
 
-import fs from 'node:fs';
-import path from 'node:path';
-import process from 'node:process';
-import { performance } from 'node:perf_hooks';
-import { createRequire } from 'node:module';
-import { parseArgs } from 'node:util';
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { performance } from "node:perf_hooks";
+import { createRequire } from "node:module";
+import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
   options: {
-    model: { type: 'string' },
-    'features-dir': { type: 'string' },
-    'ort-dir': { type: 'string' },
-    warmup: { type: 'string', default: '10' },
-    calls: { type: 'string', default: '30' },
-    json: { type: 'string' },
+    model: { type: "string" },
+    "features-dir": { type: "string" },
+    "ort-dir": { type: "string" },
+    warmup: { type: "string", default: "10" },
+    calls: { type: "string", default: "30" },
+    json: { type: "string" },
   },
 });
-if (!values.model || !values['features-dir'] || !values['ort-dir']) {
+if (!values.model || !values["features-dir"] || !values["ort-dir"]) {
   console.error(
-    'usage: bench_node.mjs --model PATH --features-dir DIR --ort-dir DIR [--warmup N] [--calls N] [--json OUT]'
+    "usage: bench_node.mjs --model PATH --features-dir DIR --ort-dir DIR [--warmup N] [--calls N] [--json OUT]",
   );
   process.exit(2);
 }
@@ -38,16 +38,16 @@ const calls = Number(values.calls);
 
 // Resolve onnxruntime-node from the install prefix, not from quorum's own dependencies: the
 // placement ships next to quorum.mjs (see the Q2 section of ../README.md), not inside it.
-const require = createRequire(path.join(values['ort-dir'], 'bench.js'));
+const require = createRequire(path.join(values["ort-dir"], "bench.js"));
 
 let started = performance.now();
-const ort = require('onnxruntime-node');
+const ort = require("onnxruntime-node");
 const requireMs = performance.now() - started;
 
 started = performance.now();
 const session = await ort.InferenceSession.create(values.model, {
-  executionProviders: ['cpu'],
-  graphOptimizationLevel: 'all',
+  executionProviders: ["cpu"],
+  graphOptimizationLevel: "all",
   intraOpNumThreads: 1,
   interOpNumThreads: 1,
 });
@@ -55,31 +55,32 @@ const sessionCreateMs = performance.now() - started;
 const [inputName] = session.inputNames;
 const [outputName] = session.outputNames;
 const installed = JSON.parse(
-  fs.readFileSync(path.join(values['ort-dir'], 'node_modules', 'onnxruntime-node', 'package.json'), 'utf8')
+  fs.readFileSync(
+    path.join(values["ort-dir"], "node_modules", "onnxruntime-node", "package.json"),
+    "utf8",
+  ),
 );
 
 const files = fs
-  .readdirSync(values['features-dir'])
-  .filter((name) => name.endsWith('.features.json'))
+  .readdirSync(values["features-dir"])
+  .filter((name) => name.endsWith(".features.json"))
   .sort();
 if (files.length === 0) {
-  console.error(`no *.features.json in ${values['features-dir']}`);
+  console.error(`no *.features.json in ${values["features-dir"]}`);
   process.exit(2);
 }
 
 function infer(features, mels, frames) {
-  const tensor = new ort.Tensor('float32', Float32Array.from(features), [1, mels, frames]);
+  const tensor = new ort.Tensor("float32", Float32Array.from(features), [1, mels, frames]);
   return session.run({ [inputName]: tensor });
 }
 
 function readRecord(name) {
-  const record = JSON.parse(
-    fs.readFileSync(path.join(values['features-dir'], name), 'utf8')
-  );
+  const record = JSON.parse(fs.readFileSync(path.join(values["features-dir"], name), "utf8"));
   return record;
 }
 
-let sanityProbability = null;
+let sanityProbability;
 {
   const first = readRecord(files[0]);
   for (let i = 0; i < warmup; i++) {
@@ -118,10 +119,9 @@ const result = {
   per_call_p95_ms: Math.round(percentile(0.95) * 1000) / 1000,
   cpu_ms_per_call: Math.round(cpuMsPerCall * 1000) / 1000,
   rss_mb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
-  peak_rss_mb:
-    Math.round((process.resourceUsage().maxRSS / 1024) * 10) / 10, // maxRSS is kB on Linux
+  peak_rss_mb: Math.round((process.resourceUsage().maxRSS / 1024) * 10) / 10, // maxRSS is kB on Linux
   sanity_probability: sanityProbability,
-  note: 'inference only: the Whisper front end is not ported to JavaScript in this spike; add the front-end cost from the companion bench when comparing',
+  note: "inference only: the Whisper front end is not ported to JavaScript in this spike; add the front-end cost from the companion bench when comparing",
 };
 
 if (values.json) {

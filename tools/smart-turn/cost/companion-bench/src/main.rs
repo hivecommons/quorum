@@ -197,7 +197,7 @@ fn main() {
         sanity_probability.unwrap_or(-1.0),
     );
     if let Some(path) = json_out {
-        fs::write(&path, json).unwrap_or_else(|error| panic!("writing {path}: {error}"));
+        fs::write(&path, &json).unwrap_or_else(|error| panic!("writing {path}: {error}"));
     }
     print!("{json}");
 }

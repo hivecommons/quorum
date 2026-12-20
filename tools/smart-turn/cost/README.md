@@ -10,11 +10,11 @@ the sidecar's Docker image size is measured here too.
 
 What is measured, per placement:
 
-| placement | bench | startup | per-call | memory | CPU |
-| --------- | ----- | ------- | -------- | ------ | --- |
-| C1 sidecar (Python `onnxruntime` over HTTP) | `bench_sidecar.py` | spawn to first `GET /healthz` 200 (interpreter, imports, model load), plus an isolated `Detector()` construction | HTTP round trip per `POST /turn-complete`, and the server-side `latency_ms` (Whisper front end + int8 inference) | server `VmRSS` after startup, `VmHWM` after the run | server user+system time per call |
-| Quorum in process (`onnxruntime-node@1.31.1`) | `bench_node.mjs` | `require()` and session creation | model inference on precomputed Whisper features | process RSS and `maxRSS` | process CPU per call |
-| Companion (`ort` `=2.0.0-rc.15`, `load-dynamic`) | `companion-bench/` | ONNX Runtime load plus model load | Whisper front end and int8 inference, split and summed | process `VmHWM` | process CPU per call |
+| placement                                        | bench              | startup                                                                                                          | per-call                                                                                                         | memory                                              | CPU                              |
+| ------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| C1 sidecar (Python `onnxruntime` over HTTP)      | `bench_sidecar.py` | spawn to first `GET /healthz` 200 (interpreter, imports, model load), plus an isolated `Detector()` construction | HTTP round trip per `POST /turn-complete`, and the server-side `latency_ms` (Whisper front end + int8 inference) | server `VmRSS` after startup, `VmHWM` after the run | server user+system time per call |
+| Quorum in process (`onnxruntime-node@1.31.1`)    | `bench_node.mjs`   | `require()` and session creation                                                                                 | model inference on precomputed Whisper features                                                                  | process RSS and `maxRSS`                            | process CPU per call             |
+| Companion (`ort` `=2.0.0-rc.15`, `load-dynamic`) | `companion-bench/` | ONNX Runtime load plus model load                                                                                | Whisper front end and int8 inference, split and summed                                                           | process `VmHWM`                                     | process CPU per call             |
 
 All three benches score the same inputs: the deterministic synthetic fixture from
 `gen_synth.py` (eight speech-like phrases, mono 16 kHz s16le, each plus the 100 ms pause
