@@ -39,13 +39,13 @@ Snapshot taken 2026-12-22 against upstream `main` at `6b26f7b92`
 **0 commits behind** upstream and **101 commits ahead**. The current diff is
 **250 files, +11,924 / −4,960 lines**:
 
-| Area | Files | What diverges |
-|---|---|---|
-| `core/` | 149 | meetings (bot, gateway, meeting-api): the product patches below |
-| `.github/` | 37 | 18 added `quorum-*` workflow and tooling files; 19 upstream workflows deleted |
-| `docs/`, `runbooks/` | 22 | fork runbooks (sync, rollback) plus doc fixes in upstream trees |
-| `deploy/` | 14 | helm readiness probes and image references for the fork's images |
-| `clients/`, `services/`, `scripts/`, `tools/` | 19 | tests, lockfile pins, small fixes |
+| Area                                          | Files | What diverges                                                                 |
+| --------------------------------------------- | ----- | ----------------------------------------------------------------------------- |
+| `core/`                                       | 149   | meetings (bot, gateway, meeting-api): the product patches below               |
+| `.github/`                                    | 37    | 18 added `quorum-*` workflow and tooling files; 19 upstream workflows deleted |
+| `docs/`, `runbooks/`                          | 22    | fork runbooks (sync, rollback) plus doc fixes in upstream trees               |
+| `deploy/`                                     | 14    | helm readiness probes and image references for the fork's images              |
+| `clients/`, `services/`, `scripts/`, `tools/` | 19    | tests, lockfile pins, small fixes                                             |
 
 Reproduce the numbers:
 
@@ -62,7 +62,7 @@ Fork pull-request numbers below are
 
 ### A. Fork build, sync and CI layer — permanent carry (~40 commits)
 
-Everything that exists only because *we* build and deploy the fork:
+Everything that exists only because _we_ build and deploy the fork:
 multi-arch image builds and the daily upstream sync (#1), control-plane image
 builds (#4), dropping and keeping out upstream workflows (#5, #33), the
 `GITHUB_TOKEN`-only sync (#6), `quorum-ci.yml` and the test suites it runs
