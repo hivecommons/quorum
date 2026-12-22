@@ -5,6 +5,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: vexa-gateway-ingress
+  namespace: meetings
 spec:
   podSelector:
     matchLabels:

@@ -5,6 +5,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: vexa-transcription
+  namespace: meetings
 spec:
   template:
     spec:

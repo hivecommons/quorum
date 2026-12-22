@@ -39,7 +39,7 @@ function docs(rendered: string): string[] {
 }
 
 const kindRe = (kind: string) => new RegExp(`^kind: ${kind}$`, "m");
-const nameRe = (name: string) => new RegExp(`^  name: ${name}$`, "m");
+const nameRe = (name: string) => new RegExp(`^ {2}name: ${name}$`, "m");
 
 /** The single rendered document of a kind/name pair; fails unless exactly one is present. */
 function oneDoc(rendered: string, kind: string, name: string): string {
@@ -61,13 +61,13 @@ function nameRef(doc: string, field: string): string {
 }
 
 function replicas(doc: string): string {
-  const match = doc.match(/^  replicas: (\d+)$/m);
+  const match = doc.match(/^ {2}replicas: (\d+)$/m);
   expect(match, "replicas in the rendered doc").toBeTruthy();
   return match?.[1] ?? "";
 }
 
 function storageClassName(doc: string): string {
-  const match = doc.match(/^  storageClassName: (\S+)$/m);
+  const match = doc.match(/^ {2}storageClassName: (\S+)$/m);
   expect(match, "storageClassName in the rendered doc").toBeTruthy();
   return match?.[1] ?? "";
 }
