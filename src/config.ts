@@ -50,6 +50,7 @@ export const DEFAULTS = {
   discordJoinTimeoutS: 20,
   discordRequestTtlS: 300,
   discordAudioWatchdogS: 90,
+  discordGatewayGraceS: 30,
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
   transcribeBackoffBaseMs: 250,
@@ -154,6 +155,12 @@ export interface Config {
    * once, then fails the meeting as audio_connection_lost (QUORUM_DISCORD_AUDIO_WATCHDOG_S; 0 off).
    */
   discordAudioWatchdogS: number;
+  /**
+   * How long the Discord gateway may stay lost before quorum reports Discord as disconnected
+   * (QUORUM_DISCORD_GATEWAY_GRACE_S; 0 never drops the gauge). discord.js reconnects on its own;
+   * the grace keeps a brief reconnect from flapping quorum_adapter_connected.
+   */
+  discordGatewayGraceS: number;
   transcribeTimeoutMs: number;
   transcribeMaxAttempts: number;
   transcribeBackoffBaseMs: number;
@@ -389,6 +396,11 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_DISCORD_AUDIO_WATCHDOG_S",
       DEFAULTS.discordAudioWatchdogS,
+    ),
+    discordGatewayGraceS: nonNegativeInt(
+      env,
+      "QUORUM_DISCORD_GATEWAY_GRACE_S",
+      DEFAULTS.discordGatewayGraceS,
     ),
     transcribeTimeoutMs: positiveInt(
       env,

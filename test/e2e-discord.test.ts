@@ -1408,6 +1408,8 @@ describe("Discord typed chat", () => {
     ]);
     expect(r0.clients[0]?.destroyed).toBe(true);
     expect(lines.filter((l) => l.includes("MessageContent intent is not enabled"))).toHaveLength(1);
+    // The login-phase close (4014) belongs to the login path, not to the gateway gauge.
+    expect(lines.filter((l) => l.includes("gateway connection lost"))).toHaveLength(0);
     await a.close();
     expect(r0.clients[1]?.destroyed).toBe(true);
 
@@ -1884,6 +1886,94 @@ describe("Discord voice watchdog", () => {
     await until(() => fourth.state === "failed", 5000);
     expect(fourth.reason).toBe("audio_connection_lost");
     await adapter.close();
+  });
+});
+
+describe("Discord gateway observability", () => {
+  /** The discord gauge from /metrics: the meeting-degraded runbook's health signal. */
+  async function gauge(): Promise<number> {
+    const text = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    return Number(/quorum_adapter_connected\{adapter="discord"\} (\d)/.exec(text)?.[1]);
+  }
+
+  async function untilGauge(want: number, timeoutMs = 4000): Promise<void> {
+    const start = Date.now();
+    while ((await gauge()) !== want) {
+      if (Date.now() - start > timeoutMs) throw new Error(`gauge did not reach ${want}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  it("logs the loss, drops the gauge past the grace and restores it on resume", async () => {
+    const out: string[] = [];
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" }, createLogger("info", (l) => out.push(l)));
+    const warns = () => out.filter((l) => l.includes('"warn"'));
+    expect(await gauge()).toBe(1);
+
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    expect(warns().some((l) => l.includes("gateway connection lost"))).toBe(true);
+    expect(warns().some((l) => l.includes('"code":1006'))).toBe(true);
+    // Within the grace the gauge stays up: discord.js reconnects on its own.
+    rt.client.emit("shardReconnecting", 0);
+    expect(out.some((l) => l.includes("gateway reconnecting"))).toBe(true);
+    expect(await gauge()).toBe(1);
+
+    await untilGauge(0);
+    expect(warns().some((l) => l.includes("reporting disconnected"))).toBe(true);
+    // A disconnect during an already-reported outage repeats the warn and changes nothing.
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    expect(warns().filter((l) => l.includes("gateway connection lost"))).toHaveLength(2);
+    expect(await gauge()).toBe(0);
+    // What the runbook promises for a 0 gauge: Discord tools answer platform_unavailable.
+    expect(
+      await H().call("meeting.join", { platform: "discord", guild_id: GUILD, channel_id: CHANNEL }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "platform_unavailable", message: expect.stringContaining("gateway") },
+    });
+
+    // A client error is logged, not an unhandled event on the client's emitter.
+    rt.client.emit("error", new Error("read ECONNRESET"));
+    expect(warns().some((l) => l.includes("gateway error"))).toBe(true);
+
+    rt.client.emit("shardResume", 12, 0);
+    expect(out.some((l) => l.includes("gateway connection resumed"))).toBe(true);
+    expect(out.some((l) => l.includes("gateway connection re-established"))).toBe(true);
+    expect(await gauge()).toBe(1);
+    // The bot serves meetings again.
+    await joinDiscord();
+  });
+
+  it("keeps the gauge up when the gateway resumes within the grace", async () => {
+    const out: string[] = [];
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" }, createLogger("info", (l) => out.push(l)));
+    rt.client.emit("shardDisconnect", { code: 1000 }, 0);
+    rt.client.emit("shardReconnecting", 0);
+    rt.client.emit("shardResume", 3, 0);
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(await gauge()).toBe(1);
+    expect(out.some((l) => l.includes("reporting disconnected"))).toBe(false);
+    await joinDiscord();
+  });
+
+  it("restores the gauge on a fresh ready after the session was invalidated", async () => {
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" });
+    // 4009: authentication timeout - discord.js re-identifies instead of resuming.
+    rt.client.emit("shardDisconnect", { code: 4009 }, 0);
+    await untilGauge(0);
+    rt.client.emit("clientReady");
+    expect(await gauge()).toBe(1);
+    await joinDiscord();
+  });
+
+  it("never drops the gauge when the grace is turned off", async () => {
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" });
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await gauge()).toBe(1);
+    await joinDiscord();
   });
 });
 

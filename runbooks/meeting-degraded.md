@@ -177,6 +177,10 @@ Logs: `discord: a sentence could not be synthesized; skipped`,
 
 Logs: `discord login failed; Discord tools answer platform_unavailable`,
 `discord disabled`, `discord: cannot join voice channel`,
+`discord: gateway connection lost`, `discord: gateway reconnecting`,
+`discord: gateway connection resumed`, `discord: gateway error`,
+`discord: gateway down past the grace period; reporting disconnected`,
+`discord: gateway connection re-established`,
 `discord: voice connection stalled; rejoining the channel`,
 `discord: meeting failed, the audio connection was lost`.
 
@@ -197,6 +201,20 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
    meeting moves to `failed` with reason `audio_connection_lost` - a state
    event hive can surface and re-invite from. A quiet room is never flagged:
    only a connection that is not `Ready` for the whole window counts.
+5. The bot silent in every guild at once - no voice state updates, no
+   messages, no interactions, meetings frozen - with
+   `quorum_adapter_connected{adapter="discord"}` at 0 is a lost gateway
+   connection (a network partition, an invalidated session) that outlived
+   discord.js's own reconnect. Quorum logs `gateway connection lost` with the
+   close code the moment it happens and, once `QUORUM_DISCORD_GATEWAY_GRACE_S`
+   (30 s by default) has passed without a resume, `gateway down past the grace
+   period; reporting disconnected`. Nothing in quorum can fix the connection:
+   discord.js keeps retrying on its own and logs
+   `gateway connection re-established` when it is back, which also returns the
+   gauge to 1. While it is down, Discord tools answer `platform_unavailable`.
+   A gauge that flaps 1-0-1 within the grace window is a brief disconnect that
+   recovered on its own; a sustained 0 with repeated `gateway connection lost`
+   lines points at the network path or the bot token rather than quorum.
 
 ## Tool errors
 
