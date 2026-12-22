@@ -8,6 +8,7 @@ import {
 } from "../src/meeting.js";
 
 const alice = { id: "alice", name: "Alice" };
+const bob = { id: "bob", name: "Bob" };
 
 function meeting(bufferSize = 10): { m: Meeting; events: QuorumEvent[] } {
   const m = new Meeting({ platform: "google_meet", bufferSize, displayName: "Hive" });
@@ -157,6 +158,51 @@ describe("Meeting", () => {
     expect(m.replayAfter(1).map((e) => e.type)).toEqual(["segment"]);
   });
 
+  it("reads chat lines after a cursor, interleaved with segments", () => {
+    const { m } = meeting();
+    m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
+    m.addChat({ author: alice, text: "hi", at: "2026-01-01T00:00:00.000Z" });
+    m.addSegment({ key: "b", speaker: alice, text: "two", start: 1, end: 2, final: true });
+    m.addChat({ author: bob, text: "link please", at: "2026-01-01T00:00:01.000Z" });
+    expect(m.readChat()).toEqual({
+      lines: [
+        { meeting_id: m.id, seq: 2, author: alice, text: "hi", at: "2026-01-01T00:00:00.000Z" },
+        {
+          meeting_id: m.id,
+          seq: 4,
+          author: bob,
+          text: "link please",
+          at: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+      next_seq: 4,
+    });
+    // A cursor from readSegments also fits: chat and segments share the seq counter.
+    expect(m.readChat(2)).toEqual({
+      lines: [
+        {
+          meeting_id: m.id,
+          seq: 4,
+          author: bob,
+          text: "link please",
+          at: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+      next_seq: 4,
+    });
+    expect(m.readChat(4)).toEqual({ lines: [], next_seq: 4 });
+    expect(m.readChat(9)).toEqual({ lines: [], next_seq: 9 });
+  });
+
+  it("bounds chat lines with the same replay ring as the segments", () => {
+    const { m } = meeting(2);
+    for (let i = 0; i < 4; i++) {
+      m.addChat({ author: alice, text: `c${i}`, at: String(i) });
+    }
+    expect(m.readChat().lines.map((l) => l.text)).toEqual(["c2", "c3"]);
+    expect(m.readChat(2).next_seq).toBe(4);
+  });
+
   it("emits state changes, keeps terminal states and records endedAt", () => {
     const { m, events } = meeting();
     expect(m.setState("joining")).toBe(true);
@@ -199,8 +245,10 @@ describe("Meeting", () => {
     m.removeParticipant("alice");
     expect(m.participants).toEqual([]);
     m.addSegment({ key: "a", speaker: alice, text: "x", start: 0, end: 0, final: true });
+    m.addChat({ author: alice, text: "y", at: "x" });
     m.clearTranscript();
     expect(m.readSegments().segments).toEqual([]);
+    expect(m.readChat().lines).toEqual([]);
     expect(m.replayAfter(0)).toEqual([]);
     m.addSegment({ key: "a", speaker: alice, text: "x", start: 0, end: 0, final: true });
     expect(m.readSegments().segments.length).toBe(1);

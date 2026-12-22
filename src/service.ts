@@ -11,6 +11,7 @@ import {
 import type { Logger } from "./log.js";
 import {
   Meeting,
+  type ChatLine,
   type MeetingState,
   type Person,
   type Platform,
@@ -100,6 +101,15 @@ export interface SayResult {
   cached?: boolean;
   /** Additive in contract v1.x: the line was stopped or dropped by say.cancel (barge-in). */
   cancelled?: true;
+}
+
+/** One row of `meeting.list`'s result: a meeting quorum holds that has not ended. */
+export interface MeetingSummary {
+  meeting_id: string;
+  platform: Platform;
+  state: MeetingState;
+  /** Present on a meeting a scheduled join created or returned. */
+  schedule_id?: string;
 }
 
 export class Quorum {
@@ -199,6 +209,19 @@ export class Quorum {
       throw new QuorumError("lobby_timeout", LOBBY_TIMEOUT_MESSAGE);
     }
     throw new QuorumError("not_live", `the meeting is ${m.state}, not live`);
+  }
+
+  /** The after_seq cursor transcript.read and chat.read share, 0 when absent. */
+  private afterSeq(args: Args): number {
+    const after = args.after_seq;
+    if (
+      after !== undefined &&
+      after !== null &&
+      (typeof after !== "number" || !Number.isInteger(after) || after < 0)
+    ) {
+      throw new QuorumError("invalid_argument", "after_seq must be a non-negative integer");
+    }
+    return typeof after === "number" ? after : 0;
   }
 
   /**
@@ -457,15 +480,40 @@ export class Quorum {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);
-      const after = args.after_seq;
-      if (
-        after !== undefined &&
-        after !== null &&
-        (typeof after !== "number" || !Number.isInteger(after) || after < 0)
-      ) {
-        throw new QuorumError("invalid_argument", "after_seq must be a non-negative integer");
-      }
-      return m.readSegments(typeof after === "number" ? after : 0);
+      return m.readSegments(this.afterSeq(args));
+    });
+  }
+
+  /**
+   * meeting.list: every meeting quorum holds that has not ended, oldest first — the same
+   * meetings whose current state the unfiltered /events stream opens with, so a consumer that
+   * lost the stream (or restarted) can find its meetings again.
+   */
+  meetingList(): Promise<ToolResult<{ meetings: MeetingSummary[] }>> {
+    return this.run(async () => ({
+      meetings: this.opts.registry
+        .all()
+        .filter((m) => !m.terminal)
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((m) => ({
+          meeting_id: m.id,
+          platform: m.platform,
+          state: m.state,
+          ...(m.scheduleId ? { schedule_id: m.scheduleId } : {}),
+        })),
+    }));
+  }
+
+  /**
+   * chat.read: the meeting's chat lines after a cursor, mirroring transcript.read, so a consumer
+   * that had no SSE stream open still sees what people typed. Works on an ended meeting while
+   * quorum still holds it, like transcript.read.
+   */
+  chatRead(raw: unknown): Promise<ToolResult<{ lines: ChatLine[]; next_seq: number }>> {
+    return this.run(async () => {
+      const args = asArgs(raw);
+      const m = this.meeting(args);
+      return m.readChat(this.afterSeq(args));
     });
   }
 

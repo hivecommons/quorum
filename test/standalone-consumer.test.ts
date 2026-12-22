@@ -178,10 +178,46 @@ describe("a second consumer without hive", () => {
         },
       );
 
+      // 7b. A chat line typed while it had no stream open is not lost either: chat.read pulls
+      // it with the same cursor discipline (chat and segments share the seq counter).
+      fake.broadcast({
+        type: "chat_message",
+        meeting: { id: 100 },
+        sender: "Alice",
+        text: "typed while offline",
+        timestamp: 1783728000000,
+      });
+      await until(() => h.q.quorum.registry.get(id)?.lastSeq === 3);
+      const cr = await call(client, "chat.read", { meeting_id: id });
+      expect(cr).toMatchObject({ ok: true, next_seq: 3 });
+      expect(cr.lines).toEqual([
+        {
+          meeting_id: id,
+          seq: 3,
+          author: { id: "Alice", name: "Alice" },
+          text: "typed while offline",
+          at: new Date(1783728000000).toISOString(),
+        },
+      ]);
+      expect(await call(client, "chat.read", { meeting_id: id, after_seq: 3 })).toMatchObject({
+        ok: true,
+        lines: [],
+        next_seq: 3,
+      });
+
+      // 7c. And it can enumerate the meetings without a stream: meeting.list.
+      const ml = await call(client, "meeting.list", {});
+      expect(ml).toMatchObject({ ok: true });
+      expect(ml.meetings).toEqual([{ meeting_id: id, platform: "google_meet", state: "live" }]);
+
       // 8. And leaves, like any consumer that is done with the meeting.
       expect(await call(client, "meeting.leave", { meeting_id: id })).toMatchObject({
         ok: true,
         state: "ended",
+      });
+      expect(await call(client, "meeting.list", {})).toMatchObject({
+        ok: true,
+        meetings: [],
       });
     } finally {
       await client.close();
