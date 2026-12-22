@@ -16,3 +16,11 @@ The decision on the release bundle's platform matrix ([#248](https://github.com/
 
 - **Supported: Linux — glibc and musl — on amd64 and arm64.** That is what CI smoke-tests before every release, and it is stated in the README's "Release bundle" section next to the Node 22 floor.
 - **Other operating systems are a documented degraded mode, not a promise.** The bundle runs on macOS and Windows with everything except Discord; Discord answers `platform_unavailable` until `@snazzah/davey` is installed next to the bundle. Widening the matrix (davey publishes prebuilt binaries for both) is a follow-up only if a real non-Linux consumer appears.
+
+## Self-hosted audio services
+
+The decision on the standalone direction's missing STT/TTS leg — the services behind `QUORUM_TRANSCRIBE_URL` and `QUORUM_TTS_URL` existed only as hive-cluster manifests, so Discord and the companion were not actually reachable standalone ([#263](https://github.com/hivecommons/quorum/issues/263)) — is:
+
+- **[`deploy/selfhost/`](../deploy/selfhost/README.md) is the supported self-host story for the non-Vexa platforms.** A docker-compose recipe running the same Whisper (`vexa-transcription-cpu`, `small` baked in) and Kokoro-FastAPI images the shared cluster serves, digest-pinned on the cluster's own build, with a smoke test CI runs on both architectures when the recipe changes and weekly. With it, Discord and the companion run end to end with no Vexa and no hive infrastructure — the fallback platforms [#255](https://github.com/hivecommons/quorum/issues/255) leans on are now real.
+- **Any OpenAI-compatible services satisfying the shapes [docs/contract.md](contract.md) fixes remain supported.** The recipe is the convenience; the contract (`/v1/audio/transcriptions` with `prompt`/`hotwords`, `/v1/audio/speech` answering 24 kHz mono PCM) is the requirement.
+- **Naming tested off-the-shelf servers without a recipe, and scoping standalone to transcript-less Discord, were not taken:** the reusable-server direction ([#209](https://github.com/hivecommons/quorum/issues/209)) needs at least one platform a second consumer can run end to end, and the components were already open source and running in production shape — the recipe was the last missing piece.
