@@ -167,6 +167,7 @@ describe("loadConfig", () => {
       QUORUM_TRANSCRIBE_URL: "http://stt/",
       QUORUM_CHAT_MAX_CHARS: "50",
       QUORUM_DISCORD_COMMANDS: "global",
+      QUORUM_DISCORD_COMMAND_NAME: "notes",
       QUORUM_VEXA_VOICE: "yes",
       QUORUM_LOG_LEVEL: "debug",
       QUORUM_TOKEN_FILE: " /t ",
@@ -178,17 +179,22 @@ describe("loadConfig", () => {
       transcribeUrl: "http://stt",
       chatMaxChars: 50,
       discordCommands: "global",
+      discordCommandName: "notes",
       vexaVoiceDefault: true,
       logLevel: "debug",
       tokenFile: "/t",
     });
     expect(loadConfig({ QUORUM_VEXA_VOICE: "off" }).vexaVoiceDefault).toBe(false);
+    expect(loadConfig({}).discordCommandName).toBe("hive");
   });
 
   it.each([
     [{ QUORUM_CHAT_MAX_CHARS: "0" }, /positive integer/],
     [{ QUORUM_CHAT_MAX_CHARS: "1.5" }, /positive integer/],
     [{ QUORUM_DISCORD_COMMANDS: "some" }, /guild, global or off/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "Notes" }, /QUORUM_DISCORD_COMMAND_NAME must be/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "take notes" }, /lowercase letters/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "x".repeat(33) }, /1-32/],
     [{ QUORUM_VEXA_VOICE: "maybe" }, /true or false/],
     [{ QUORUM_LISTEN: "nope" }, /host:port/],
     [

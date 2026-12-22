@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
+import { DiscordAdapter, HIVE_COMMAND, discordCommand } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
@@ -1460,7 +1460,7 @@ describe("/hive slash commands", () => {
     });
     expect(i1.replies[0]).toMatchObject({
       flags: 64,
-      content: expect.stringContaining("once hive approves"),
+      content: expect.stringContaining("Asked hive to join"),
     });
 
     const again = interaction({ sub: "join" });
@@ -1586,6 +1586,41 @@ describe("DiscordAdapter lifecycle", () => {
     const { a: g4, lines: l4 } = adapter(r4, { QUORUM_DISCORD_COMMANDS: "global" });
     await g4.start("t");
     expect(l4.some((l) => l.includes("global refused"))).toBe(true);
+  });
+
+  it("registers and answers the command under QUORUM_DISCORD_COMMAND_NAME", async () => {
+    const r = fakeRuntime();
+    const g = new FakeGuild("777777");
+    r.client.guildMap.set(g.id, g);
+    const { a } = adapter(r, { QUORUM_DISCORD_COMMAND_NAME: "notes" });
+    await a.start("t");
+    expect(g.commandSets).toEqual([[discordCommand("notes")]]);
+    expect(discordCommand("notes").description).toBe(
+      "Ask notes to take notes in your voice channel",
+    );
+
+    const old = interaction({ sub: "join", command: "hive" });
+    r.client.emit("interactionCreate", old);
+    const cases = [
+      [interaction({ sub: "join", command: "notes", guildId: null }), "Use /notes in a server."],
+      [
+        interaction({ sub: "join", command: "notes", channelId: null }),
+        "Join a voice channel first, then run /notes join.",
+      ],
+      [interaction({ sub: "leave", command: "notes" }), "Notes is not in a voice channel here."],
+      [
+        interaction({ sub: "join", command: "notes" }),
+        "Asked notes to join this voice channel. It joins once approved.",
+      ],
+      [interaction({ sub: "join", command: "notes" }), "Notes is already waiting for approval."],
+    ] as const;
+    for (const [i, msg] of cases) {
+      r.client.emit("interactionCreate", i);
+      await until(() => i.replies.length === 1);
+      expect(i.replies[0]?.content).toBe(msg);
+    }
+    expect(old.replies).toEqual([]);
+    await a.close();
   });
 
   it("answers platform_unavailable before login completes and ends live meetings on close", async () => {

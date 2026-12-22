@@ -71,14 +71,32 @@ const VOICE_PERMISSIONS: ReadonlyArray<readonly [bigint, string]> = [
 ];
 const SPEAK_PERMISSION: readonly [bigint, string] = [1n << 21n, "Speak"];
 
-export const HIVE_COMMAND = {
-  name: "hive",
-  description: "Ask hive to take notes in your voice channel",
-  options: [
-    { type: 1, name: "join", description: "Ask hive to join your current voice channel" },
-    { type: 1, name: "leave", description: "Make hive leave the voice channel" },
-  ],
-};
+/**
+ * The slash command members use to ask for the bot, named by QUORUM_DISCORD_COMMAND_NAME
+ * (default `hive`) so a deployment other than hive's registers its own name.
+ */
+export function discordCommand(name: string): {
+  name: string;
+  description: string;
+  options: Array<{ type: number; name: string; description: string }>;
+} {
+  return {
+    name,
+    description: `Ask ${name} to take notes in your voice channel`,
+    options: [
+      { type: 1, name: "join", description: `Ask ${name} to join your current voice channel` },
+      { type: 1, name: "leave", description: `Make ${name} leave the voice channel` },
+    ],
+  };
+}
+
+/** The command as hive's deployments register it (the default name). */
+export const HIVE_COMMAND = discordCommand("hive");
+
+/** "hive" -> "Hive", for a reply that starts with the bot's command name. */
+function capitalized(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 interface Live {
   connection: VoiceConnectionLike;
@@ -184,8 +202,11 @@ export class DiscordAdapter implements PlatformAdapter {
   private rnnoise: DenoiseFactory | undefined;
   /** Distinguishes each voice connection this adapter opens; see nextVoiceGroup. */
   private joinSeq = 0;
+  /** The registered slash command (QUORUM_DISCORD_COMMAND_NAME). */
+  private readonly command: ReturnType<typeof discordCommand>;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
+    this.command = discordCommand(opts.config.discordCommandName);
     this.client = opts.runtime.createClient({ messageContent: true });
     this.now = opts.now ?? Date.now;
     this.synth = opts.tts ? new SpeechSynth(opts.tts, opts.config.ttsCacheMaxBytes) : undefined;
@@ -201,7 +222,7 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /**
-   * Logs in and registers the /hive command. Resolves once the client is ready. Typed chat needs
+   * Logs in and registers the slash command (QUORUM_DISCORD_COMMAND_NAME, default /hive). Resolves once the client is ready. Typed chat needs
    * the privileged MessageContent intent; when Discord refuses it, quorum logs that once and logs
    * in again without it, so voice keeps working and only typed chat is lost.
    */
@@ -255,12 +276,14 @@ export class DiscordAdapter implements PlatformAdapter {
     const scope = this.opts.config.discordCommands;
     try {
       if (scope === "global") {
-        await this.client.application?.commands.set([HIVE_COMMAND]);
+        await this.client.application?.commands.set([this.command]);
       } else if (scope === "guild") {
         await Promise.all([...this.client.guilds.cache.values()].map((g) => this.registerGuild(g)));
       }
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive", { error: String(err) });
+      this.opts.log.warn(`discord: could not register /${this.command.name}`, {
+        error: String(err),
+      });
     }
   }
 
@@ -269,9 +292,9 @@ export class DiscordAdapter implements PlatformAdapter {
       return;
     }
     try {
-      await g.commands.set([HIVE_COMMAND]);
+      await g.commands.set([this.command]);
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive in a guild", {
+      this.opts.log.warn(`discord: could not register /${this.command.name} in a guild`, {
         guild: g.id,
         error: String(err),
       });
@@ -1270,13 +1293,13 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private async onInteraction(i: InteractionLike): Promise<void> {
-    if (!i.isChatInputCommand() || i.commandName !== HIVE_COMMAND.name) {
+    if (!i.isChatInputCommand() || i.commandName !== this.command.name) {
       return;
     }
     const sub = i.options.getSubcommand();
     const guildId = i.guildId;
     if (!guildId) {
-      await i.reply({ content: "Use /hive in a server.", flags: EPHEMERAL });
+      await i.reply({ content: `Use /${this.command.name} in a server.`, flags: EPHEMERAL });
       return;
     }
     if (sub === "join") {
@@ -1290,7 +1313,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const channelId = i.member?.voice?.channelId ?? null;
     if (!channelId) {
       await i.reply({
-        content: "Join a voice channel first, then run /hive join.",
+        content: `Join a voice channel first, then run /${this.command.name} join.`,
         flags: EPHEMERAL,
       });
       return;
@@ -1301,7 +1324,7 @@ export class DiscordAdapter implements PlatformAdapter {
     if (existing) {
       const what =
         existing.state === "requested" ? "is already waiting for approval" : "is already here";
-      await i.reply({ content: `Hive ${what}.`, flags: EPHEMERAL });
+      await i.reply({ content: `${capitalized(this.command.name)} ${what}.`, flags: EPHEMERAL });
       return;
     }
     const meeting = new Meeting({
@@ -1329,7 +1352,7 @@ export class DiscordAdapter implements PlatformAdapter {
     timer.unref();
     this.requestTimers.set(meeting.id, timer);
     await i.reply({
-      content: "Asked hive to join this voice channel. It joins once hive approves.",
+      content: `Asked ${this.command.name} to join this voice channel. It joins once approved.`,
       flags: EPHEMERAL,
     });
   }
@@ -1341,10 +1364,13 @@ export class DiscordAdapter implements PlatformAdapter {
       this.opts.registry.findActive((m) => inGuild(m) && m.channelId === channelId) ??
       this.opts.registry.findActive(inGuild);
     if (!meeting) {
-      await i.reply({ content: "Hive is not in a voice channel here.", flags: EPHEMERAL });
+      await i.reply({
+        content: `${capitalized(this.command.name)} is not in a voice channel here.`,
+        flags: EPHEMERAL,
+      });
       return;
     }
     this.leaveWith(meeting, "leave_command");
-    await i.reply({ content: "Hive left the voice channel." });
+    await i.reply({ content: `${capitalized(this.command.name)} left the voice channel.` });
   }
 }
