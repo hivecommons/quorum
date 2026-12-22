@@ -168,7 +168,7 @@ npm install --prefix /opt/quorum --no-save @snazzah/davey@0.1.12
 
 Without it quorum runs normally and logs `discord disabled`; Discord tools answer `platform_unavailable`. CI smoke-tests the bundle both ways, from a directory with no other `node_modules`, on amd64 and arm64 runners before a release is published.
 
-Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge, then push a tag `v<version>`. `.github/workflows/release.yml` checks that the tag matches, runs lint, typecheck, tests and the build, smoke-tests on both architectures, and creates the GitHub release with both assets.
+Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge, then push a tag `v<version>`. `.github/workflows/release.yml` checks that the tag matches, runs lint, typecheck, tests and the build, smoke-tests on both architectures, and creates the GitHub release with both assets. If the release changes the audio path — `src/audio.ts`, `src/discord/`, `src/tts.ts`, `src/transcribe.ts`, or the transcription, TTS or noise configuration — also run the manual betty-sim check first and keep its scorecard with the release: [runbooks/audio-path-release-check.md](runbooks/audio-path-release-check.md).
 
 ## Local development
 
