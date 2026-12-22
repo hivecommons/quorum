@@ -1,0 +1,88 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { VexaClient } from "../src/vexa/client.js";
+
+// docs/vexa-compatibility.md tells a standalone consumer what quorum asks of Vexa, route by
+// route (#255). The tables there are hand-maintained; these checks hold them to the routes
+// src/vexa/client.ts actually calls and the frames src/vexa/adapter.ts actually routes on, so
+// a route or frame added in code cannot leave the page silently stale — the same doc-guard
+// pattern as test/mcp-tools-docs.test.ts.
+
+function read(path: string): string {
+  return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+}
+
+function docSection(heading: string): string {
+  const doc = read("docs/vexa-compatibility.md");
+  const start = doc.indexOf(`### ${heading}`);
+  expect(start, `docs/vexa-compatibility.md has no '### ${heading}' section`).toBeGreaterThan(-1);
+  const ends = [doc.indexOf("\n### ", start + 1), doc.indexOf("\n## ", start + 1)].filter(
+    (i) => i !== -1,
+  );
+  const stop = ends.length > 0 ? Math.min(...ends) : -1;
+  return doc.slice(start, stop === -1 ? undefined : stop);
+}
+
+/** The backticked first-column cells of a doc section's tables. */
+function firstColumn(section: string): string[] {
+  return [...section.matchAll(/^\| `([^`]+)`/gm)].map((m) => m[1] ?? "").sort();
+}
+
+describe("docs/vexa-compatibility.md", () => {
+  it("lists every Vexa REST route the client calls, and nothing else", async () => {
+    const PLATFORM = "pform";
+    const NATIVE = "natid";
+    const REQUEST = "reqid";
+    const calls: Array<[string, string]> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push([
+        init?.method ?? "GET",
+        new URL(url instanceof Request ? url.url : url.toString()).pathname,
+      ]);
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = new VexaClient({
+      baseUrl: "http://vexa",
+      apiKey: () => "k",
+      timeoutMs: 1000,
+      fetchImpl,
+    });
+    await c.createBot({ platform: PLATFORM, native_meeting_id: NATIVE });
+    await c.stopBot(PLATFORM, NATIVE);
+    await c.postChat(PLATFORM, NATIVE, "line");
+    await c.chatStatus(PLATFORM, NATIVE, REQUEST);
+    await c.speak(PLATFORM, NATIVE, "line");
+    await c.speakStatus(PLATFORM, NATIVE, REQUEST);
+    await c.deleteMeeting(PLATFORM, NATIVE);
+    await c.listBots(PLATFORM);
+
+    const template = (path: string): string =>
+      path
+        .split("/")
+        .map((seg) =>
+          seg === PLATFORM
+            ? "{platform}"
+            : seg === NATIVE
+              ? "{native_id}"
+              : seg === REQUEST
+                ? "{request_id}"
+                : seg,
+        )
+        .join("/");
+    const called = [...new Set(calls.map(([m, p]) => `${m} ${template(p)}`))].sort();
+    expect(called.length).toBeGreaterThan(0);
+    expect(firstColumn(docSection("REST routes"))).toEqual(called);
+  });
+
+  it("lists every ws frame the adapter routes on, and nothing else", () => {
+    const src = read("src/vexa/adapter.ts");
+    const start = src.indexOf("switch (frame.type)");
+    expect(start, "src/vexa/adapter.ts has no 'switch (frame.type)'").toBeGreaterThan(-1);
+    const stop = src.indexOf("\n  private ", start);
+    const body = src.slice(start, stop === -1 ? undefined : stop);
+    const cases = [...body.matchAll(/case "([a-z_.]+)":/g)].map((m) => m[1] ?? "");
+    const frames = [...new Set(cases)].sort();
+    expect(frames.length).toBeGreaterThan(0);
+    expect(firstColumn(docSection("The /ws feed"))).toEqual(frames);
+  });
+});

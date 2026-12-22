@@ -18,6 +18,15 @@ The RFC's phase list ends with "Calendar auto-join comes after." The decision on
 - **Calendar auto-join is deferred, not implied-pending.** Full per-tenant calendar integration stays open as a later phase, to be revisited now that scheduled join is in use, if real calendars prove necessary.
 - **Ad-hoc joins remain the manual hand-off:** a person pastes the meeting URL into `meeting.join` (README, "How hive runs it"), or on Discord asks with `/hive join` and hive approves.
 
+## The Vexa a standalone consumer runs
+
+Running without hive ([#209](https://github.com/hivecommons/quorum/issues/209)) left "your Vexa
+deployment" undefined. The decision ([#255](https://github.com/hivecommons/quorum/issues/255)) is
+that a self-hosted upstream Vexa is the supported choice, with the two gaps that still need the
+fork — spoken replies and in-meeting chat outside Google Meet — recorded route by route in
+[docs/vexa-compatibility.md](vexa-compatibility.md), which shrinks as
+[#206](https://github.com/hivecommons/quorum/issues/206)'s upstreaming queue lands.
+
 ## Release-bundle platform support
 
 The decision on the release bundle's platform matrix ([#248](https://github.com/hivecommons/quorum/issues/248)) is:
