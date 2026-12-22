@@ -1,7 +1,7 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes and status codes, the seven meeting states and five platforms,
+ * ok/error, the companion routes and status codes, the seven meeting states and five platforms, the Vexa websocket events,
  * the build's own version constants), never from caller input: no meeting ids, user ids, URLs or
  * error strings.
  */
@@ -19,6 +19,8 @@ export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
 /** The two `/events` subscription modes: one meeting's stream, or every meeting's. */
 export type SseScope = "meeting" | "all";
+/** Vexa gateway websocket lifecycle events, counted at the log site that names each one. */
+export type VexaWsEvent = "reconnect" | "dropped_frame" | "pong_timeout" | "error";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -228,6 +230,10 @@ export class Metrics {
     "quorum_sse_events_sent_total",
     "SSE events written to connected /events streams, snapshot and replay included.",
   );
+  private readonly vexaWsEvents = new CounterFamily(
+    "quorum_vexa_ws_events_total",
+    "Vexa gateway websocket lifecycle events by event.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   private meetingsProvider: (() => readonly Meeting[]) | undefined;
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
@@ -325,6 +331,15 @@ export class Metrics {
     this.sseEventsSent.inc({});
   }
 
+  /**
+   * A Vexa gateway websocket lifecycle event, counted where it is logged: a re-open after a drop
+   * (`reconnect`), a non-JSON frame (`dropped_frame`), a ping-watchdog termination
+   * (`pong_timeout`) or a socket error (`error`).
+   */
+  vexaWsEvent(event: VexaWsEvent): void {
+    this.vexaWsEvents.inc({ event });
+  }
+
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -376,6 +391,7 @@ export class Metrics {
       ...this.mcpRejections.render(),
       ...this.sseClients.render(),
       ...this.sseEventsSent.render(),
+      ...this.vexaWsEvents.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
