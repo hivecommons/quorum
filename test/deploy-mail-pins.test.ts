@@ -71,7 +71,7 @@ describe("deploy/hive-oke/mail consistency", () => {
     expect(tlsSync).toMatch(/\bdst=hive-mx-tls\b/);
     expect(tlsSync).toMatch(/create secret tls "\$dst"/);
     // ...and install.sh seeds that Secret once with a Job made from the same CronJob.
-    const cronJob = tlsSync.match(/kind: CronJob\nmetadata:\n  name: (\S+)/)?.[1] ?? "";
+    const cronJob = tlsSync.match(/kind: CronJob\nmetadata:\n {2}name: (\S+)/)?.[1] ?? "";
     expect(cronJob).toBe("hive-mx-tls-sync");
     expect(install).toContain(`--from=cronjob/${cronJob}`);
   });
