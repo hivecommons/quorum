@@ -98,7 +98,10 @@ describe("Segmenter", () => {
     // Still open when the channel stops: the flush path reports it too.
     seg.push(tone(40));
     expect(seg.flush()).toBeUndefined();
-    expect(drops).toEqual([{ speechMs: 40, durationMs: 140 }, { speechMs: 40, durationMs: 40 }]);
+    expect(drops).toEqual([
+      { speechMs: 40, durationMs: 140 },
+      { speechMs: 40, durationMs: 40 },
+    ]);
     // A kept utterance is never reported.
     seg.push(concat(tone(300), silence(120)));
     expect(drops).toHaveLength(2);

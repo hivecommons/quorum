@@ -29,18 +29,18 @@ call names a meeting, so failures can be attributed to one meeting with
 several live. A `meeting.join` that fails carries no id in its tool result;
 its own `meeting.join failed` line logs the id quorum minted for it.
 
-| Signal                                                                            | What people see                                                          | Go to                           |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
-| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
-| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
-| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
+| Signal                                                                            | What people see                                                                 | Go to                           |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------- |
+| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                    | [Auth](#auth)                   |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                          | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail                   | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                           | [Transcription](#transcription) |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                       | [Transcription](#transcription) |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript              | [Transcription](#transcription) |
 | `quorum_companion_vad_dropped_total` rising with transcription healthy            | Companion: speech missing from the transcript while every other signal is green | [Companion VAD](#companion-vad) |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
-| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent        | [TTS](#tts)                     |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                     | [Discord](#discord)             |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                              | [Tool errors](#tool-errors)     |
 
 The `vexa` and `discord` series exist only when that adapter is configured; a
 missing series is a configuration question, not an outage. The companion series
@@ -173,7 +173,7 @@ counts as speech when its RMS level reaches `QUORUM_COMPANION_VAD_THRESHOLD`
 (default 500 on the int16 scale), and an utterance with less than
 `QUORUM_COMPANION_MIN_SPEECH_MS` of speech frames is discarded as noise.
 A rising `quorum_companion_vad_dropped_total` therefore means speech was
-lost *before* transcription: `quorum_adapter_connected{adapter="companion"}`
+lost _before_ transcription: `quorum_adapter_connected{adapter="companion"}`
 stays 1, chunks are still accepted with 200, and
 `quorum_upstream_requests_total{service="transcribe"}` stays flat or healthy,
 because no request is ever made for the dropped audio. The same rise with
