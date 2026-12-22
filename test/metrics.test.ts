@@ -259,6 +259,15 @@ describe("GET /metrics", () => {
 
   it("counts /mcp requests refused at the transport layer, which never become tool calls", async () => {
     const auth = { Authorization: `Bearer ${TOKEN}` };
+    // The harness's own MCP client opens a standalone GET /mcp stream, which quorum answers 405,
+    // so the series already has a count before this test sends anything: assert on the delta.
+    const count = (text: string, status: string): number => {
+      const m = new RegExp(
+        `quorum_mcp_requests_rejected_total\\{status="${status}"\\} (\\d+)`,
+      ).exec(text);
+      return m ? Number(m[1]) : 0;
+    };
+    const before = await (await scrape(`Bearer ${TOKEN}`)).text();
     // A non-POST, a body past the default 1 MiB limit, and unparseable JSON: each is
     // answered inline and none reaches CallToolRequestSchema, so no tool counter moves.
     const wrongMethod = await fetch(h.q.url + "/mcp", { method: "GET", headers: auth });
@@ -276,9 +285,9 @@ describe("GET /metrics", () => {
     });
     expect(unparseable.status).toBe(400);
     const text = await (await scrape(`Bearer ${TOKEN}`)).text();
-    expect(text).toContain('quorum_mcp_requests_rejected_total{status="405"} 1');
-    expect(text).toContain('quorum_mcp_requests_rejected_total{status="413"} 1');
-    expect(text).toContain('quorum_mcp_requests_rejected_total{status="400"} 1');
+    expect(count(text, "405") - count(before, "405")).toBe(1);
+    expect(count(text, "413") - count(before, "413")).toBe(1);
+    expect(count(text, "400") - count(before, "400")).toBe(1);
     expect(text).not.toContain('tool="unknown"');
   });
 

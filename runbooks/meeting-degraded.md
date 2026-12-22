@@ -38,7 +38,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | Signal                                                                            | What people see                                                          | Go to                           |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
 | `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
-| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport)  |
+| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport) |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |

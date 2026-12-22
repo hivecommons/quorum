@@ -1761,7 +1761,9 @@ describe("Discord voice watchdog", () => {
     await new Promise((r) => setTimeout(r, 1700));
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
-    expect(log.warns()).toHaveLength(0);
+    // The harness's MCP client opens GET /mcp, which quorum refuses with a rate-limited warn; that
+    // is the transport, not the voice connection this test is about.
+    expect(log.warns().filter((l) => !l.includes("mcp request rejected"))).toHaveLength(0);
   });
 
   it("rides out a brief disconnect that recovers on its own", async () => {
