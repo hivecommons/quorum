@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
   openSse,
@@ -21,28 +22,32 @@ const SYNC_SETTLE_MS = 20;
 /** Whether this harness's feed has opened and its first REST read has been answered. */
 let feedSynced = false;
 
-function start(env: Record<string, string> = {}): Promise<Harness> {
+function start(env: Record<string, string> = {}, log: Logger = silentLogger): Promise<Harness> {
   feedSynced = false;
-  return startHarness({
-    QUORUM_VEXA_URL: fake.url,
-    QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
-    QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
-    QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
-    QUORUM_CHAT_MAX_CHARS: "20",
-    QUORUM_CHAT_CONFIRM_TIMEOUT_MS: "200",
-    QUORUM_CHAT_CONFIRM_POLL_MS: "10",
-    QUORUM_SAY_CONFIRM_TIMEOUT_MS: "300",
-    QUORUM_SAY_POLL_MS: "10",
-    QUORUM_LOBBY_TIMEOUT_S: "90",
-    ...env,
-  });
+  return startHarness(
+    {
+      QUORUM_VEXA_URL: fake.url,
+      QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
+      QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
+      QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
+      QUORUM_CHAT_MAX_CHARS: "20",
+      QUORUM_CHAT_CONFIRM_TIMEOUT_MS: "200",
+      QUORUM_CHAT_CONFIRM_POLL_MS: "10",
+      QUORUM_SAY_CONFIRM_TIMEOUT_MS: "300",
+      QUORUM_SAY_POLL_MS: "10",
+      QUORUM_LOBBY_TIMEOUT_S: "90",
+      ...env,
+    },
+    undefined,
+    log,
+  );
 }
 
 /** Replaces the harness with one started with other settings. */
-async function restart(env: Record<string, string>): Promise<void> {
+async function restart(env: Record<string, string>, log?: Logger): Promise<void> {
   await h.close();
   await fresh();
-  h = await start(env);
+  h = await start(env, log);
 }
 
 /** Waits for the last harness's feed to be gone, so joinMeet waits for this one's subscription. */
@@ -1165,6 +1170,40 @@ describe("meeting.leave, meeting.delete and status", () => {
     fake.rejectWs = false;
     await until(() => h.q.quorum.registry.get(id)?.state === "live", 5000);
     expect(fake.subscribeFrames.at(-1)).toMatchObject({ action: "subscribe" });
+  });
+
+  it("retries a failed reconnect resync once before warning", async () => {
+    await restart({ QUORUM_VEXA_RESYNC_RETRY_MS: "10" });
+    const id = await goLive();
+    const row = fake.rows[0];
+    if (row) row.status = "completed";
+    // The first read after the reconnect fails; the retry must still land the new state.
+    let reads = 0;
+    fake.on("GET", /^\/bots/, () =>
+      ++reads === 1 ? { status: 500, body: { detail: "db down" } } : undefined,
+    );
+    fake.dropSockets();
+    await until(() => h.q.quorum.registry.get(id)?.state === "ended", 5000);
+    expect(reads).toBeGreaterThanOrEqual(2);
+  });
+
+  it("warns, naming the meeting, when the reconnect resync fails twice", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    await restart(
+      { QUORUM_VEXA_RESYNC_RETRY_MS: "10" },
+      { ...silentLogger, warn: (msg, fields) => warns.push({ msg, fields }) },
+    );
+    const id = await goLive();
+    fake.on("GET", /^\/bots/, { status: 500, body: { detail: "db down" } });
+    fake.dropSockets();
+    await until(() => warns.some((w) => w.msg === "vexa: resync failed"));
+    expect(warns.find((w) => w.msg === "vexa: resync failed")?.fields).toMatchObject({
+      platform: "google_meet",
+      native_meeting_id: "abc-defg-hij",
+      meeting_id: id,
+    });
+    // Nothing moved the state, but the log now names the stale meeting.
+    expect(h.q.quorum.registry.get(id)?.state).toBe("live");
   });
 });
 

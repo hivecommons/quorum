@@ -32,6 +32,7 @@ export const DEFAULTS = {
   vexaTimeoutMs: 15_000,
   wsBackoffMinMs: 1000,
   wsBackoffMaxMs: 30_000,
+  vexaResyncRetryMs: 1000,
   sseHeartbeatS: 15,
   meetingRetentionS: 3600,
   maxBodyBytes: 1_048_576,
@@ -118,6 +119,8 @@ export interface Config {
   vexaTimeoutMs: number;
   wsBackoffMinMs: number;
   wsBackoffMaxMs: number;
+  /** Delay before the one retry of a reconnect resync (QUORUM_VEXA_RESYNC_RETRY_MS). */
+  vexaResyncRetryMs: number;
   sseHeartbeatS: number;
   meetingRetentionS: number;
   maxBodyBytes: number;
@@ -334,6 +337,11 @@ export function loadConfig(env: Env = process.env): Config {
     vexaTimeoutMs: positiveInt(env, "QUORUM_VEXA_TIMEOUT_MS", DEFAULTS.vexaTimeoutMs),
     wsBackoffMinMs: positiveInt(env, "QUORUM_VEXA_WS_BACKOFF_MIN_MS", DEFAULTS.wsBackoffMinMs),
     wsBackoffMaxMs: positiveInt(env, "QUORUM_VEXA_WS_BACKOFF_MAX_MS", DEFAULTS.wsBackoffMaxMs),
+    vexaResyncRetryMs: nonNegativeInt(
+      env,
+      "QUORUM_VEXA_RESYNC_RETRY_MS",
+      DEFAULTS.vexaResyncRetryMs,
+    ),
     sseHeartbeatS: positiveInt(env, "QUORUM_SSE_HEARTBEAT_S", DEFAULTS.sseHeartbeatS),
     meetingRetentionS: positiveInt(env, "QUORUM_MEETING_RETENTION_S", DEFAULTS.meetingRetentionS),
     maxBodyBytes: positiveInt(env, "QUORUM_MAX_BODY_BYTES", DEFAULTS.maxBodyBytes),

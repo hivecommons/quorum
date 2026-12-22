@@ -82,6 +82,7 @@ export async function startQuorum(
       sayConfirmTimeoutMs: config.sayConfirmTimeoutMs,
       sayPollMs: config.sayPollMs,
       leaveDrainTimeoutMs: config.leaveDrainTimeoutMs,
+      resyncRetryMs: config.vexaResyncRetryMs,
     });
     adapters.google_meet = vexa;
     adapters.teams = vexa;

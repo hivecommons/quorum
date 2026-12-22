@@ -62,7 +62,7 @@ is speech that is actually lost.
 ## Vexa
 
 Logs: `vexa ws closed`, `vexa ws error`, `vexa ws: no pong, reconnecting`,
-`vexa ws: no API key, retrying`.
+`vexa ws: no API key, retrying`, `vexa: resync failed`.
 
 1. Quorum reconnects the websocket on its own with jittered backoff up to
    `QUORUM_VEXA_WS_BACKOFF_MAX_MS` (30 s). A gauge that is 0 for longer than
@@ -82,6 +82,13 @@ Logs: `vexa ws closed`, `vexa ws error`, `vexa ws: no pong, reconnecting`,
 4. Running bots survive a quorum restart: a restarted quorum asked to join the
    same meeting adopts the bot. Restarting quorum is safe if the websocket will
    not come back, but it will not fix a gateway that is down.
+5. On every reconnect quorum re-reads each live meeting's bot over REST to
+   catch what changed while the feed was down. `vexa: resync failed` (one
+   retry, `QUORUM_VEXA_RESYNC_RETRY_MS` later) means the gateway answered the
+   websocket but not that REST read, and the meeting named in the line keeps
+   its old state until the feed or a `meeting.status` reports the truth — a
+   meeting stuck `live` long after it ended points at the gateway, not at the
+   meeting. Check it as in step 3.
 
 ## Transcription
 

@@ -135,6 +135,8 @@ export interface VexaAdapterOptions {
   sayPollMs?: number;
   /** Longest a leave waits for speech and chat on their way (QUORUM_LEAVE_DRAIN_TIMEOUT_MS). */
   leaveDrainTimeoutMs?: number;
+  /** Delay before the one retry of a reconnect resync (QUORUM_VEXA_RESYNC_RETRY_MS). */
+  resyncRetryMs?: number;
 }
 
 /** Delivery-record statuses Vexa answers for one chat send (meeting-api chat_delivery.py). */
@@ -179,7 +181,7 @@ export class VexaAdapter implements PlatformAdapter {
     });
     opts.stream.on("open", () => {
       for (const m of this.live()) {
-        void this.sync(m).catch(() => undefined);
+        void this.resync(m);
       }
     });
   }
@@ -286,6 +288,35 @@ export class VexaAdapter implements PlatformAdapter {
     const row = await this.findRow(meeting);
     if (row) {
       await this.applyStatus(meeting, row.status, row);
+    }
+  }
+
+  /**
+   * The reconnect resync: one retry, then a warn that names the meeting. This read is the only
+   * thing that moves a meeting which ended while the feed was down out of its stale state —
+   * nothing reconciles it later — so a single failed `listBots` right after a reconnect is worth
+   * one more try, and giving up must leave a line in the log instead of silence.
+   */
+  private async resync(meeting: Meeting): Promise<void> {
+    const retryMs = this.opts.resyncRetryMs ?? DEFAULTS.vexaResyncRetryMs;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.sync(meeting);
+        return;
+      } catch (err) {
+        if (attempt > 1) {
+          if (!meeting.terminal) {
+            this.opts.log.warn("vexa: resync failed", {
+              platform: meeting.platform,
+              native_meeting_id: meeting.nativeId,
+              meeting_id: meeting.id,
+              error: String(err),
+            });
+          }
+          return;
+        }
+        await sleep(retryMs);
+      }
     }
   }
 
