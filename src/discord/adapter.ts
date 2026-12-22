@@ -222,9 +222,10 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /**
-   * Logs in and registers the slash command (QUORUM_DISCORD_COMMAND_NAME, default /hive). Resolves once the client is ready. Typed chat needs
-   * the privileged MessageContent intent; when Discord refuses it, quorum logs that once and logs
-   * in again without it, so voice keeps working and only typed chat is lost.
+   * Logs in and registers the slash command (QUORUM_DISCORD_COMMAND_NAME, default /hive).
+   * Resolves once the client is ready. Typed chat needs the privileged MessageContent intent;
+   * when Discord refuses it, quorum logs that once and logs in again without it, so voice keeps
+   * working and only typed chat is lost.
    */
   async start(token: string): Promise<void> {
     try {
@@ -930,14 +931,15 @@ export class DiscordAdapter implements PlatformAdapter {
 
   /**
    * Leaves once the speech already queued has played (a last "Leaving now." is heard), waiting at
-   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The /hive leave command and a delete stop at once.
+   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The leave slash command (/hive leave by default) and a
+   * delete stop at once.
    */
   async leave(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     const waitMs = this.opts.config.leaveDrainTimeoutMs;
     if (live?.drained && waitMs > 0) {
       await waitUpTo(live.drained, waitMs);
-      // The meeting may have ended while this waited (/hive leave, a delete, a lost connection):
+      // The meeting may have ended while this waited (leave command, a delete, a lost connection):
       // its state and reason stand.
       if (meeting.terminal) {
         return;
