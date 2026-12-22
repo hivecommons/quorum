@@ -615,6 +615,7 @@ export class CompanionAdapter implements PlatformAdapter {
         });
       } catch (err) {
         this.opts.log.warn("companion: transcription failed; segment dropped", {
+          meeting_id: meeting.id,
           error: String(err),
         });
         this.opts.metrics?.segmentDropped("companion");

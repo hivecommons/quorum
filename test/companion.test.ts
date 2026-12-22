@@ -509,14 +509,14 @@ describe("companion early transcription", () => {
         }),
     } as unknown as Transcriber;
     const timings: Record<string, unknown>[] = [];
-    const warnings: string[] = [];
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
     const log: Logger = {
       ...silentLogger,
       info: (msg, fields) => {
         if (msg === "companion: segment timing") timings.push(fields ?? {});
       },
-      warn: (msg) => {
-        warnings.push(msg);
+      warn: (msg, fields) => {
+        warns.push({ msg, fields });
       },
     };
     const clock = { ms: T0 };
@@ -543,7 +543,7 @@ describe("companion early transcription", () => {
     const send = (pcm: Int16Array): void => {
       adapter.audio(meeting, "call", seq++, bytes(pcm));
     };
-    return { adapter, meeting, calls, timings, warnings, clock, segments, send };
+    return { adapter, meeting, calls, timings, warns, clock, segments, send };
   }
 
   /** Lets settled promises run their reactions. */
@@ -682,7 +682,25 @@ describe("companion early transcription", () => {
     await tick();
     expect(r.segments.map((s) => [s.text, s.final])).toEqual([["second ask", true]]);
     expect(r.timings).toMatchObject([{ stt_ms: 400, endpoint_ms: 500, early: false }]);
-    expect(r.warnings).toEqual([]);
+    expect(r.warns).toEqual([]);
+  });
+
+  it("names the meeting when a failed transcription drops the segment", async () => {
+    const r = rig({ QUORUM_COMPANION_EARLY_MS: "0" });
+    await r.adapter.join(r.meeting, { displayName: "Betty Bee", voice: false });
+    r.send(concat(tone(400), silence(200)));
+    r.send(silence(400));
+    await tick();
+    expect(r.calls).toHaveLength(1);
+    call(r.calls, 0).reject(new Error("down"));
+    await tick();
+    expect(r.warns).toEqual([
+      {
+        msg: "companion: transcription failed; segment dropped",
+        fields: { meeting_id: r.meeting.id, error: "Error: down" },
+      },
+    ]);
+    expect(r.segments).toEqual([]);
   });
 
   it("keeps the old behaviour with QUORUM_COMPANION_EARLY_MS=0, and logs no timing for an empty answer", async () => {

@@ -107,6 +107,17 @@ describe("Meeting", () => {
     expect(events[0]).toMatchObject({ state: "requested", guild_id: "1" });
   });
 
+  it("carries schedule_id on every state event of a scheduled meeting", () => {
+    const { m, events } = meeting();
+    m.scheduleId = "s_abc";
+    m.setState("joining");
+    m.setState("live");
+    expect(events.map((e) => (e.type === "state" ? e.schedule_id : undefined))).toEqual([
+      "s_abc",
+      "s_abc",
+    ]);
+  });
+
   it("tracks participants and clears the transcript", () => {
     const { m } = meeting();
     m.addParticipant({ id: "", name: "nobody" });

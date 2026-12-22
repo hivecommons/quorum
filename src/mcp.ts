@@ -47,6 +47,57 @@ export const TOOLS = [
     },
   },
   {
+    name: "meeting.schedule",
+    description:
+      "Schedule a join: the same arguments as meeting.join plus at, an ISO-8601 time with an " +
+      "explicit UTC offset (2027-01-05T16:00:00Z). At that time quorum runs meeting.join and the " +
+      "meeting's state events carry schedule_id; a join that fails then raises a failed state " +
+      "event keyed by the schedule id. Returns {schedule_id, at_ms}. Schedules are held in memory " +
+      "and lost on restart; the caller re-arms what it still needs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        at: {
+          type: "string",
+          description:
+            "Start time, ISO-8601 with an explicit UTC offset, in the future " +
+            "(e.g. 2027-01-05T16:00:00Z or 2027-01-05T11:00:00-05:00)",
+        },
+        url: { type: "string", description: "Meeting link (Meet, Teams, Zoom)" },
+        display_name: { type: "string", description: "Name the bot shows in the meeting" },
+        platform: { type: "string", enum: ["google_meet", "teams", "zoom", "discord"] },
+        guild_id: { type: "string", description: "Discord server id" },
+        channel_id: { type: "string", description: "Discord voice channel id" },
+        voice: { type: "boolean", description: "Start the bot with voice so say works" },
+        voice_id: {
+          type: "string",
+          description: "TTS voice for say (Discord: a Kokoro voice such as af_heart)",
+        },
+      },
+      required: ["at"],
+    },
+  },
+  {
+    name: "schedule.list",
+    description:
+      "The scheduled joins still pending, earliest first. Returns " +
+      "{schedules:[{schedule_id, at_ms, args}]}, where args is the stored meeting.join arguments.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "schedule.cancel",
+    description:
+      "Cancel a scheduled join before it fires. Pass the schedule_id meeting.schedule returned. " +
+      "Returns {cancelled:true}; not_found for an unknown, fired or already-cancelled schedule.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        schedule_id: { type: "string", description: "The schedule_id meeting.schedule returned" },
+      },
+      required: ["schedule_id"],
+    },
+  },
+  {
     name: "meeting.status",
     description: "Current state and participants. Returns {state, participants:[{id,name}]}.",
     inputSchema: {
@@ -171,6 +222,12 @@ export function callTool(q: Quorum, name: string, args: unknown): Promise<ToolRe
       return q.join(args);
     case "meeting.leave":
       return q.leave(args);
+    case "meeting.schedule":
+      return q.schedule(args);
+    case "schedule.list":
+      return q.scheduleList();
+    case "schedule.cancel":
+      return q.scheduleCancel(args);
     case "meeting.status":
       return q.status(args);
     case "transcript.read":
@@ -201,20 +258,46 @@ export function boundedToolName(name: string): string {
   return TOOL_NAMES.has(name) ? name : "unknown";
 }
 
+/** A meeting id as quorum mints it (`m_` + base64url, src/meeting.ts). */
+const MEETING_ID_SHAPE = /^m_[A-Za-z0-9_-]{1,64}$/;
+
 /**
- * One log line per tool call: tool, outcome, error code and duration. The tool name comes from
- * the client, so anything outside the contract list is logged as "unknown" to keep the value
- * set bounded. Arguments and results are never logged.
+ * The meeting a tool call is about, for the `tool call` log line only. Every tool but
+ * meeting.join names its meeting with a meeting_id argument; meeting.join is logged with the id
+ * it returns. The id is quorum-generated, so it is safe as a log field (it stays out of the
+ * metric label sets, which src/metrics.ts keeps bounded), but the argument value itself comes
+ * from the client, so only a well-shaped id is logged and nothing else from the arguments ever
+ * reaches the log.
+ */
+export function meetingIdForLog(
+  name: string,
+  args: unknown,
+  result: ToolResult,
+): string | undefined {
+  const v =
+    name === "meeting.join"
+      ? (result as { meeting_id?: unknown }).meeting_id
+      : (args as Record<string, unknown> | null | undefined)?.meeting_id;
+  return typeof v === "string" && MEETING_ID_SHAPE.test(v) ? v : undefined;
+}
+
+/**
+ * One log line per tool call: tool, outcome, error code, duration and, when the call names one,
+ * the meeting it is about, so a failure can be attributed to a meeting with several live. The
+ * tool name comes from the client, so anything outside the contract list is logged as "unknown"
+ * to keep the value set bounded. Arguments and results are otherwise never logged.
  */
 export function logToolCall(
   log: Logger,
   name: string,
   result: ToolResult,
   durationMs: number,
+  meetingId?: string,
 ): void {
   const fields = {
     tool: boundedToolName(name),
     ok: result.ok,
+    ...(meetingId === undefined ? {} : { meeting_id: meetingId }),
     ...(result.ok ? {} : { error_code: result.error.code }),
     duration_ms: Math.round(durationMs),
   };
@@ -232,7 +315,13 @@ export function createMcpServer(q: Quorum, log: Logger = silentLogger, metrics?:
     const started = performance.now();
     const result = await callTool(q, req.params.name, req.params.arguments);
     const durationMs = performance.now() - started;
-    logToolCall(log, req.params.name, result, durationMs);
+    logToolCall(
+      log,
+      req.params.name,
+      result,
+      durationMs,
+      meetingIdForLog(req.params.name, req.params.arguments, result),
+    );
     metrics?.toolCall(boundedToolName(req.params.name), result.ok ? "ok" : "error", durationMs);
     return {
       content: [{ type: "text", text: JSON.stringify(result) }],

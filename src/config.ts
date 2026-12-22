@@ -74,6 +74,7 @@ export const DEFAULTS = {
   companionToneTtlMs: 4000,
   bargeIn: false,
   companionTextSegments: false,
+  scheduleMaxPending: 100,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -184,6 +185,8 @@ export interface Config {
    * the route answers 404, exactly as before, and audio chunks remain the only input.
    */
   companionTextSegments: boolean;
+  /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
+  scheduleMaxPending: number;
   logLevel: string | undefined;
 }
 
@@ -450,6 +453,11 @@ export function loadConfig(env: Env = process.env): Config {
     ),
     bargeIn: bool(env, "QUORUM_BARGE_IN"),
     companionTextSegments: bool(env, "QUORUM_COMPANION_TEXT_SEGMENTS"),
+    scheduleMaxPending: positiveInt(
+      env,
+      "QUORUM_SCHEDULE_MAX_PENDING",
+      DEFAULTS.scheduleMaxPending,
+    ),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

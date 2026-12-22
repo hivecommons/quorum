@@ -6,6 +6,7 @@ import { createHttpServer } from "./http.js";
 import type { Logger } from "./log.js";
 import { Metrics } from "./metrics.js";
 import { Registry, type Platform } from "./meeting.js";
+import { Scheduler } from "./schedule.js";
 import { Quorum } from "./service.js";
 import { companionAdapter } from "./companion/index.js";
 import { VexaAdapter } from "./vexa/adapter.js";
@@ -105,7 +106,15 @@ export async function startQuorum(
     }
   }
 
-  const quorum = new Quorum({ config, registry, adapters, log });
+  // The scheduler's fire callback runs long after both objects exist, so it may name quorum
+  // before its declaration.
+  const scheduler = new Scheduler({
+    registry,
+    log,
+    maxPending: config.scheduleMaxPending,
+    fire: (args, scheduleId) => quorum.join(args, scheduleId),
+  });
+  const quorum: Quorum = new Quorum({ config, registry, adapters, log, scheduler });
   const server = createHttpServer({ quorum, config, log, token, companion, metrics });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -127,6 +136,7 @@ export async function startQuorum(
     quorum,
     async close() {
       clearInterval(sweeper);
+      scheduler.stop();
       stream?.stop();
       const unique = new Set(Object.values(adapters));
       await Promise.all([...unique].map((a) => a?.close?.()));

@@ -459,6 +459,81 @@ describe("meeting.join and lifecycle", () => {
   });
 });
 
+describe("log lines name the meeting", () => {
+  interface Line {
+    level: string;
+    msg: string;
+    fields?: Record<string, unknown>;
+  }
+
+  it("carries the meeting id on tool calls, join failures, ws error frames and end reasons", async () => {
+    const lines: Line[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      info: (msg, fields) => lines.push({ level: "info", msg, fields }),
+      warn: (msg, fields) => lines.push({ level: "warn", msg, fields }),
+    };
+    await h.close();
+    h = await start({}, log);
+
+    // A join Vexa refuses: the warn names the meeting quorum minted and just removed.
+    fake.on("POST", /^\/bots$/, { status: 500, body: { detail: "gateway down" } });
+    await expect(
+      h.call("meeting.join", { url: MEET, display_name: "Hive notes" }),
+    ).resolves.toMatchObject({ ok: false });
+    fake.reset();
+    const joinWarn = lines.find((l) => l.msg === "meeting.join failed");
+    expect(joinWarn?.fields?.meeting_id).toMatch(/^m_[A-Za-z0-9_-]+$/);
+
+    // Tool call lines name the meeting they are about, also on failure; a junk id logs nothing.
+    const id = await joinMeet();
+    await h.call("meeting.status", { meeting_id: id });
+    expect(
+      lines.find((l) => l.msg === "tool call" && l.fields?.tool === "meeting.status")?.fields,
+    ).toMatchObject({ meeting_id: id, ok: true });
+    await h.call("meeting.leave", { meeting_id: "m_gone00000" });
+    expect(
+      lines.find((l) => l.msg === "tool call failed" && l.fields?.tool === "meeting.leave")?.fields,
+    ).toMatchObject({ error_code: "not_found", meeting_id: "m_gone00000" });
+    await h.call("meeting.leave", { meeting_id: "junk" });
+    expect(
+      lines.find(
+        (l) =>
+          l.msg === "tool call failed" &&
+          l.fields?.tool === "meeting.leave" &&
+          !l.fields?.meeting_id,
+      )?.fields,
+    ).toMatchObject({ error_code: "not_found" });
+
+    // A ws error frame that routes to a meeting names it; one that routes to nothing cannot.
+    fake.broadcast({
+      type: "error",
+      meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },
+      error: "recording failed",
+    });
+    fake.broadcast({ type: "error", error: "unattributed" });
+    await until(() => lines.filter((l) => l.msg === "vexa ws error frame").length === 2);
+    const frames = lines.filter((l) => l.msg === "vexa ws error frame");
+    expect(frames.find((l) => l.fields?.meeting_id === id)?.fields).toMatchObject({
+      meeting_id: id,
+      native_id: "abc-defg-hij",
+      error: "recording failed",
+    });
+    expect(frames.find((l) => !l.fields?.meeting_id)?.fields).toEqual({ error: "unattributed" });
+
+    // An end reason that cannot be read: the warn names the meeting it ended.
+    fake.on("GET", /^\/bots/, { status: 500 });
+    fake.broadcast(status("completed"));
+    await until(() => h.q.quorum.registry.get(id)?.state === "ended");
+    expect(
+      lines.find((l) => l.msg === "vexa: could not read the end reason")?.fields,
+    ).toMatchObject({
+      meeting_id: id,
+      native_id: "abc-defg-hij",
+    });
+  });
+});
+
 describe("chat.post and say", () => {
   it("posts chat when live and drops the bot's own echo", async () => {
     const id = await goLive();
@@ -1208,11 +1283,14 @@ describe("meeting.leave, meeting.delete and status", () => {
 });
 
 describe("tool surface", () => {
-  it("lists the eleven tools and rejects unknown ones", async () => {
+  it("lists the fourteen tools and rejects unknown ones", async () => {
     const tools = await h.raw.listTools();
     expect(tools.tools.map((t) => t.name)).toEqual([
       "meeting.join",
       "meeting.leave",
+      "meeting.schedule",
+      "schedule.list",
+      "schedule.cancel",
       "meeting.status",
       "transcript.read",
       "chat.post",
