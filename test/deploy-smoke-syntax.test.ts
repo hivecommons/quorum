@@ -10,7 +10,8 @@ const SMOKE_PY_HEREDOCS = 2;
 /** A `python3 - <<'PY' … PY` block in smoke.sh; the first capture is the embedded python body. */
 const PY_HEREDOC = /<<'PY'.*\n([\s\S]*?)\nPY\n/g;
 /** Compiles stdin as a python module without executing it (for the embedded heredoc bodies). */
-const PY_COMPILE_STDIN = "import sys; compile(sys.stdin.read(), '<smoke.sh python heredoc>', 'exec')";
+const PY_COMPILE_STDIN =
+  "import sys; compile(sys.stdin.read(), '<smoke.sh python heredoc>', 'exec')";
 
 function deployPath(dir: string, name: string): string {
   return fileURLToPath(new URL(`../deploy/${dir}/${name}`, import.meta.url));
@@ -44,10 +45,12 @@ describe.each(DEPLOY_DIRS)("deploy/$dir smoke scripts parse", ({ dir }) => {
     );
     expect(blocks).toHaveLength(SMOKE_PY_HEREDOCS);
     for (const [i, block] of blocks.entries()) {
-      expectPass(`python heredoc #${i + 1} in deploy/${dir}/smoke.sh`, "python3", [
-        "-c",
-        PY_COMPILE_STDIN,
-      ], block);
+      expectPass(
+        `python heredoc #${i + 1} in deploy/${dir}/smoke.sh`,
+        "python3",
+        ["-c", PY_COMPILE_STDIN],
+        block,
+      );
     }
   });
 });
