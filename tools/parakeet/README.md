@@ -20,7 +20,7 @@ shipped separately (see [On-device transcription route](#on-device-transcription
 | `make-fixture.js` | builds the synthetic fixture: 20 meeting lines (11 addressed to Betty) spoken by Kokoro v0.19 in four voices, in four conditions, 80 clips                                                    |
 | `score.js`        | WER, hotword recall, decode latency, real-time factor, CPU time, load time and peak memory per engine, each engine in its own process                                                         |
 | `server.js`       | an OpenAI-compatible `POST /v1/audio/transcriptions` serving Parakeet (or `base.en`), the same wire shape as the shared transcription service: X-API-Key auth, 503 + `Retry-After` while busy |
-| `bench-http.js`   | sends the fixture through quorum's own `Transcriber` (from `npm run build`) to a server and times each round trip                                                                             |
+| `bench-http.js`   | sends the fixture through quorum's own `Transcriber` (from `npm run build`) to a server, times each round trip and reports the scorecard's accuracy columns                                   |
 
 Both engines run through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (`sherpa-onnx-node`,
 Apache-2.0, ONNX Runtime inside). That is the same runtime family Meetily uses for Parakeet
@@ -142,6 +142,32 @@ realtime tier that quorum's client already speaks to. Before switching the tier:
 On-device transcription in the companion is not worth building for Betty on this evidence: the
 server change gives the accuracy gain to every platform without a 487 MB download and about 1 GB
 of memory on the host's laptop.
+
+## Bench against the deployed tier (adoption step 1)
+
+Step 1 above needs no new data, only the service token: the same fixture through the same client
+against the deployed realtime tier — the faster-whisper `base.en` (float16, GPU) behind
+`https://stt-gw.hivecommons.dev` ([deploy/lke](../../deploy/lke/README.md)). The client is
+quorum's own `Transcriber`, so the request carries the production `prompt` and `hotwords`
+exactly as in a meeting; only the server differs.
+
+```
+npm run build                # at the repository root: quorum's own Transcriber
+cd tools/parakeet
+npm install && ./fetch-models.sh ./models && node make-fixture.js   # once; ~1 GB, ~90 s
+node bench-http.js --url https://stt-gw.hivecommons.dev --condition all
+```
+
+`--token` (default: `$TRANSCRIPTION_SERVICE_TOKEN`, the `vexa-admin` secret's value the
+consuming hives hold in their keystore) supplies the `X-API-Key` the endpoint checks.
+`--condition all` prints one row per condition plus an `all` row — WER, hotword recall, "Betty"
+on addressed lines, and the round trip — the same columns the scorecard below reports, so the
+rows paste next to the Parakeet and `base.en` tables. WER and the recall columns are comparable
+across machines; the round-trip columns are not (the scorecard's machine is described below).
+If the deployed tier still loses on the accuracy columns, the next steps are the verdict's 2 and
+3: Parakeet as a model choice in the shared transcription service (hivecommons/vexa), then
+hotword biasing. The decision is tracked in
+[quorum#205](https://github.com/hivecommons/quorum/issues/205).
 
 ## On-device transcription route (RFC Q3)
 

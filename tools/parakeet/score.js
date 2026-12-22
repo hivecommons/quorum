@@ -12,7 +12,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadEngine, readWave } from "./src/engines.js";
-import { hotwordRecall, quantile, wordErrorRate } from "./src/text.js";
+import { summarizeCondition } from "./src/summary.js";
+import { hotwordRecall, quantile } from "./src/text.js";
 
 const { values } = parseArgs({
   options: {
@@ -67,17 +68,9 @@ function summarize(r) {
   const byCondition = {};
   for (const c of [...conditions, "all"]) {
     const sel = c === "all" ? r.items : r.items.filter((i) => i.condition === c);
-    const hw = hotwordRecall(sel.map((i) => ({ hyp: i.hyp, hotwords: i.hotwords })));
-    const addressed = sel.filter((i) => i.addressed);
-    const nameHits = hotwordRecall(addressed.map((i) => ({ hyp: i.hyp, hotwords: ["Betty"] })));
-    byCondition[c] = {
-      n: sel.length,
-      wer: wordErrorRate(sel.map((i) => ({ ref: i.text, hyp: i.hyp }))),
-      hotwordRecall: hw.recall,
-      hotwordHits: `${hw.hits}/${hw.expected}`,
-      addressedNameRecall: nameHits.recall,
-      addressedNameHits: `${nameHits.hits}/${nameHits.expected}`,
-    };
+    byCondition[c] = summarizeCondition(
+      sel.map((i) => ({ ref: i.text, hyp: i.hyp, hotwords: i.hotwords, addressed: i.addressed })),
+    );
   }
   const hwAll = hotwordRecall(r.items.map((i) => ({ hyp: i.hyp, hotwords: i.hotwords })));
   const perHotword = Object.fromEntries(
