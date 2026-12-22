@@ -225,6 +225,17 @@ export class VexaClient {
     return (await this.request<SpeakRecord>("GET", path)).data ?? {};
   }
 
+  /**
+   * Stops the bot speaking (`DELETE /bots/{platform}/{native_id}/speak`, the acts.v1 `speak_stop`):
+   * the line playing ends now and every line queued at the bot is dropped, each reported `failed`
+   * with reason `stopped` (a line cut short after its first audio is reported `spoken` with the
+   * audio actually played). Answers `bots`, how many listening bots the stop reached.
+   */
+  async stopSpeaking(platform: string, nativeId: string): Promise<{ bots?: number }> {
+    const path = botPath(platform, nativeId) + "/speak";
+    return (await this.request<{ bots?: number }>("DELETE", path)).data ?? {};
+  }
+
   async deleteMeeting(platform: string, nativeId: string): Promise<void> {
     const path = `/meetings/${encodeURIComponent(platform)}/${encodeURIComponent(nativeId)}`;
     await this.request("DELETE", path);

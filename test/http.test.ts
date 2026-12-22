@@ -1,9 +1,24 @@
 import { request } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { PlatformAdapter } from "../src/adapter.js";
 import { bearerMatches } from "../src/http.js";
 import { createLogger } from "../src/log.js";
 import { Meeting } from "../src/meeting.js";
 import { TOKEN, openSse, startHarness, type Harness } from "./helpers/harness.js";
+
+/** An adapter for /readyz tests: readiness reads only `connected`, so the rest never runs. */
+function discordStub(connected: () => boolean): PlatformAdapter & { connected: () => boolean } {
+  const unused = async () => undefined;
+  return {
+    join: async () => undefined,
+    leave: unused,
+    refresh: unused,
+    chat: async () => ({ delivery: "unconfirmed" as const }),
+    say: async () => ({}),
+    erase: unused,
+    connected,
+  };
+}
 
 let h: Harness;
 beforeEach(async () => {
@@ -63,11 +78,25 @@ describe("HTTP surface", () => {
   });
 
   it("serves /readyz without auth, 503 naming the disconnected adapters", async () => {
-    // The default harness registers only the companion, which is disconnected without
-    // QUORUM_TRANSCRIBE_URL or QUORUM_COMPANION_TEXT_SEGMENTS.
+    // A discord adapter whose gateway login never finished; only its connected probe
+    // is read here, so the rest of the stub never runs.
+    const h2 = await startHarness({}, async () => ({ discord: discordStub(() => false) }));
+    try {
+      const r = await rawRequest("GET", "/readyz", undefined, false, h2);
+      expect(r.status).toBe(503);
+      expect(JSON.parse(r.text)).toEqual({ ready: false, disconnected: ["discord"] });
+    } finally {
+      await h2.close();
+    }
+  });
+
+  it("answers /readyz 200 with no companion configured: not configured is not down", async () => {
+    // No QUORUM_TRANSCRIBE_URL and no QUORUM_COMPANION_TEXT_SEGMENTS, so the companion
+    // registers no probe: an unconfigured adapter is a configuration question, and
+    // readiness must not name it (the gauge reads the same way: no series).
     const r = await rawRequest("GET", "/readyz", undefined, false);
-    expect(r.status).toBe(503);
-    expect(JSON.parse(r.text)).toEqual({ ready: false, disconnected: ["companion"] });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.text)).toEqual({ ready: true, disconnected: [] });
   });
 
   it("answers /readyz 200 once every registered adapter reports connected", async () => {

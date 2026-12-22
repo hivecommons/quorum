@@ -14,8 +14,11 @@ COPY server.py score.py fetch-model.sh ./
 # Pinned model (BSD-2-Clause); fetch-model.sh verifies the SHA-256.
 RUN ./fetch-model.sh /app
 
+# Loopback by default (#245): the token gate is the auth boundary, and a wider bind is a
+# deployment's explicit choice (-e SMART_TURN_HOST=0.0.0.0). SMART_TURN_TOKEN is required
+# to start unless SMART_TURN_ALLOW_UNAUTHENTICATED=1 opts into running without it.
 ENV SMART_TURN_MODEL=/app/smart-turn-v3.2-cpu.onnx \
-    SMART_TURN_HOST=0.0.0.0 \
+    SMART_TURN_HOST=127.0.0.1 \
     SMART_TURN_PORT=8081
 EXPOSE 8081
 ENTRYPOINT ["python", "server.py"]
