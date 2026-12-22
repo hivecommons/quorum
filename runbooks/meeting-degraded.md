@@ -161,7 +161,7 @@ replayed later.
    `QUORUM_TRANSCRIPT_BUFFER` (2000) final segments. `transcript.read` says so:
    `truncated` is true when the caller's `after_seq` is below what was evicted.
    A meeting that overflows logs one `transcript buffer overflow: evicting
-   oldest buffered events` info line naming the evicted seq range. Raise
+oldest buffered events` info line naming the evicted seq range. Raise
    `QUORUM_TRANSCRIPT_BUFFER` when long meetings regularly overflow; a
    transcript that stops mid-meeting with both this counter and
    `quorum_transcript_segments_dropped_total` flat is a consumer-side problem,

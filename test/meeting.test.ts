@@ -146,7 +146,7 @@ describe("Meeting", () => {
   });
 
   it("stays silent without a logger or metrics", () => {
-    const m = meeting(2);
+    const { m } = meeting(2);
     expect(() => addFinals(m, 4)).not.toThrow();
     expect(m.readSegments(0).truncated).toBe(true);
   });

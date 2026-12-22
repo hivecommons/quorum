@@ -173,7 +173,8 @@ describe("a second consumer without hive", () => {
   it("tells a late transcript reader that the buffer evicted older segments (#259)", async () => {
     const segment = (text: string, sid: string) => ({
       type: "transcript",
-      meeting: { id: 100 },
+      // Route by native id: the fake hands out Vexa ids across tests, so this meeting's is not 100.
+      meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },
       confirmed: [{ segment_id: sid, speaker: "Alice", text, start: 1, end: 2, completed: true }],
       pending: [],
     });
@@ -192,15 +193,24 @@ describe("a second consumer without hive", () => {
       });
       await client.connect(transport);
       try {
+        // The suite's own quorum (h) is already connected to the fake, so wait for h2's traffic
+        // relative to what was there before it joined.
+        const socketsBefore = fake.sockets.size;
+        const framesBefore = fake.subscribeFrames.length;
+        const requestsBefore = fake.requests.length;
         const join = await call(client, "meeting.join", {
           url: MEET,
           display_name: "Late reader",
         });
         expect(join).toMatchObject({ ok: true, platform: "google_meet" });
         const id = join.meeting_id as string;
-        await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
+        await until(
+          () => fake.sockets.size > socketsBefore && fake.subscribeFrames.length > framesBefore,
+        );
         await until(() =>
-          fake.requests.some((r) => r.method === "GET" && r.path.startsWith("/bots?")),
+          fake.requests
+            .slice(requestsBefore)
+            .some((r) => r.method === "GET" && r.path.startsWith("/bots?")),
         );
         await new Promise((res) => setTimeout(res, 20));
         fake.broadcast({
