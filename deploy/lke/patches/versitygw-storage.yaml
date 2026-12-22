@@ -1,0 +1,7 @@
+# Linode block storage.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: versitygw-data
+spec:
+  storageClassName: linode-block-storage

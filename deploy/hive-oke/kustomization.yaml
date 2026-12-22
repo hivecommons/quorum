@@ -1,0 +1,17 @@
+# hive-oke: the shared base (deploy/base) rendered for the OKE cluster - arm64 nodes, oci-bv
+# block storage - plus the CPU realtime and TTS fallback tiers, with the live Services still
+# selecting the CPU tiers until the GPU cutover (delete the two Service selector patches to cut
+# over; re-add them to fall back).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - transcription-rt-cpu.yaml
+  - tts-cpu.yaml
+patches:
+  - path: patches/transcription-service-cpu.yaml
+  - path: patches/tts-service-cpu.yaml
+  - path: patches/transcription-rt-gpu-replicas.yaml
+  - path: patches/transcription-batch-amd64.yaml
+  - path: patches/tts-gpu-resources.yaml
+  - path: patches/versitygw-storage.yaml

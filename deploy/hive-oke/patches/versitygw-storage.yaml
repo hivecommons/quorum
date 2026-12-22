@@ -1,0 +1,7 @@
+# OCI block volumes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: versitygw-data
+spec:
+  storageClassName: oci-bv

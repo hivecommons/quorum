@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Smoke test for the shared Vexa service in `meetings`, run with the hivecommons-hive tenant key.
+# Smoke test for the shared Vexa service in `meetings` (deploy/base; cluster and tenant come
+# from the environment), run with the hivecommons-hive tenant key by default.
 # A throwaway python Pod in `meetings` (deleted at the end) gets the key from the Secret through
 # secretKeyRef, so the key is never printed or copied out of the cluster. smoke_api.py runs inside
 # it (standard library only).
@@ -12,7 +13,8 @@
 # bucket holds no objects (recording and the captured-signal tape are off); the captured-signal
 # setting reads "false".
 set -euo pipefail
-CTX="${KUBE_CONTEXT:-hive-oke}"
+: "${KUBE_CONTEXT:?set KUBE_CONTEXT to the cluster to test, e.g. KUBE_CONTEXT=hive-oke}"
+CTX="$KUBE_CONTEXT"
 NS=meetings
 TENANT="${TENANT:-hivecommons-hive}"
 HERE="$(cd "$(dirname "$0")" && pwd)"

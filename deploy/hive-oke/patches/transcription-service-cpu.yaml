@@ -1,0 +1,11 @@
+# The live realtime endpoint stays on the CPU tier while the betty-gpu node does not exist: the
+# merged state is what runs today, so applying this overlay is always safe. Cutover, once the
+# betty-gpu node exists, is deleting this patch (the base selector already points at the GPU
+# tier); re-add it to fall back.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vexa-transcription
+spec:
+  selector:
+    app.kubernetes.io/name: vexa-transcription-rt

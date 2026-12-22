@@ -4,20 +4,27 @@ Quorum (RFC #1) uses one shared Vexa control plane per cluster. On hive-oke it r
 `meetings`, and nothing outside that namespace is touched. The only cluster-scoped object is the
 `meetings` Namespace.
 
-| File                 | What it is                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `namespace.yaml`     | Namespace `meetings` (Pod Security baseline in warn/audit mode)                                |
-| `values.yaml`        | Helm values for the Vexa chart, plus the `quorum` block read by `install.sh`                   |
-| `versitygw.yaml`     | In-namespace S3 endpoint (versitygw, POSIX backend on a 50Gi `oci-bv` PVC), bucket Job         |
-| `transcription.yaml` | CPU Whisper (faster-whisper, int8): realtime tier (`base.en`) and batch tier (`small`)         |
-| `tts.yaml`           | CPU text-to-speech (Kokoro via Kokoro-FastAPI) Deployment, Service, voice-map ConfigMap        |
-| `searxng.yaml`       | SearXNG web search for hive Betty: Deployment, Service `searxng:8080`, settings ConfigMap      |
-| `policy.yaml`        | LimitRange and gateway NetworkPolicy                                                           |
-| `prepull.yaml`       | Meeting-bot image pre-puller DaemonSet in namespace `meetings-prepull` (outside the bot quota) |
-| `install.sh`         | Idempotent install/upgrade: Secrets, policy, ResourceQuota, storage, STT, TTS, search, Helm    |
-| `smoke.sh`           | Smoke test with the tenant key from a throwaway Pod (includes a direct TTS call)               |
-| `smoke_api.py`       | The API half of the smoke test (health, `/ws`, chat, speak), run inside that Pod               |
-| `mail/`              | hive-mx, hive's receive-only mail receiver, in its own namespace `mail` (see mail/README.md)   |
+This directory is the hive-oke overlay over the shared stack in `../base` (see
+[../base/README.md](../base/README.md)): the manifests, the helm values, the installer and the
+smoke test live there once, and this directory carries only what hive-oke differs in. Render it
+with `kubectl kustomize deploy/hive-oke`.
+
+| File                        | What it is                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------- |
+| `kustomization.yaml`        | The overlay: `../base` plus the patches and extra resources below                |
+| `values.yaml`               | Helm values layered over `../base/values.yaml` (arm64 bots, `oci-bv` storage)    |
+| `transcription-rt-cpu.yaml` | CPU Whisper realtime fallback Deployment (`base.en`, int8; see "What runs")      |
+| `tts-cpu.yaml`              | CPU Kokoro TTS fallback Deployment                                               |
+| `patches/`                  | The hive-oke patches (see below)                                                 |
+| `install.sh`                | Wrapper that execs `../base/install.sh` with this directory                      |
+| `mail/`                     | hive-mx, hive's receive-only mail receiver, in namespace `mail` (mail/README.md) |
+
+The patches in `patches/` carry everything hive-oke differs in from the shared base: the two
+live Service selectors stay on the CPU tiers until the GPU cutover (`transcription-service-cpu.yaml`,
+`tts-service-cpu.yaml`), the GPU realtime tier runs 2 replicas on the A10
+(`transcription-rt-gpu-replicas.yaml`), the batch tier pins to the x86 node
+(`transcription-batch-amd64.yaml`), the GPU TTS tier gets the A10 memory sizing
+(`tts-gpu-resources.yaml`), and versitygw uses `oci-bv` (`versitygw-storage.yaml`).
 
 ## Versions (all pinned by tag and digest)
 
@@ -53,7 +60,8 @@ are on upstream `main`, and upstream publishes control-plane images only for rel
 | TTS (not Vexa; upstream image)           | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`                                      |
 | web search (not Vexa; upstream image)    | `docker.io/searxng/searxng:2026.11.15-2d500cb6b`                                 |
 
-Digests are in `values.yaml`, `transcription.yaml`, `tts.yaml` and `searxng.yaml`. Each Vexa image is a manifest
+Digests are in `../base/values.yaml`, `../base/transcription.yaml`, `../base/tts.yaml`,
+`../base/searxng.yaml` and `transcription-rt-cpu.yaml`. Each Vexa image is a manifest
 list with linux/amd64 and linux/arm64, built on native runners by `.github/workflows/quorum-images.yml` in
 hivecommons/vexa (`source=main`). Every hive-oke node is arm64. Images must be fully qualified
 (`docker.io/...`, `ghcr.io/...`) because hive-oke runs CRI-O with short-name mode set to
@@ -86,15 +94,17 @@ enforcing.
     2-4 CPU / 4-8Gi + 1 GPU each. A 2-6 s clip costs tens of milliseconds on the A10 - the same
     clip that costs 0.8-0.9 s P50 on the ARM CPU benchmark above - and the service's
     GPU-benchmarked MAX_ACTIVE_REQUESTS=20 absorbs concurrent meetings without the CPU tier's 503
-    load-shedding. To cut over, point the `vexa-transcription` Service selector at
-    `vexa-transcription-rt-gpu`; flip it back to fall back.
+    load-shedding. To cut over, delete the Service selector patch
+    `patches/transcription-service-cpu.yaml` (the base selector already points at the GPU tier);
+    re-add it to fall back.
   - batch: `vexa-transcription-batch:8000` (Deployment `vexa-transcription`, 1 replica, model
     `small`, beam 5, 2-4 CPU / 2-4Gi) for after-meeting transcription.
   - Probes time out at 5 s: a busy worker answers `/health` late, and the 1 s default once got
     the worker killed mid-meeting, which callers saw as 503s.
 - Text-to-speech: `vexa-tts:8880`, which selects the CPU Deployment `vexa-tts` as committed
   (1-2 CPU / 1.5-3Gi, about 1.05Gi resident idle). The GPU Deployment `vexa-tts-gpu` (1-2 CPU /
-  4-8Gi + 1 GPU) takes over at cutover. It needs `TTS_API_TOKEN`. See Voice.
+  4-8Gi + 1 GPU) takes over at cutover (delete `patches/tts-service-cpu.yaml`). It needs
+  `TTS_API_TOKEN`. See Voice.
 - The GPU node (betty-gpu pool, one `VM.GPU.A10.1`, us-ashburn AD-2) is tainted
   `meetings-gpu=true:NoSchedule` and labelled `hivecommons.org/meetings-gpu=true`; only the two
   GPU deployments tolerate it. The OKE Cluster Autoscaler add-on keeps the pool between 0 and 1
@@ -121,7 +131,7 @@ Voice is **available per bot, off by default**.
 Apache-2.0) served by [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (Apache-2.0)
 v0.10.0, in two tiers that share ConfigMap `vexa-tts-mappings`:
 
-- **CPU** (`tts.yaml`, Deployment `vexa-tts`, Service `vexa-tts:8880` points here as committed):
+- **CPU** (`tts-cpu.yaml`, Deployment `vexa-tts`, Service `vexa-tts:8880` points here as committed):
   the upstream CPU image
   `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`
   (manifest list, linux/amd64 + linux/arm64, model and voices baked in, `DOWNLOAD_MODEL=false`).
@@ -136,7 +146,7 @@ Kokoro-FastAPI had 140 commits in the previous 90 days (v0.10.0 released 2026-11
 the OpenAI-compatible endpoint the bot calls. Piper was the alternative, but rhasspy/piper (MIT)
 is archived and its maintained successor, OHF-Voice/piper1-gpl, is GPL-3.0. Only the HTTP API is
 on: web player, websocket TTS, inline `[voice:...]` tags and SSML are disabled (`ENABLE_*` in
-`tts.yaml`).
+`../base/tts.yaml` and `tts-cpu.yaml`).
 
 **What the bot sends.** A bot sent with voice gets `TTS_SERVICE_URL=http://vexa-tts:8880` and
 `TTS_API_TOKEN` from meeting-api (as plain env on its Pod; bots without voice get neither) and, for each spoken line, POSTs
@@ -226,7 +236,7 @@ The smoke Pod takes a bot slot while it runs.
 
 ## Limits
 
-- `quorum.maxConcurrentBots: 4` in `values.yaml` is the single source. It is enforced in two places:
+- `quorum.maxConcurrentBots: 4` in `../base/values.yaml` is the single source. It is enforced in two places:
   - ResourceQuota `meetings-quota` sets `pods` = `controlPlanePods` (15, including vexa-tts, searxng
     and the three transcription Pods) + 4.
     A quota cannot select only bot Pods, so while a rollout surges or an ops Pod runs, that Pod uses a bot slot, and
@@ -237,7 +247,7 @@ The smoke Pod takes a bot slot while it runs.
 
 ## Network
 
-NetworkPolicy `vexa-gateway-ingress` (`policy.yaml`) allows gateway ingress (TCP 8000) only from
+NetworkPolicy `vexa-gateway-ingress` (`../base/policy.yaml`) allows gateway ingress (TCP 8000) only from
 namespaces with the label key `hive.kubestellar.io/hive-id`, and from `meetings`. The chart's own
 NetworkPolicies (`networkPolicy.enabled`) are off: one has the same name, and its namespace-wide
 default-deny would also block versitygw and the transcription service, which the chart does not
@@ -265,9 +275,9 @@ the upstream Kubernetes docs, it is minted at install time and kept in `vexa-adm
 
 ```bash
 git clone https://github.com/hivecommons/vexa.git /tmp/hivecommons-vexa
-git -C /tmp/hivecommons-vexa checkout a985e08c91e587ba83b491d2cbb164288bd42414   # quorum.vexaCommit in values.yaml
+git -C /tmp/hivecommons-vexa checkout a985e08c91e587ba83b491d2cbb164288bd42414   # quorum.vexaCommit in ../base/values.yaml
 KUBE_CONTEXT=hive-oke VEXA_CHART=/tmp/hivecommons-vexa/deploy/helm/charts/vexa ./install.sh
-KUBE_CONTEXT=hive-oke ./smoke.sh
+KUBE_CONTEXT=hive-oke bash ../base/smoke.sh
 ```
 
 `install.sh` adds any `vexa-admin` key a newer chart needs (random value, existing keys never
@@ -293,9 +303,10 @@ New tenant: run admin-api `POST /admin/users` (with `max_concurrent_bots`), then
    (or `-f ref=<sha>`).
 3. The run's summary and its `digests` artifact list each image as
    `ghcr.io/hivecommons/vexa-<name>:main-<short sha>-quorum@sha256:...` with both platforms.
-4. Open a PR here that sets `quorum.vexaCommit`, every tag and digest in `values.yaml`, and the
-   transcription image in `transcription.yaml`. Pin `main-<short sha>-quorum` plus the digest,
-   never the moving `main-quorum`. Then check out that commit and run `install.sh` and `smoke.sh`.
+4. Open a PR here that sets `quorum.vexaCommit`, every tag and digest in `../base/values.yaml`,
+   and the transcription images in `../base/transcription.yaml` and
+   `transcription-rt-cpu.yaml`. Pin `main-<short sha>-quorum` plus the digest, never the moving
+   `main-quorum`. Then check out that commit and run `install.sh` and `../base/smoke.sh`.
 
 `source=release` (upstream release tag + our patches, `<tag>-quorum.N`) still exists for the
 bot images, and with `images=all` for the control plane. It works only while our patches apply

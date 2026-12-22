@@ -109,7 +109,7 @@ Vexa `native_id` they could be routed to.
    `meetings`:
    ```sh
    kubectl --context hive-oke -n meetings get pods
-   bash deploy/hive-oke/smoke.sh
+   KUBE_CONTEXT=hive-oke bash deploy/base/smoke.sh
    ```
    `smoke.sh` checks the gateway, `/ws`, chat and speak routes with the tenant
    key and cleans up after itself. Fix what it reports in the Vexa deployment

@@ -1,15 +1,21 @@
-# Whisper on LKE, two tiers:
+# Whisper in two shared tiers:
 #
 #   realtime   Deployment vexa-transcription-rt-gpu, the CUDA image (base.en baked in, float16),
-#              2 replicas time-slicing the RTX 4000 Ada of the GPU node (pool g2-gpu-rtx4000a1-s,
-#              tainted meetings-gpu=true:NoSchedule, labelled hivecommons.org/meetings-gpu=true).
+#              on the GPU node (tainted meetings-gpu=true:NoSchedule, labelled
+#              hivecommons.org/meetings-gpu=true; the environment README names the node pool).
 #              Every live consumer reaches it through Service `vexa-transcription` (the bots via
 #              meeting-api's TRANSCRIPTION_SERVICE_URL, Quorum's Discord and companion paths via
-#              QUORUM_TRANSCRIBE_URL). Measured on the equivalent A10/x86 setup: tens of
-#              milliseconds per 2-6 s clip, where the CPU tiers cost 0.45-0.9 s.
-#   batch      Deployment vexa-transcription, model `small`, beam 5, 1 replica on the compute
-#              nodes, behind Service `vexa-transcription-batch`, for after-meeting transcription
-#              where quality matters more than latency.
+#              QUORUM_TRANSCRIBE_URL). Measured on GPU: tens of milliseconds per 2-6 s clip,
+#              where the CPU tiers cost 0.45-0.9 s, and the service's GPU-benchmarked
+#              MAX_ACTIVE_REQUESTS=20 absorbs concurrent meetings without the CPU tier's 503
+#              load-shedding.
+#   batch      Deployment vexa-transcription, model `small`, beam 5, 1 replica, behind Service
+#              `vexa-transcription-batch`, for after-meeting transcription where quality matters
+#              more than latency.
+#
+# deploy/hive-oke additionally runs a CPU realtime fallback Deployment (see its overlay) with
+# the live Service still selecting it until the GPU cutover; environments that want a different
+# realtime topology patch this file from their kustomization.
 #
 # Both take the TRANSCRIPTION_SERVICE_TOKEN from Secret `vexa-admin` (the service's API_TOKEN).
 # Probes allow 5 s: the worker answers /health between requests, and the 1 s default once got a
@@ -83,8 +89,7 @@ spec:
 ---
 # The GPU realtime tier on the tainted GPU node. The CUDA image is amd64-only and has base.en
 # baked in; the service reads DEVICE=cuda COMPUTE_TYPE=float16 from the image defaults and admits
-# up to 20 concurrent requests on GPU (its own RTX-4090-benchmarked figure). Two replicas
-# time-slice the one RTX 4000 Ada: each gets the whole GPU while serving.
+# up to 20 concurrent requests on GPU (its own RTX-4090-benchmarked figure).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -95,7 +100,8 @@ metadata:
     app.kubernetes.io/part-of: quorum
 spec:
   # One replica: the GPU node is a single point either way, and one GPU pod serves
-  # dozens of concurrent meetings (MAX_ACTIVE_REQUESTS=20 on GPU).
+  # dozens of concurrent meetings (MAX_ACTIVE_REQUESTS=20 on GPU). deploy/hive-oke patches
+  # this to 2 (two replicas time-slice its A10).
   replicas: 1
   selector:
     matchLabels:
@@ -151,7 +157,8 @@ spec:
             capabilities:
               drop: ["ALL"]
 ---
-# The live endpoint: every realtime consumer calls http://vexa-transcription:8000.
+# The live endpoint: every realtime consumer calls http://vexa-transcription:8000. deploy/hive-oke
+# patches the selector to its CPU realtime tier until the GPU cutover.
 apiVersion: v1
 kind: Service
 metadata:

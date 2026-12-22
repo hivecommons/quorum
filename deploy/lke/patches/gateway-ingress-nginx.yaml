@@ -1,0 +1,28 @@
+# calico enforces NetworkPolicy on lke, and the public endpoints (ingress.yaml) reach the
+# gateway from the ingress-nginx namespace, so it is admitted here in addition to the base rule
+# (hosted-hive namespaces and `meetings` itself).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vexa-gateway-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: vexa
+      app.kubernetes.io/component: gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: hive.kubestellar.io/hive-id
+                operator: Exists
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: meetings
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8000

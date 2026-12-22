@@ -1,0 +1,12 @@
+# The x86 E5.Flex node (betty-x86): CTranslate2's int8 kernels and Kokoro run several times
+# faster on x86 than on the Ampere A1 nodes (measured 2026-12-02: ASR 0.45-0.49 s vs 0.8-0.9 s
+# per clip, TTS 0.7 s vs 1-3 s per line).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64

@@ -116,6 +116,21 @@ jobs:
           docker logs smart-turn-sidecar
           exit 1
 
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # kubectl is preinstalled on the runner; its built-in kustomize renders each overlay.
+      # test/deploy-render.test.ts checks the same renders (and skips without kubectl), so a
+      # broken overlay cannot pass silently even if that test skips.
+      - name: Render the deploy environment overlays
+        run: |
+          kubectl kustomize deploy/base >/dev/null
+          kubectl kustomize deploy/hive-oke >/dev/null
+          kubectl kustomize deploy/lke >/dev/null
+
   build:
     runs-on: ubuntu-latest
     steps:

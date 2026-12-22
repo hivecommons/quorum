@@ -1,0 +1,9 @@
+# Two replicas time-slice the betty-gpu node's A10 (the OKE node pool VM.GPU.A10.1; the Cluster
+# Autoscaler add-on keeps it between 0 and 1 nodes, so the node - and the cost - exist only while
+# these pods are up).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription-rt-gpu
+spec:
+  replicas: 2

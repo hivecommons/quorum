@@ -1,0 +1,127 @@
+# The CPU realtime fallback tier (hive-oke only; added to the shared base by this overlay). NOT
+# selected by the live Service while the GPU tier is deployed - the Service selector patch in
+# patches/ points vexa-transcription back here while the betty-gpu node does not exist. Chosen
+# from an in-cluster benchmark (beam 1, 4 threads, P50 / P95 per clip on 2-6 s spoken questions):
+# tiny.en 0.5 / 0.6 s but misheard words; base.en 0.8-0.9 / 1.0 s; distil-small.en 1.9 / 2.0 s;
+# small.en 2.1-2.3 s / 2.5-2.8 s. 2 threads is about 1.6x slower for every model, so 2 Pods x 4
+# threads beats 4 x 2. Multilingual `base` lost the bot's name with hotwords set; base.en did not.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription-rt
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: vexa-transcription-rt
+    app.kubernetes.io/part-of: quorum
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vexa-transcription-rt
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vexa-transcription-rt
+        app.kubernetes.io/part-of: quorum
+    spec:
+      automountServiceAccountToken: false
+      # The x86 E5.Flex node (betty-x86): CTranslate2's int8 kernels and Kokoro run several
+      # times faster on x86 than on the Ampere A1 nodes (measured 2026-12-02: ASR 0.45-0.49 s
+      # vs 0.8-0.9 s per clip, TTS 0.7 s vs 1-3 s per line).
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: vexa-transcription-rt
+      initContainers:
+        # Fetch faster-whisper `base.en` at a pinned commit of Systran/faster-whisper-base.en into the
+        # model cache, and point the cache's refs/main at it so the offline server resolves it.
+        - name: fetch-model
+          image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+          env:
+            - name: MODEL_REVISION
+              value: 3d3d5dee26484f91867d81cb899cfcf72b96be6c
+            - name: HF_HUB_DISABLE_TELEMETRY
+              value: "1"
+          command:
+            - python3
+            - -c
+            - |
+              import os
+              from faster_whisper.utils import download_model
+              rev = os.environ["MODEL_REVISION"]
+              print(download_model("base.en", cache_dir="/app/models", revision=rev))
+              refs = "/app/models/models--Systran--faster-whisper-base.en/refs"
+              os.makedirs(refs, exist_ok=True)
+              with open(refs + "/main", "w") as f:
+                  f.write(rev)
+          volumeMounts:
+            - { name: models, mountPath: /app/models }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: transcription
+          # Same image and digest as the batch tier above.
+          image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+          env:
+            - name: WORKER_ID
+              value: "rt"
+            - name: MODEL_SIZE
+              value: base.en
+            - name: DEVICE
+              value: cpu
+            - name: COMPUTE_TYPE
+              value: int8
+            # Match the CPU limit below.
+            - name: CPU_THREADS
+              value: "4"
+            # Greedy decoding: beam 5 doubles the model's time for no gain on short live windows.
+            - name: BEAM_SIZE
+              value: "1"
+            - name: BEST_OF
+              value: "1"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: vexa-admin, key: TRANSCRIPTION_SERVICE_TOKEN }
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - { name: models, mountPath: /app/models }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests: { cpu: "2", memory: 1Gi }
+            limits: { cpu: "4", memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: models
+          emptyDir: { sizeLimit: 1Gi }
