@@ -48,6 +48,11 @@ import type {
  * is healthy however quiet the room, while a connection not Ready for the whole window is dead -
  * it warns, rejoins the channel once, and fails the meeting as audio_connection_lost when that
  * does not bring it back, so hive can surface it and re-invite.
+ *
+ * The gateway connection itself is watched too: every shard disconnect, reconnect, resume and
+ * client error is logged, and a loss that outlives discord.js's own reconnect past
+ * QUORUM_DISCORD_GATEWAY_GRACE_S drops `connected()` (so quorum_adapter_connected stops
+ * reporting 1 while the bot is deaf and mute in every guild) until the gateway comes back.
  */
 
 const MS_PER_S = 1000;
@@ -175,6 +180,10 @@ export class DiscordAdapter implements PlatformAdapter {
   private readonly joining = new Set<Meeting>();
   private readonly requestTimers = new Map<string, NodeJS.Timeout>();
   private ready = false;
+  /** Set when the grace timer flipped `ready` off; a gateway that comes back flips it on. */
+  private gatewayDropped = false;
+  /** Fires when the gateway has been lost longer than QUORUM_DISCORD_GATEWAY_GRACE_S. */
+  private gatewayTimer?: NodeJS.Timeout;
   private readonly now: () => number;
   /** Synthesis with the clip cache, shared by every meeting; undefined without QUORUM_TTS_URL. */
   private readonly synth: SpeechSynth | undefined;
@@ -195,7 +204,10 @@ export class DiscordAdapter implements PlatformAdapter {
     return this.ready;
   }
 
-  /** For quorum_adapter_connected: the gateway login finished. */
+  /**
+   * For quorum_adapter_connected: the gateway login finished and the gateway has not been lost
+   * past the grace period (a loss within it, or one that recovered, keeps the gauge up).
+   */
   connected(): boolean {
     return this.ready;
   }
@@ -240,6 +252,28 @@ export class DiscordAdapter implements PlatformAdapter {
     );
     client.on("guildCreate", (g: GuildLike) => void this.registerGuild(g));
     client.on("messageCreate", (m: MessageLike) => this.onMessage(m));
+    // The gateway connection is a long-lived socket like the Vexa ws and the voice connections:
+    // its loss is logged, and past the grace period it is reported through connected().
+    client.on("shardDisconnect", (ev: { code?: number } | undefined, shardId: number) =>
+      this.onGatewayDown(ev, shardId),
+    );
+    client.on("shardReconnecting", (shardId: number) =>
+      this.opts.log.info("discord: gateway reconnecting", { shard: shardId }),
+    );
+    client.on("shardResume", (replayed: unknown, shardId: number) => {
+      this.opts.log.info("discord: gateway connection resumed", {
+        shard: shardId,
+        replayed_events: replayed,
+      });
+      this.onGatewayBack(shardId);
+    });
+    // A session invalidated while disconnected is re-identified, not resumed: the gateway comes
+    // back as a fresh ready. The login promise's own `once` resolves the first of these.
+    client.on("clientReady", () => this.onGatewayBack(undefined));
+    // Without this, an `error` event on the client's EventEmitter would be unhandled.
+    client.on("error", (err: Error) =>
+      this.opts.log.warn("discord: gateway error", { error: String(err) }),
+    );
     return new Promise<void>((resolve, reject) => {
       client.once("clientReady", () => resolve());
       client.once("shardDisconnect", (ev: { code?: number } | undefined) => {
@@ -249,6 +283,51 @@ export class DiscordAdapter implements PlatformAdapter {
       });
       client.login(token).catch(reject);
     });
+  }
+
+  /**
+   * The gateway connection was lost. Warns at once (discord.js reconnects on its own), and when it
+   * stays lost past QUORUM_DISCORD_GATEWAY_GRACE_S (0 off) flips `ready` off, so
+   * quorum_adapter_connected{adapter="discord"} stops reporting 1 - and meeting.join answers
+   * platform_unavailable - while the bot can serve nothing. Before the first login finishes the
+   * failure belongs to the login path (the 4014 intent fallback), and each later disconnect
+   * during an already-reported outage only repeats the warn.
+   */
+  private onGatewayDown(ev: { code?: number } | undefined, shardId: number): void {
+    // Before the first login finishes, a close belongs to the login path (the 4014 intent
+    // fallback), not to the gauge; after a drop past the grace, the loss is already reported.
+    if (!this.ready && !this.gatewayDropped) return;
+    this.opts.log.warn("discord: gateway connection lost", { shard: shardId, code: ev?.code });
+    if (!this.ready) return;
+    clearTimeout(this.gatewayTimer);
+    const graceS = this.opts.config.discordGatewayGraceS;
+    if (graceS <= 0) return;
+    const timer = setTimeout(() => {
+      this.gatewayTimer = undefined;
+      if (!this.ready) return;
+      this.ready = false;
+      this.gatewayDropped = true;
+      this.opts.log.warn("discord: gateway down past the grace period; reporting disconnected", {
+        grace_s: graceS,
+      });
+    }, graceS * MS_PER_S);
+    timer.unref();
+    this.gatewayTimer = timer;
+  }
+
+  /**
+   * The gateway is back: a resumed session or a fresh ready after re-identifying. A pending grace
+   * timer is cleared, and when the loss had already dropped `ready` (and with it the connected
+   * gauge) it is flipped back on.
+   */
+  private onGatewayBack(shardId: number | undefined): void {
+    const lost = this.gatewayDropped || this.gatewayTimer !== undefined;
+    clearTimeout(this.gatewayTimer);
+    this.gatewayTimer = undefined;
+    this.gatewayDropped = false;
+    if (!lost) return;
+    this.ready = true;
+    this.opts.log.info("discord: gateway connection re-established", { shard: shardId });
   }
 
   private async registerCommands(): Promise<void> {
@@ -279,6 +358,8 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   async close(): Promise<void> {
+    clearTimeout(this.gatewayTimer);
+    this.gatewayTimer = undefined;
     for (const t of this.requestTimers.values()) clearTimeout(t);
     this.requestTimers.clear();
     for (const [id, l] of this.live) {
@@ -292,6 +373,9 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private requireReady(): void {
+    if (this.gatewayDropped) {
+      throw new QuorumError("platform_unavailable", "the Discord gateway connection is down");
+    }
     if (!this.ready) {
       throw new QuorumError("platform_unavailable", "discord is still connecting");
     }
@@ -449,9 +533,12 @@ export class DiscordAdapter implements PlatformAdapter {
     };
     if (this.opts.tts) {
       const player = voice.createAudioPlayer();
-      player.on("error", (err: Error) =>
-        this.opts.log.warn("discord: speech playback failed", { error: err.message }),
-      );
+      player.on("error", (err: Error) => {
+        // Log-only by design: the player emits this off the tool-call path, so the metric is the
+        // only signal that a line was cut short (the say call already answered ok).
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
+        this.opts.log.warn("discord: speech playback failed", { error: err.message });
+      });
       live.player = player;
     }
     this.live.set(meeting.id, live);
@@ -1032,7 +1119,11 @@ export class DiscordAdapter implements PlatformAdapter {
           if (i === 0) {
             // Set here, ahead of the next sentence's turn, so nothing more of the line is asked for.
             failed = true;
+            // A streaming say (confirm: false) never hears this failure back: count it here so a
+            // line dropped before its first sentence is not indistinguishable from one spoken.
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
           } else if (!failed) {
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
             this.opts.log.warn("discord: a sentence could not be synthesized; skipped", {
               error: String(err),
             });
@@ -1223,6 +1314,7 @@ export class DiscordAdapter implements PlatformAdapter {
       try {
         player.play(runtime.voice.createOpusResource(stream));
       } catch (err) {
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
         this.opts.log.warn("discord: speech playback failed", { error: String(err) });
         done();
       }

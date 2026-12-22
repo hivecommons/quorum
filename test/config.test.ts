@@ -45,6 +45,13 @@ describe("loadConfig", () => {
     expect(c.discordCommands).toBe("guild");
     expect(c.vexaVoiceDefault).toBe(false);
     expect(c.vexaUrl).toBeUndefined();
+    expect(c.maxMeetings).toBe(20);
+  });
+
+  it("reads QUORUM_MAX_MEETINGS and refuses a non-positive cap", () => {
+    expect(loadConfig({ QUORUM_MAX_MEETINGS: "3" }).maxMeetings).toBe(3);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "0" })).toThrow(/QUORUM_MAX_MEETINGS/);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "many" })).toThrow(/QUORUM_MAX_MEETINGS/);
   });
 
   it("defaults Discord noise suppression to RNNoise, with the gate settings kept", () => {
@@ -93,6 +100,7 @@ describe("loadConfig", () => {
       companionConnectedMs: 5000,
       companionToneTtlMs: 4000,
       discordAudioWatchdogS: 90,
+      discordGatewayGraceS: 30,
     });
   });
 
@@ -104,6 +112,14 @@ describe("loadConfig", () => {
     );
     expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1.5" })).toThrow(
       /QUORUM_DISCORD_AUDIO_WATCHDOG_S/,
+    );
+  });
+
+  it("reads the gateway grace override, and 0 turns it off", () => {
+    expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "5" }).discordGatewayGraceS).toBe(5);
+    expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" }).discordGatewayGraceS).toBe(0);
+    expect(() => loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "-1" })).toThrow(
+      /QUORUM_DISCORD_GATEWAY_GRACE_S must be a non-negative integer/,
     );
   });
 

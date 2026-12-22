@@ -683,23 +683,37 @@ describe("chat.post and say", () => {
     });
   });
 
-  it("answers blocked and lobby_timeout for meetings that ended that way", async () => {
+  it("answers blocked and lobby_timeout for meetings that ended that way, naming the companion", async () => {
     let id = await joinMeet();
+    let sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
     let row = fake.rows[0];
     if (row) row.completion_reason = "platform_join_refused";
     fake.broadcast(status("failed"));
     await until(() => h.q.quorum.registry.get(id)?.state === "blocked");
+    await sse.waitFor((e) => e.some((x) => x.type === "state" && x.state === "blocked"));
+    expect(sse.events.filter((x) => x.type === "state").at(-1)).toMatchObject({
+      state: "blocked",
+      reason: "platform_join_refused",
+      message: expect.stringContaining('platform "companion"'),
+    });
     expect(await h.call("chat.post", { meeting_id: id, text: "x" })).toMatchObject({
-      error: { code: "blocked" },
+      error: { code: "blocked", message: expect.stringContaining('platform "companion"') },
     });
 
     id = await joinMeet();
+    sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
     row = fake.rows[0];
     if (row) row.completion_reason = "awaiting_admission_timeout";
     fake.broadcast(status("completed", "abc-defg-hij", row?.id));
     await until(() => h.q.quorum.registry.get(id)?.state === "failed");
+    await sse.waitFor((e) => e.some((x) => x.reason === "lobby_timeout"));
+    expect(sse.events.filter((x) => x.type === "state").at(-1)).toMatchObject({
+      state: "failed",
+      reason: "lobby_timeout",
+      message: expect.stringContaining("nobody admitted the bot"),
+    });
     expect(await h.call("say", { meeting_id: id, text: "x" })).toMatchObject({
-      error: { code: "lobby_timeout" },
+      error: { code: "lobby_timeout", message: expect.stringContaining('platform "companion"') },
     });
   });
 
@@ -981,6 +995,91 @@ describe("chat.post and say", () => {
       ok: true,
       queued: true,
     });
+  });
+
+  it("say.cancel stops the line the bot is speaking and drops the lines queued behind it", async () => {
+    const id = await goLive();
+    const live = h.q.quorum.registry.get(id);
+    if (live) live.voice = true;
+    let n = 0;
+    fake.on("POST", /\/speak$/, () => ({
+      status: 200,
+      body: { status: "queued", request_id: `c${++n}` },
+    }));
+    let stopSent = false;
+    fake.on("DELETE", /\/speak$/, () => {
+      stopSent = true;
+      return { status: 200, body: { status: "stop_sent", bots: 1 } };
+    });
+    // The bot keeps the line speaking until the stop reaches it, then reports what it played.
+    let reads1 = 0;
+    fake.on("GET", /\/speak\/c1$/, () => {
+      reads1 += 1;
+      return {
+        status: 200,
+        body: stopSent ? { status: "spoken", duration_ms: 420 } : { status: "speaking" },
+      };
+    });
+    const first = h.call("say", { meeting_id: id, text: "Here is a long answer." });
+    const second = h.call("say", { meeting_id: id, text: "And more." });
+    await until(() => reads1 > 0);
+    expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 2 });
+    expect(await first).toEqual({ ok: true, queued: true, cancelled: true });
+    expect(await second).toEqual({ ok: true, queued: true, cancelled: true });
+    // Nothing left to stop: a second call cancels nothing and sends no stop.
+    expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+    // A say sent after the call plays normally, once the stopped line has settled.
+    fake.on("GET", /\/speak\/c2$/, { status: 200, body: { status: "spoken", duration_ms: 300 } });
+    expect(await h.call("say", { meeting_id: id, text: "Go ahead." })).toMatchObject({
+      ok: true,
+      queued: true,
+      duration_ms: 300,
+    });
+    const calls = fake.requests
+      .filter((r) => /\/speak(\/|$)/.test(r.path) && !(r.method === "GET" && /c1$/.test(r.path)))
+      .map((r) => `${r.method} ${r.path.replace(/^.*\/speak/, "speak")}`);
+    // The queued line was never sent; the stop went out once.
+    expect(calls).toEqual(["POST speak", "DELETE speak", "POST speak", "GET speak/c2"]);
+  });
+
+  it("settles a line the bot dropped on a stop as cancelled, not as a failure", async () => {
+    const id = await goLive();
+    const live = h.q.quorum.registry.get(id);
+    if (live) live.voice = true;
+    fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "d1" } });
+    fake.on("GET", /\/speak\/d1$/, {
+      status: 200,
+      body: { status: "failed", reason: "stopped" },
+    });
+    expect(await h.call("say", { meeting_id: id, text: "One moment.", confirm: false })).toEqual({
+      ok: true,
+      queued: true,
+      cancelled: true,
+    });
+  });
+
+  it.each([
+    ["this Vexa has no stop route", { status: 404, body: { detail: "Not Found" } }],
+    ["no bot heard the stop", { status: 200, body: { status: "stop_sent", bots: 0 } }],
+    ["the stop route fails", { status: 503, body: { detail: "bot command bus unavailable" } }],
+  ])("lets the line play on and cancels nothing when %s", async (_why, reply) => {
+    const id = await goLive();
+    const live = h.q.quorum.registry.get(id);
+    if (live) live.voice = true;
+    fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "p1" } });
+    fake.on("DELETE", /\/speak$/, reply);
+    let reads = 0;
+    fake.on("GET", /\/speak\/p1$/, () => {
+      reads += 1;
+      return {
+        status: 200,
+        body: reads < 3 ? { status: "speaking" } : { status: "spoken", duration_ms: 700 },
+      };
+    });
+    const said = h.call("say", { meeting_id: id, text: "Still talking." });
+    await until(() => reads > 0);
+    expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+    expect(await said).toMatchObject({ ok: true, queued: true, duration_ms: 700 });
   });
 
   it("passes voice_id through as the per-speak voice and validates it", async () => {
@@ -1312,8 +1411,11 @@ describe("tool surface", () => {
       ok: true,
       queued: 0,
     });
-    // Vexa has no route to stop a line its bot is speaking: barge-in cancels nothing there.
+    // Nothing is being said: barge-in cancels nothing and sends no stop.
     expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+    expect(fake.requests.some((r) => r.method === "DELETE" && r.path.endsWith("/speak"))).toBe(
+      false,
+    );
     const res = await h.raw.callTool({ name: "meeting.nope", arguments: {} });
     expect(res.isError).toBe(true);
     expect(res.structuredContent).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
