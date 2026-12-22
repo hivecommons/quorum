@@ -148,7 +148,7 @@ Members can ask for the bot with `/hive join` from a voice channel. Quorum then 
 
 ## Release bundle
 
-Each release attaches `quorum.mjs` (one ESM file, Node 22 or later, amd64 and arm64) and `quorum.mjs.sha256`:
+Each release attaches `quorum.mjs` (one ESM file, Node 22 or later, on Linux amd64 and arm64) and `quorum.mjs.sha256`:
 
 ```bash
 curl -fsSLO https://github.com/hivecommons/quorum/releases/download/v0.2.2/quorum.mjs
@@ -156,6 +156,8 @@ curl -fsSLO https://github.com/hivecommons/quorum/releases/download/v0.2.2/quoru
 sha256sum -c quorum.mjs.sha256
 node quorum.mjs version
 ```
+
+**The supported platform matrix is Linux — glibc and musl — on amd64 and arm64** ([#248](https://github.com/hivecommons/quorum/issues/248)): that is what CI smoke-tests before every release. The bundle is pure JavaScript plus inlined WebAssembly, so it also runs on other operating systems (macOS, Windows): everything except Discord works there, and Discord answers `platform_unavailable` until `@snazzah/davey` is installed next to the bundle — outside the matrix that is the expected degraded mode, not a bug. davey itself publishes prebuilt binaries for macOS and Windows, so widening the matrix is a smoke-job addition if a real non-Linux consumer appears; until then, non-Linux runs are unverified and unsupported.
 
 Every pure-JavaScript dependency is inlined. Opus audio is decoded with opusscript's pure-JavaScript build and voice encryption uses Node's built-in AES-GCM, so nothing native is needed for Meet, Teams, Zoom, or Discord audio. RNNoise, the default Discord receive noise suppression, is inlined too: `@shiguredo/rnnoise-wasm` embeds its WebAssembly build in its JavaScript, which adds about 4.8 MB to `quorum.mjs`. Its BSD-3-Clause notice is kept at the end of the bundle, and the smoke test fails a bundle without it.
 
@@ -166,7 +168,7 @@ install -d /opt/quorum && cp quorum.mjs /opt/quorum/
 npm install --prefix /opt/quorum --no-save @snazzah/davey@0.1.12
 ```
 
-Without it quorum runs normally and logs `discord disabled`; Discord tools answer `platform_unavailable`. CI smoke-tests the bundle both ways, from a directory with no other `node_modules`, on amd64 and arm64 runners before a release is published.
+Without it quorum runs normally and logs `discord disabled`; Discord tools answer `platform_unavailable`. CI smoke-tests the bundle both ways, from a directory with no other `node_modules`, on Linux amd64 and arm64 runners before a release is published.
 
 Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge, then push a tag `v<version>`. `.github/workflows/release.yml` checks that the tag matches, runs lint, typecheck, tests and the build, smoke-tests on both architectures, and creates the GitHub release with both assets.
 

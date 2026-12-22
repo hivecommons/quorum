@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createTranscriptionServer } from "../src/service.js";
+import {
+  apiKeyMatches,
+  assertBindAuthenticated,
+  createTranscriptionServer,
+} from "../src/service.js";
 import { encodeWav } from "../src/wav.js";
 
 let server;
@@ -77,4 +81,32 @@ test("sheds load with 503 and Retry-After while busy", async () => {
 test("healthz reports the model", async () => {
   const res = await fetch(`${base}/healthz`);
   assert.equal((await res.json()).model, "fake");
+});
+
+test("rejects a request with no X-API-Key header at all", async () => {
+  const res = await fetch(`${base}/v1/audio/transcriptions`, { method: "POST", body: form([0]) });
+  assert.equal(res.status, 401);
+});
+
+test("apiKeyMatches accepts the token and nothing else", () => {
+  assert.ok(apiKeyMatches("secret", "secret"));
+  assert.ok(apiKeyMatches(["secret"], "secret"));
+  assert.ok(!apiKeyMatches("wrong", "secret"));
+  assert.ok(!apiKeyMatches("secretx", "secret"));
+  assert.ok(!apiKeyMatches("", "secret"));
+  assert.ok(!apiKeyMatches(undefined, "secret"));
+  assert.ok(!apiKeyMatches([], "secret"));
+});
+
+test("assertBindAuthenticated allows loopback without a token and any host with one", () => {
+  assert.doesNotThrow(() => assertBindAuthenticated("127.0.0.1", undefined));
+  assert.doesNotThrow(() => assertBindAuthenticated("::1", undefined));
+  assert.doesNotThrow(() => assertBindAuthenticated("localhost", undefined));
+  assert.doesNotThrow(() => assertBindAuthenticated("0.0.0.0", "secret"));
+});
+
+test("assertBindAuthenticated refuses an unauthenticated bind beyond loopback", () => {
+  assert.throws(() => assertBindAuthenticated("0.0.0.0", undefined), /refusing to bind/);
+  assert.throws(() => assertBindAuthenticated("192.168.1.5", undefined), /refusing to bind/);
+  assert.throws(() => assertBindAuthenticated("::", undefined), /refusing to bind/);
 });

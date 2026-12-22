@@ -82,7 +82,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           SHA256: ${{ needs.bundle.outputs.sha256 }}
         run: |
-          notes="quorum ${TAG}. Single-file bundle for Node 22 on amd64 and arm64.
+          notes="quorum ${TAG}. Single-file bundle for Node 22 on Linux (glibc and musl), amd64 and arm64.
 
           sha256 (quorum.mjs): ${SHA256}
 

@@ -3,11 +3,46 @@
 // /v1/audio/transcriptions with a WAV `file`, answer {"text": ...}, X-API-Key auth when a token
 // is set, and 503 with Retry-After while the single worker is busy. `model`, `prompt`,
 // `hotwords`, `language` and `temperature` are accepted and ignored: Parakeet takes no prompt.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { parseWav, WavError } from "./wav.js";
 
 const PATH = "/v1/audio/transcriptions";
 const MAX_BODY = 32 * 2 ** 20;
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"]);
+
+function digest(s) {
+  return createHash("sha256").update(s).digest();
+}
+
+/**
+ * Constant-time X-API-Key check: both sides are hashed first so lengths never leak, the same
+ * shape as the main service's bearer check in src/http.ts.
+ * @param {string | string[] | undefined} header the request's `x-api-key` header
+ * @param {string} token the configured token
+ */
+export function apiKeyMatches(header, token) {
+  const presented = (Array.isArray(header) ? header[0] : header) ?? "";
+  const ok = timingSafeEqual(digest(presented), digest(token));
+  return ok && presented.length > 0;
+}
+
+/**
+ * The endpoint transcribes arbitrary submitted audio on the caller's word, so a bind beyond
+ * loopback must be authenticated: refuse an unauthenticated non-loopback bind at startup
+ * instead of serving anyone who can reach the host.
+ * @param {string} host the address the server would bind
+ * @param {string | undefined} token the configured API token, if any
+ */
+export function assertBindAuthenticated(host, token) {
+  if (token || LOOPBACK_HOSTS.has(host)) {
+    return;
+  }
+  throw new Error(
+    `refusing to bind ${host} without a token: set API_TOKEN, or stay on loopback with --host 127.0.0.1`,
+  );
+}
 
 function send(res, status, body, headers = {}) {
   const json = JSON.stringify(body);
@@ -39,7 +74,7 @@ export function createTranscriptionServer(opts) {
       send(res, 405, { error: "method not allowed" }, { allow: "POST" });
       return;
     }
-    if (opts.token && req.headers["x-api-key"] !== opts.token) {
+    if (opts.token && !apiKeyMatches(req.headers["x-api-key"], opts.token)) {
       send(res, 401, { error: "unauthorized" });
       return;
     }

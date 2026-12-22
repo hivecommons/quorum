@@ -14,13 +14,13 @@ shipped separately (see [On-device transcription route](#on-device-transcription
 
 ## What is here
 
-| file              | what it does                                                                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fetch-models.sh` | downloads the pinned model archives (SHA-256 checked) from the sherpa-onnx releases                                                                                                           |
-| `make-fixture.js` | builds the synthetic fixture: 20 meeting lines (11 addressed to Betty) spoken by Kokoro v0.19 in four voices, in four conditions, 80 clips                                                    |
-| `score.js`        | WER, hotword recall, decode latency, real-time factor, CPU time, load time and peak memory per engine, each engine in its own process                                                         |
-| `server.js`       | an OpenAI-compatible `POST /v1/audio/transcriptions` serving Parakeet (or `base.en`), the same wire shape as the shared transcription service: X-API-Key auth, 503 + `Retry-After` while busy |
-| `bench-http.js`   | sends the fixture through quorum's own `Transcriber` (from `npm run build`) to a server, times each round trip and reports the scorecard's accuracy columns                                   |
+| file              | what it does                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch-models.sh` | downloads the pinned model archives (SHA-256 checked) from the sherpa-onnx releases                                                                                                                                                                                                                                           |
+| `make-fixture.js` | builds the synthetic fixture: 20 meeting lines (11 addressed to Betty) spoken by Kokoro v0.19 in four voices, in four conditions, 80 clips                                                                                                                                                                                    |
+| `score.js`        | WER, hotword recall, decode latency, real-time factor, CPU time, load time and peak memory per engine, each engine in its own process                                                                                                                                                                                         |
+| `server.js`       | an OpenAI-compatible `POST /v1/audio/transcriptions` serving Parakeet (or `base.en`), the same wire shape as the shared transcription service: X-API-Key auth when `API_TOKEN` is set (constant-time check), 503 + `Retry-After` while busy. Binds `127.0.0.1` by default and refuses an unauthenticated bind beyond loopback |
+| `bench-http.js`   | sends the fixture through quorum's own `Transcriber` (from `npm run build`) to a server, times each round trip and reports the scorecard's accuracy columns                                                                                                                                                                   |
 
 Both engines run through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (`sherpa-onnx-node`,
 Apache-2.0, ONNX Runtime inside). That is the same runtime family Meetily uses for Parakeet
@@ -43,6 +43,11 @@ The server, and the end-to-end check through quorum's client (build quorum first
 node server.js --port 8000 --threads 2            # Parakeet
 node bench-http.js --url http://127.0.0.1:8000 --condition clean
 ```
+
+The server binds `127.0.0.1` by default. To expose it to the network, pass `--host 0.0.0.0`
+and set `API_TOKEN`: the server refuses to start otherwise, since the endpoint transcribes
+whatever audio it is sent, and clients must then send a matching `X-API-Key` (checked in
+constant time, like the main service's bearer check).
 
 `sherpa-onnx-node` is pinned to 1.12.40: 2.x dropped the bundled espeak-ng phonemizer, so Kokoro
 can no longer speak words outside its lexicon (`rationguard`, `promptargs`), which the fixture
