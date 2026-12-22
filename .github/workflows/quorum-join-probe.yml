@@ -1,0 +1,122 @@
+# quorum-join-probe: nightly end-to-end join probe for platform drift (#208).
+#
+# The RFC's top risk is that platforms change their web clients and bot joins break, and the
+# shared Vexa deployment is not frozen: hivecommons/vexa syncs from upstream daily
+# (quorum-upstream-sync, 05:23 UTC), so the bot-facing code every Meet, Teams and Zoom meeting
+# depends on can change under us any morning. /healthz and /metrics stay green while meetings
+# lose their transcript (runbooks/meeting-degraded.md), and #99 showed that class of failure is
+# silent. This probe joins a disposable meeting on each configured platform through the real
+# deployment — with the same Vexa client, URL parser and /ws stream quorum serves with — and
+# asserts within bounds that the bot goes live and a transcript segment arrives, then leaves and
+# deletes the transcript. Like quorum-scan-vexa, the failed scheduled run IS the alert; there is
+# no separate notification channel.
+#
+# Setup (owner, see runbooks/join-probe.md): the JOIN_PROBE_* secrets — the deployment's gateway
+# URL, an API key, and one standing test-room URL per platform. Each room needs something
+# audible while the probe runs (a scripted second participant or a continuous audio source);
+# otherwise the join succeeds but no transcript segment ever arrives and the probe fails. Until
+# the secrets are set, the scheduled job skips with a notice instead of failing: an unconfigured
+# probe is a setup state, not drift. Once any platform URL is configured, a red run means that
+# platform's join or transcript path broke.
+#
+# Triggers:
+#   - nightly schedule, after the 05:23 upstream sync and the 06:17 vexa OSV scan;
+#   - workflow_dispatch, for a manual re-run while diagnosing a red run;
+#   - repository_dispatch (quorum.join-probe.v1), so the drift is caught the morning it lands
+#     rather than at night: the vexa side can dispatch this after each quorum-upstream-sync run.
+#     Wiring that needs a token with actions:write on this repo stored in hivecommons/vexa —
+#     an owner step, recorded in runbooks/join-probe.md;
+#   - pull_request touching the probe, which self-tests it against the bundled fake gateway
+#     (scripts/dev-fake-vexa.mjs) on every trigger: no secrets, no real meetings.
+name: quorum-join-probe
+
+on:
+  schedule:
+    - cron: "47 6 * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [quorum.join-probe.v1]
+  pull_request:
+    paths:
+      - .github/workflows/quorum-join-probe.yml
+      - src/probe.ts
+      - src/cli.ts
+      - test/probe.test.ts
+      - scripts/dev-fake-vexa.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quorum-join-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The real probe: scheduled, manual or dispatched only — never on a pull_request, whose
+  # untrusted code must not be handed the deployment's URL and API key.
+  probe:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Join each configured platform's test room
+        env:
+          VEXA_URL: ${{ secrets.JOIN_PROBE_VEXA_URL }}
+          VEXA_KEY: ${{ secrets.JOIN_PROBE_VEXA_API_KEY }}
+          MEET_URL: ${{ secrets.JOIN_PROBE_MEET_URL }}
+          TEAMS_URL: ${{ secrets.JOIN_PROBE_TEAMS_URL }}
+          ZOOM_URL: ${{ secrets.JOIN_PROBE_ZOOM_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VEXA_URL" ] || [ -z "$VEXA_KEY" ] || { [ -z "$MEET_URL" ] && [ -z "$TEAMS_URL" ] && [ -z "$ZOOM_URL" ]; }; then
+            echo "::notice ::join probe not configured: set JOIN_PROBE_VEXA_URL, JOIN_PROBE_VEXA_API_KEY and the JOIN_PROBE_<PLATFORM>_URL secrets (runbooks/join-probe.md). Skipping."
+            exit 0
+          fi
+          printf '%s' "$VEXA_KEY" > "$RUNNER_TEMP/vexa-key"
+          args=(probe --vexa-url "$VEXA_URL" --vexa-key-file "$RUNNER_TEMP/vexa-key")
+          if [ -n "$MEET_URL" ]; then args+=(--target "meet=$MEET_URL"); fi
+          if [ -n "$TEAMS_URL" ]; then args+=(--target "teams=$TEAMS_URL"); fi
+          if [ -n "$ZOOM_URL" ]; then args+=(--target "zoom=$ZOOM_URL"); fi
+          node dist/quorum.mjs "${args[@]}"
+
+  # Proves the probe itself still works on every trigger, with no secrets: the fake gateway
+  # accepts the bot, walks it to active and sends transcript lines.
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Probe the fake gateway
+        run: |
+          set -euo pipefail
+          node scripts/dev-fake-vexa.mjs &
+          fake=$!
+          for _ in $(seq 1 100); do
+            # Any HTTP answer (the unauthenticated 401 included) means the gateway is listening.
+            curl -sS -o /dev/null http://127.0.0.1:18056/bots 2>/dev/null && break
+            sleep 0.2
+          done
+          key="$(mktemp)"
+          echo dev-key > "$key"
+          # The fake gateway walks the bot to active in ~4.5s and sends a transcript line every 4s.
+          node dist/quorum.mjs probe --vexa-url http://127.0.0.1:18056 --vexa-key-file "$key" \
+            --target meet=https://meet.google.com/abc-defg-hij --target zoom=https://zoom.us/j/12345678901 \
+            --active-timeout-s 30 --segment-timeout-s 30
+          kill "$fake"
