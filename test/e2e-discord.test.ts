@@ -397,6 +397,8 @@ describe("Discord voice", () => {
       await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
     ).text();
     expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="discord"} 1');
+    // The undecodable packet is counted too: speech lost before transcription was attempted.
+    expect(metrics).toContain("quorum_audio_packets_dropped_total 1");
     // The drop is attributed to the meeting it happened in.
     expect(
       warns.find((w) => w.msg === "discord: transcription failed; segment dropped")?.fields,
@@ -610,6 +612,68 @@ describe("Discord voice", () => {
     for (let i = 0; i < 25; i++) s?.emit("data", pcm48(20, 800));
     s?.emit("end");
     await until(() => stt.bodies.length === 1);
+  });
+
+  it("counts undecodable packets and warns once per window while they persist", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields }),
+    };
+    await boot({}, log);
+    await joinDiscord();
+    const conn = rt.connections[0];
+    conn?.speaking.emit("start", "500002");
+    const s = conn?.streams.get("500002");
+    rt.decodeError = true;
+    // Past the warn threshold inside one window: one warn line, not one per dropped packet.
+    for (let i = 0; i < 12; i++) s?.emit("data", pcm48(20));
+    rt.decodeError = false;
+    s?.emit("end");
+    await new Promise((r) => setTimeout(r, 50));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain("quorum_audio_packets_dropped_total 12");
+    const dropWarns = warns.filter(
+      (w) => w.msg === "discord: dropping undecodable packets; speech is being lost",
+    );
+    expect(dropWarns).toHaveLength(1);
+    expect(dropWarns[0]?.fields).toMatchObject({ speaker: "500002", dropped: 10 });
+  });
+
+  it("counts a stream whose RNNoise fails at runtime as a denoiser fallback", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields }),
+    };
+    // An engine that traps on the first frame: the stream must carry on on the gate alone.
+    const failing: DenoiseFactory = {
+      frameSize: 480,
+      create: () => ({
+        processFrame: () => {
+          throw new Error("wasm trap");
+        },
+      }),
+    };
+    await boot({}, log, failing);
+    await joinDiscord();
+    const conn = rt.connections[0];
+    conn?.speaking.emit("start", "500001");
+    const s = conn?.streams.get("500001");
+    for (let i = 0; i < 10; i++) s?.emit("data", pcm48(20, 1200));
+    s?.emit("end");
+    await new Promise((r) => setTimeout(r, 50));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain("quorum_audio_denoiser_fallback_total 1");
+    expect(
+      warns.filter(
+        (w) => w.msg === "discord: RNNoise failed; this stream falls back to the energy gate",
+      ),
+    ).toHaveLength(1);
   });
 
   it("tracks people joining and leaving the channel", async () => {

@@ -135,6 +135,14 @@ export class Metrics {
     "quorum_transcript_segments_dropped_total",
     "Speech segments lost from the transcript because transcription failed after every retry.",
   );
+  private readonly audioPacketsDropped = new CounterFamily(
+    "quorum_audio_packets_dropped_total",
+    "Opus packets that could not be decoded, so their speech was lost before transcription.",
+  );
+  private readonly denoiserFallbacks = new CounterFamily(
+    "quorum_audio_denoiser_fallback_total",
+    "Speaker streams whose RNNoise denoiser failed and fell back to the energy gate.",
+  );
   private readonly companionRejections = new CounterFamily(
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
@@ -167,6 +175,19 @@ export class Metrics {
   /** A segment of speech that never reaches the transcript: every transcription try failed. */
   segmentDropped(adapter: TranscribingAdapter): void {
     this.segmentsDropped.inc({ adapter });
+  }
+
+  /**
+   * A Discord Opus packet that could not be decoded: 20 ms of a speaker's speech lost before
+   * transcription was ever attempted (label-free: a per-speaker label would be unbounded).
+   */
+  audioPacketDropped(): void {
+    this.audioPacketsDropped.inc({});
+  }
+
+  /** A speaker stream whose RNNoise failed at runtime and now runs on the energy gate alone. */
+  denoiserFallback(): void {
+    this.denoiserFallbacks.inc({});
   }
 
   /** A companion request quorum refused or failed; `status` is the HTTP status it answered. */
@@ -219,6 +240,8 @@ export class Metrics {
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
+      ...this.audioPacketsDropped.render(),
+      ...this.denoiserFallbacks.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),

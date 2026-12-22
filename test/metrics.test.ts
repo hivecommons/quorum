@@ -107,6 +107,21 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
   });
 
+  it("counts undecodable packets and denoiser fallbacks in label-free series", () => {
+    const m = new Metrics();
+    m.audioPacketDropped();
+    m.audioPacketDropped();
+    m.denoiserFallback();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
+    expect(text).toContain("quorum_audio_packets_dropped_total 2");
+    // No speaker label: one number per loss kind, not one per speaker.
+    expect(text).not.toContain("quorum_audio_packets_dropped_total{");
+    expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
+    expect(text).toContain("quorum_audio_denoiser_fallback_total 1");
+    expect(text).not.toContain("quorum_audio_denoiser_fallback_total{");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -118,6 +133,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_say_delivery_failures_total{");
     expect(text).toContain("# TYPE quorum_companion_outbox_lines_evicted_total counter");
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+    expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
+    expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

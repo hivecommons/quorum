@@ -64,6 +64,14 @@ const RECONNECT_GRACE_MS = 5000;
 const PLAYBACK_GRACE_MS = 5000;
 /** Gateway close code for a privileged intent the application has not enabled. */
 const DISALLOWED_INTENTS_CLOSE = 4014;
+/**
+ * Undecodable packets one speaker stream may drop within DECODE_DROP_WINDOW_MS before the loss
+ * is promoted to a warn line: sustained loss must be visible at the default log level, without
+ * a warn line per packet (each drop still counts in quorum_audio_packets_dropped_total).
+ */
+const DECODE_DROP_WARN_THRESHOLD = 10;
+/** Window the undecodable-packet warn threshold is measured over, per speaker stream. */
+const DECODE_DROP_WINDOW_MS = 60_000;
 
 /**
  * Discord permission bits (discord.js PermissionFlagsBits) the bot needs in a voice channel,
@@ -838,6 +846,7 @@ export class DiscordAdapter implements PlatformAdapter {
       },
       denoiser,
       (err) => {
+        this.opts.metrics?.denoiserFallback();
         this.opts.log.warn("discord: RNNoise failed; this stream falls back to the energy gate", {
           error: String(err),
         });
@@ -860,11 +869,27 @@ export class DiscordAdapter implements PlatformAdapter {
     const filter = this.createFilter();
     const statsIntervalMs = config.noiseStatsIntervalS * MS_PER_S;
     const maxMs = config.discordMaxSegmentS * MS_PER_S;
+    let decodeDrops = 0;
+    let decodeDropWindowStart = 0;
     stream.on("data", (packet: Buffer) => {
       try {
         const filtered = filter.process(toMono16k(decoder.decode(packet)));
         utterance.push(filtered.samples);
       } catch (err) {
+        this.opts.metrics?.audioPacketDropped();
+        const now = this.now();
+        if (now - decodeDropWindowStart >= DECODE_DROP_WINDOW_MS) {
+          decodeDropWindowStart = now;
+          decodeDrops = 0;
+        }
+        decodeDrops += 1;
+        if (decodeDrops === DECODE_DROP_WARN_THRESHOLD) {
+          this.opts.log.warn("discord: dropping undecodable packets; speech is being lost", {
+            speaker: userId,
+            dropped: decodeDrops,
+            window_s: DECODE_DROP_WINDOW_MS / MS_PER_S,
+          });
+        }
         this.opts.log.debug("discord: dropped an undecodable packet", { error: String(err) });
         return;
       }
