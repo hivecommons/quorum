@@ -107,6 +107,21 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_say_delivery_failures_total{");
   });
 
+  it("counts watchdog voice rejoins and audio-loss failures without labels", () => {
+    const m = new Metrics();
+    m.discordVoiceRejoin();
+    m.discordVoiceRejoin();
+    m.discordVoiceFailure();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_discord_voice_rejoins_total counter");
+    expect(text).toContain("quorum_discord_voice_rejoins_total 2");
+    expect(text).toContain("# TYPE quorum_discord_voice_failures_total counter");
+    expect(text).toContain("quorum_discord_voice_failures_total 1");
+    // A per-guild or per-channel label would be unbounded, so the series carry no labels at all.
+    expect(text).not.toContain("quorum_discord_voice_rejoins_total{");
+    expect(text).not.toContain("quorum_discord_voice_failures_total{");
+  });
+
   it("escapes label values and treats a throwing adapter probe as down", () => {
     const m = new Metrics();
     m.toolCall('a"b\\c\nd', "ok", 1);

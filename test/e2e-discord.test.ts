@@ -1729,6 +1729,12 @@ describe("Discord voice watchdog", () => {
     return { push: (l) => out.push(l), warns: () => out.filter((l) => l.includes('"warn"')) };
   }
 
+  async function metricsText(): Promise<string> {
+    return (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+  }
+
   /** A meeting that stalls with no event at all, exactly like the live 2026-12-02 incident. */
   function stall(conn: { state: { status: string } }): void {
     conn.state.status = "signalling";
@@ -1748,6 +1754,10 @@ describe("Discord voice watchdog", () => {
     expect(log.warns().some((l) => l.includes(`"guild_id":"${GUILD}"`))).toBe(true);
     // The meeting never pretended to be over: it stayed live and the new connection hears speech.
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
+    // The stall and the recovery are counted, not only logged; no meeting was lost to audio.
+    const recovered = await metricsText();
+    expect(recovered).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(recovered).not.toContain("quorum_discord_voice_failures_total 1");
     const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
     const conn = rt.connections[1];
     conn?.speaking.emit("start", "500001");
@@ -1781,6 +1791,10 @@ describe("Discord voice watchdog", () => {
     expect(await H().call("chat.post", { meeting_id: id, text: "x" })).toMatchObject({
       error: { code: "not_live" },
     });
+    // The rejoin and the loss it could not recover are both counted, not only logged.
+    const lostRejoin = await metricsText();
+    expect(lostRejoin).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(lostRejoin).toContain("quorum_discord_voice_failures_total 1");
     sse.close();
   });
 
@@ -1795,6 +1809,10 @@ describe("Discord voice watchdog", () => {
     expect(H().q.quorum.registry.get(id)?.reason).toBe("audio_connection_lost");
     expect(rt.connections).toHaveLength(2); // no second rejoin was attempted
     expect(rt.connections[1]?.destroyed).toBe(true);
+    // One rejoin, then the loss: both counters moved exactly once each.
+    const diedAgain = await metricsText();
+    expect(diedAgain).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(diedAgain).toContain("quorum_discord_voice_failures_total 1");
   });
 
   it("leaves a quiet room alone: a Ready connection is healthy however long the silence", async () => {

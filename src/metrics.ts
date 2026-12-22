@@ -147,6 +147,14 @@ export class Metrics {
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
   );
+  private readonly discordVoiceRejoins = new CounterFamily(
+    "quorum_discord_voice_rejoins_total",
+    "Discord voice connections the watchdog rejoined after a stall.",
+  );
+  private readonly discordVoiceFailures = new CounterFamily(
+    "quorum_discord_voice_failures_total",
+    "Discord meetings that ended failed/audio_connection_lost because the voice connection died.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -181,6 +189,19 @@ export class Metrics {
     this.sayDeliveryFailures.inc({ reason });
   }
 
+  /**
+   * The Discord voice watchdog rejoined a channel after a stall. Label-free on purpose: a per-guild
+   * or per-channel label would be unbounded.
+   */
+  discordVoiceRejoin(): void {
+    this.discordVoiceRejoins.inc({});
+  }
+
+  /** A Discord meeting ended failed/audio_connection_lost: the rejoin failed or the voice died again. */
+  discordVoiceFailure(): void {
+    this.discordVoiceFailures.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -213,6 +234,8 @@ export class Metrics {
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
+      ...this.discordVoiceRejoins.render(),
+      ...this.discordVoiceFailures.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
