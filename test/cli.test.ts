@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
-import { silentLogger } from "../src/log.js";
+import { silentLogger, type Logger } from "../src/log.js";
 import type { RunningQuorum } from "../src/app.js";
 import { VERSION } from "../src/version.js";
 import { TOKEN, tempDir, writeSecret } from "./helpers/harness.js";
@@ -55,6 +55,22 @@ describe("cli", () => {
     const running = (await main(["serve"], t.io)) as RunningQuorum;
     const res = await fetch(running.url + "/healthz");
     expect(res.status).toBe(200);
+    await running.close();
+  });
+
+  it("wires fatal handlers to the serve logger only for serve", async () => {
+    const hooked: Logger[] = [];
+    const fatalHandlers = (log: Logger): void => {
+      hooked.push(log);
+    };
+    expect(await main(["version"], { ...io().io, fatalHandlers })).toBe(0);
+    expect(hooked).toEqual([]);
+    const t = io({
+      QUORUM_LISTEN: "127.0.0.1:0",
+      QUORUM_TOKEN_FILE: writeSecret(tempDir(), "t", TOKEN),
+    });
+    const running = (await main(["serve"], { ...t.io, fatalHandlers })) as RunningQuorum;
+    expect(hooked).toEqual([t.io.logger]);
     await running.close();
   });
 

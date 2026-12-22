@@ -18,6 +18,12 @@ export interface CliIo {
   env: Record<string, string | undefined>;
   logger?: Logger;
   adapters?: AdapterFactory;
+  /**
+   * Wires process-level fatal-error handlers once the serve logger exists. The executable
+   * passes `installFatalHandlers`; tests leave it unset so the test process keeps vitest's
+   * own unhandled-error reporting.
+   */
+  fatalHandlers?: (log: Logger) => void;
 }
 
 /** Returns an exit code, or a running server for `serve`. */
@@ -43,6 +49,7 @@ export async function main(argv: string[], io: CliIo): Promise<number | RunningQ
     return 2;
   }
   const log = io.logger ?? createLogger(parseLevel(config.logLevel));
+  io.fatalHandlers?.(log);
   try {
     return await startQuorum(config, log, io.adapters ?? discordAdapters());
   } catch (err) {
