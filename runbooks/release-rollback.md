@@ -1,9 +1,9 @@
 # Runbook: rolling back a bad quorum release
 
 A `v<version>` tag push runs `.github/workflows/release.yml`, which lints,
-typechecks, tests, builds, smoke-tests on amd64 and arm64, and then creates a
-GitHub release carrying `quorum.mjs` and `quorum.mjs.sha256`. Nothing is
-published to npm. CI cannot catch everything (a real Vexa or Discord
+typechecks, tests, builds, smoke-tests on Linux (amd64 and arm64), and then
+creates a GitHub release carrying `quorum.mjs` and `quorum.mjs.sha256`. Nothing
+is published to npm. CI cannot catch everything (a real Vexa or Discord
 interaction, a deployment-specific failure), so this covers a bad version that
 has already been released.
 
