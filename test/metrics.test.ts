@@ -73,6 +73,17 @@ describe("Metrics", () => {
     expect(text).not.toContain('status="418"');
   });
 
+  it("counts companion VAD drops by channel", () => {
+    const m = new Metrics();
+    m.companionVadDropped("mic");
+    m.companionVadDropped("mic");
+    m.companionVadDropped("call");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_vad_dropped_total counter");
+    expect(text).toContain('quorum_companion_vad_dropped_total{channel="mic"} 2');
+    expect(text).toContain('quorum_companion_vad_dropped_total{channel="call"} 1');
+  });
+
   it("counts unauthorized requests in one label-free series", () => {
     const m = new Metrics();
     m.httpUnauthorized();

@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -37,6 +37,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
+| `quorum_companion_vad_dropped_total` rising with transcription healthy            | Companion: speech missing from the transcript while every other signal is green | [Companion VAD](#companion-vad) |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
@@ -158,6 +159,38 @@ replayed later.
    transcript while the gauge reads 1. That audio only drives barge-in, and
    quorum logs it once, at debug level:
    `companion: no transcriber; audio utterances are not transcribed`.
+
+## Companion VAD
+
+Logs: `companion: utterance dropped by the VAD noise gate` (debug, one per
+drop, with `meeting_id`, `channel`, `speech_ms` and `clip_ms`),
+`companion: the VAD noise gate is dropping utterances` (warn, at most one a
+minute per channel while drops continue, with the configured `threshold` and
+`min_speech_ms`).
+
+The companion's audio is cut into utterances by an energy gate: a frame
+counts as speech when its RMS level reaches `QUORUM_COMPANION_VAD_THRESHOLD`
+(default 500 on the int16 scale), and an utterance with less than
+`QUORUM_COMPANION_MIN_SPEECH_MS` of speech frames is discarded as noise.
+A rising `quorum_companion_vad_dropped_total` therefore means speech was
+lost *before* transcription: `quorum_adapter_connected{adapter="companion"}`
+stays 1, chunks are still accepted with 200, and
+`quorum_upstream_requests_total{service="transcribe"}` stays flat or healthy,
+because no request is ever made for the dropped audio. The same rise with
+transcription errors is both problems: fix the gate first, then re-check.
+
+1. A counter that rises while the transcript is empty or thin, with
+   transcription healthy, is a gate tuned above the speaker: a quiet speaker,
+   low mic gain, or an aggressive host-side noise gate on the person's
+   computer. Lower `QUORUM_COMPANION_VAD_THRESHOLD` (or lower
+   `QUORUM_COMPANION_MIN_SPEECH_MS` if the `speech_ms` in the debug lines is
+   just under it) and confirm the counter stops rising.
+2. The counter is per channel (`call`, `mic`): only `mic` rising points at
+   the person's own microphone setup; only `call` rising points at the
+   meeting client's mix the companion captures.
+3. A handful of drops in a long meeting is the gate doing its job (coughs,
+   chair scrapes); the debug lines carry the durations to tell noise from
+   clipped speech.
 
 ## TTS
 

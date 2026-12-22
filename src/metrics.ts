@@ -11,6 +11,8 @@ export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+/** The companion's audio channels, the label of the VAD drop counter. */
+export type CompanionVadChannel = "call" | "mic";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -137,6 +139,10 @@ export class Metrics {
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
   );
+  private readonly companionVadDropped = new CounterFamily(
+    "quorum_companion_vad_dropped_total",
+    "Companion utterances dropped by the energy VAD noise gate before transcription, by channel.",
+  );
   private readonly unauthorizedRequests = new CounterFamily(
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
@@ -165,6 +171,15 @@ export class Metrics {
     this.companionRejections.inc({ route, status: COMPANION_STATUSES.has(code) ? code : "other" });
   }
 
+  /**
+   * An utterance the companion's energy VAD discarded as noise (speech under
+   * QUORUM_COMPANION_MIN_SPEECH_MS): audio that never reached transcription, so no other counter
+   * moves. Distinct from segmentDropped, which counts audio that reached a failing transcription.
+   */
+  companionVadDropped(channel: CompanionVadChannel): void {
+    this.companionVadDropped.inc({ channel });
+  }
+
   /** A request whose bearer token did not match; counted before any route runs (no route label). */
   httpUnauthorized(): void {
     this.unauthorizedRequests.inc({});
@@ -183,6 +198,7 @@ export class Metrics {
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
+      ...this.companionVadDropped.render(),
       ...this.unauthorizedRequests.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
