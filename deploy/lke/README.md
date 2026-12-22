@@ -26,9 +26,9 @@ real speech on the GPU node: ASR 0.07-0.09 s per 3.6 s clip (Ampere A1 CPU tiers
 take their certificates from cert-manager (ClusterIssuer `letsencrypt`), and they differ
 in what they front and in which credential the backing service checks:
 
-| Host                          | Backs                             | Credential (header `X-API-Key`)                                                                     |
-| ----------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `meetings-gw.hivecommons.dev` | Service `vexa-gateway:8000`       | the tenant key in Secret `vexa-tenant-<name>` (scopes `bot`, `tx`), one per consuming hive          |
+| Host                          | Backs                             | Credential (header `X-API-Key`)                                                                             |
+| ----------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `meetings-gw.hivecommons.dev` | Service `vexa-gateway:8000`       | the tenant key in Secret `vexa-tenant-<name>` (scopes `bot`, `tx`), one per consuming hive                  |
 | `stt-gw.hivecommons.dev`      | Service `vexa-transcription:8000` | `TRANSCRIPTION_SERVICE_TOKEN` from Secret `vexa-admin` (`../base/transcription.yaml`)                       |
 | `tts-gw.hivecommons.dev`      | Service `vexa-tts:8880`           | `TTS_API_TOKEN` from Secret `vexa-tts` (`../base/tts.yaml`), the same value meeting-api hands to voice bots |
 
