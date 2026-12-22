@@ -49,6 +49,12 @@ class PcmTest(unittest.TestCase):
 
 
 class ModelTest(unittest.TestCase):
+    """The only model-gated tests: they skip unless SMART_TURN_MODEL points at the
+    downloaded ONNX model, which CI never fetches. Everything else — the HTTP endpoints,
+    the error statuses and the threshold decision — runs without the model and is
+    covered in test_server.py.
+    """
+
     def test_feature_shape(self):
         model = os.environ.get("SMART_TURN_MODEL", "")
         if not model or not os.path.isfile(model):
