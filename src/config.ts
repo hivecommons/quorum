@@ -89,6 +89,7 @@ export const DEFAULTS = {
   companionTextSegments: false,
   scheduleMaxPending: 100,
   maxMeetings: 20,
+  metricsWatchS: 30,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -221,6 +222,11 @@ export interface Config {
    * no notice: the operator (or a consumer that posts its own, like hive) suppressed it.
    */
   joinNotice: string | undefined;
+  /**
+   * How often quorum evaluates the runbook's user-impact alert expressions over its own
+   * Prometheus exposition, logging a warn line when one trips (QUORUM_METRICS_WATCH_S; 0 off).
+   */
+  metricsWatchS: number;
   logLevel: string | undefined;
 }
 
@@ -538,6 +544,7 @@ export function loadConfig(env: Env = process.env): Config {
       DEFAULTS.scheduleMaxPending,
     ),
     maxMeetings: positiveInt(env, "QUORUM_MAX_MEETINGS", DEFAULTS.maxMeetings),
+    metricsWatchS: nonNegativeInt(env, "QUORUM_METRICS_WATCH_S", DEFAULTS.metricsWatchS),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

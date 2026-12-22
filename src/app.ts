@@ -1,6 +1,7 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import type { PlatformAdapter } from "./adapter.js";
+import { ALERT_WINDOW_MS, UserImpactAlerts } from "./alerts.js";
 import { readSecretFile, type Config } from "./config.js";
 import { createHttpServer } from "./http.js";
 import type { Logger } from "./log.js";
@@ -135,6 +136,22 @@ export async function startQuorum(
   const url = `http://${host}:${addr.port}`;
   const sweeper = setInterval(() => registry.sweep(), SWEEP_INTERVAL_MS);
   sweeper.unref();
+  // The runbook's user-impact alert expressions, evaluated on quorum's own metrics so the
+  // detection loop does not depend on an external scraper (no deploy tree runs one).
+  let alertsTimer: ReturnType<typeof setInterval> | undefined;
+  if (config.metricsWatchS > 0) {
+    const watchIntervalMs = config.metricsWatchS * MS_PER_S;
+    const alerts = new UserImpactAlerts({
+      metrics,
+      log,
+      // An interval past the window would leave no pair of snapshots inside it, silently
+      // disabling the counter alerts; the window grows to the interval instead.
+      windowMs: Math.max(ALERT_WINDOW_MS, watchIntervalMs),
+    });
+    alerts.tick();
+    alertsTimer = setInterval(() => alerts.tick(), watchIntervalMs);
+    alertsTimer.unref();
+  }
   log.info("quorum listening", { url, platforms: Object.keys(adapters) });
 
   return {
@@ -144,6 +161,9 @@ export async function startQuorum(
     log,
     async close() {
       clearInterval(sweeper);
+      if (alertsTimer) {
+        clearInterval(alertsTimer);
+      }
       scheduler.stop();
       stream?.stop();
       const unique = new Set(Object.values(adapters));
