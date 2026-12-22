@@ -1908,7 +1908,10 @@ describe("Discord gateway observability", () => {
 
   it("logs the loss, drops the gauge past the grace and restores it on resume", async () => {
     const out: string[] = [];
-    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" }, createLogger("info", (l) => out.push(l)));
+    await boot(
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      createLogger("info", (l) => out.push(l)),
+    );
     const warns = () => out.filter((l) => l.includes('"warn"'));
     expect(await gauge()).toBe(1);
 
@@ -1948,7 +1951,10 @@ describe("Discord gateway observability", () => {
 
   it("keeps the gauge up when the gateway resumes within the grace", async () => {
     const out: string[] = [];
-    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" }, createLogger("info", (l) => out.push(l)));
+    await boot(
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      createLogger("info", (l) => out.push(l)),
+    );
     rt.client.emit("shardDisconnect", { code: 1000 }, 0);
     rt.client.emit("shardReconnecting", 0);
     rt.client.emit("shardResume", 3, 0);

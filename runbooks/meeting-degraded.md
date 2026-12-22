@@ -208,7 +208,7 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
    discord.js's own reconnect. Quorum logs `gateway connection lost` with the
    close code the moment it happens and, once `QUORUM_DISCORD_GATEWAY_GRACE_S`
    (30 s by default) has passed without a resume, `gateway down past the grace
-   period; reporting disconnected`. Nothing in quorum can fix the connection:
+period; reporting disconnected`. Nothing in quorum can fix the connection:
    discord.js keeps retrying on its own and logs
    `gateway connection re-established` when it is back, which also returns the
    gauge to 1. While it is down, Discord tools answer `platform_unavailable`.
