@@ -3,7 +3,13 @@
 `GET /healthz` only proves the quorum process is listening. It does not check
 Vexa, Discord, the transcription service or the TTS service, so every failure
 below leaves it answering `{"ok":true,...}` while people in a meeting lose the
-transcript, the chat or the bot's voice. `GET /metrics` is where these show up.
+transcript, the chat or the bot's voice. `GET /readyz` is the unauthenticated
+first check: it reads the same adapter connectivity probes as
+`quorum_adapter_connected` and answers `200 {"ready":true,"disconnected":[]}`
+while every configured adapter reports connected, or
+`503 {"ready":false,"disconnected":["<adapter>",...]}` naming the ones that do
+not — the named adapter picks the section below. Which upstream within that
+adapter is failing, and everything else, still shows up on `GET /metrics`.
 
 ## Who is affected
 
@@ -18,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|say_delivery_failures_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -38,25 +44,27 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
+| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 
-The `vexa` and `discord` series exist only when that adapter is configured; a
-missing series is a configuration question, not an outage. The companion series
-is always exported: `quorum_adapter_connected{adapter="companion"}` is 1 when
-`QUORUM_TRANSCRIBE_URL` is set or `QUORUM_COMPANION_TEXT_SEGMENTS` is on, and 0
-when neither is, so on a deployment without the companion it reads 0
-permanently. It never reflects the transcription service's health; for the
+Every adapter series — `vexa`, `discord` and `companion` alike — exists only
+when that adapter is configured; a missing series is a configuration question,
+not an outage. `quorum_adapter_connected{adapter="companion"}` exists when
+`QUORUM_TRANSCRIBE_URL` is set or `QUORUM_COMPANION_TEXT_SEGMENTS` is on, and
+is then 1; a deployment without the companion exports no companion series at
+all. The series never reflects the transcription service's health; for the
 companion use the `transcribe` and `tts` counters instead, or, in text-segment
 mode, the step in [Transcription](#transcription).
 
 If a scraper is added later, these expressions are the user-impact alerts:
 
 ```promql
-quorum_adapter_connected{adapter!="companion"} == 0
+quorum_adapter_connected == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
+sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
@@ -172,11 +180,23 @@ Logs: `discord: a sentence could not be synthesized; skipped`,
 2. A `say` that fails is not spoken, so hive's spoken-else-chat fallback posts
    the line in the meeting chat instead; tell the people in the meeting the bot
    will type rather than speak until TTS is back.
+3. `quorum_say_delivery_failures_total` rising while
+   `quorum_upstream_requests_total{service="tts"}` stays healthy is a delivery
+   problem, not a TTS outage: `synthesize_skip` counts a sentence skipped
+   because its synthesis failed (a `say` in streaming mode answers `ok` even
+   then), and `playback_error` counts a clip the audio player could not play,
+   which drops the rest of its line. The bot's lines are cut short while the
+   TTS service answers fine, so look at the player and the voice connection
+   (see [Discord](#discord)), not at the TTS deployment.
 
 ## Discord
 
 Logs: `discord login failed; Discord tools answer platform_unavailable`,
 `discord disabled`, `discord: cannot join voice channel`,
+`discord: gateway connection lost`, `discord: gateway reconnecting`,
+`discord: gateway connection resumed`, `discord: gateway error`,
+`discord: gateway down past the grace period; reporting disconnected`,
+`discord: gateway connection re-established`,
 `discord: voice connection stalled; rejoining the channel`,
 `discord: meeting failed, the audio connection was lost`.
 
@@ -197,6 +217,20 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
    meeting moves to `failed` with reason `audio_connection_lost` - a state
    event hive can surface and re-invite from. A quiet room is never flagged:
    only a connection that is not `Ready` for the whole window counts.
+5. The bot silent in every guild at once - no voice state updates, no
+   messages, no interactions, meetings frozen - with
+   `quorum_adapter_connected{adapter="discord"}` at 0 is a lost gateway
+   connection (a network partition, an invalidated session) that outlived
+   discord.js's own reconnect. Quorum logs `gateway connection lost` with the
+   close code the moment it happens and, once `QUORUM_DISCORD_GATEWAY_GRACE_S`
+   (30 s by default) has passed without a resume, `gateway down past the grace
+period; reporting disconnected`. Nothing in quorum can fix the connection:
+   discord.js keeps retrying on its own and logs
+   `gateway connection re-established` when it is back, which also returns the
+   gauge to 1. While it is down, Discord tools answer `platform_unavailable`.
+   A gauge that flaps 1-0-1 within the grace window is a brief disconnect that
+   recovered on its own; a sustained 0 with repeated `gateway connection lost`
+   lines points at the network path or the bot token rather than quorum.
 
 ## Tool errors
 

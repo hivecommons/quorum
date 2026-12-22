@@ -12,6 +12,27 @@ export const ERROR_CODES = [
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+/**
+ * The alternative a meeting that would not take the bot names in its error and state event
+ * (#236): a `blocked` or `lobby_timeout` join is not a dead end, because the companion
+ * platform joins no bot at all — a person already in the meeting runs the desktop companion
+ * and their own meeting client audio is captured instead. The tool errors and the state events
+ * that carry those reasons both point at it, so a client can offer the path.
+ */
+const COMPANION_FALLBACK =
+  'the companion platform can join it without a bot: meeting.join with platform "companion" ' +
+  "captures a person's own meeting client audio after their consent prompt " +
+  '(docs/contract.md, "Companion audio")';
+
+/** Why a lobby wait ends the meeting: nobody admitted the bot from the lobby in time. */
+const LOBBY_TIMEOUT_WHY = "nobody admitted the bot from the lobby in time";
+
+/** The message of a `blocked` error or state event: the platform refused the guest bot. */
+export const BLOCKED_MESSAGE = `the meeting refused the bot; ${COMPANION_FALLBACK}`;
+
+/** The message of a `lobby_timeout` error or state event. */
+export const LOBBY_TIMEOUT_MESSAGE = `${LOBBY_TIMEOUT_WHY}; ${COMPANION_FALLBACK}`;
+
 /** A failure that maps one to one onto a contract error result. */
 export class QuorumError extends Error {
   readonly code: ErrorCode;

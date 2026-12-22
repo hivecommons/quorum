@@ -8,7 +8,7 @@ import type {
   SayOutcome,
 } from "../adapter.js";
 import { DEFAULTS } from "../config.js";
-import { QuorumError } from "../errors.js";
+import { BLOCKED_MESSAGE, LOBBY_TIMEOUT_MESSAGE, QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Meeting, MeetingState, Registry } from "../meeting.js";
 import {
@@ -36,6 +36,22 @@ const TERMINAL_VEXA = new Set(["completed", "failed"]);
 export interface MappedState {
   state: MeetingState;
   reason?: string;
+}
+
+/**
+ * The message the two states that mean the meeting would not take the bot carry on their state
+ * event (the contract's state events hold a human-readable `message` next to their `reason`):
+ * both name the companion alternative, so a client following `/events` sees the same pointer
+ * the `blocked` / `lobby_timeout` tool errors give, not a dead end (#236).
+ */
+function refusalMessage(mapped: MappedState): { message: string } | undefined {
+  if (mapped.state === "blocked") {
+    return { message: BLOCKED_MESSAGE };
+  }
+  if (mapped.state === "failed" && mapped.reason === "lobby_timeout") {
+    return { message: LOBBY_TIMEOUT_MESSAGE };
+  }
+  return undefined;
 }
 
 /** Vexa MeetingStatus (plus completion_reason / failure_stage) to the contract state. */
@@ -163,6 +179,19 @@ function durationOf(v: unknown): number | undefined {
  */
 export const LISTENING_TONE_TEXT = "[[hive:listening-tone]]";
 
+/** The bot's reason on a line its `speak_stop` dropped or stopped before any audio. */
+const SPEAK_STOPPED = "stopped";
+
+/** One say on its way through a meeting's queue, as barge-in (say.cancel) sees it. */
+interface VexaLine {
+  /** The line went to the bot: only the stop route can end it now. */
+  sent: boolean;
+  /** say.cancel dropped it before it was sent, or the bot was told to stop it. */
+  cancelled: boolean;
+  /** Answers the say's caller `{cancelled: true}`; a no-op once the caller has its answer. */
+  settle: () => void;
+}
+
 export class VexaAdapter implements PlatformAdapter {
   private readonly echoes = new Map<string, number>();
   private readonly chatSeen = new WeakMap<Meeting, Set<string>>();
@@ -170,6 +199,8 @@ export class VexaAdapter implements PlatformAdapter {
   private readonly sayQueues = new WeakMap<Meeting, Promise<void>>();
   /** Lines being said per meeting, from the request until it settles (the tone yields to them). */
   private readonly saysInFlight = new WeakMap<Meeting, number>();
+  /** Lines being said per meeting, until their playback settles: what say.cancel can stop. */
+  private readonly lines = new WeakMap<Meeting, Set<VexaLine>>();
   /** The last chat line sent without waiting for its delivery, so a leave can wait for it. */
   private readonly lastChat = new WeakMap<Meeting, { requestId: string; text: string }>();
 
@@ -399,12 +430,23 @@ export class VexaAdapter implements PlatformAdapter {
    * end, so a caller streaming a reply sentence by sentence can send the next line while this
    * one speaks. The say queue, the in-flight count and meeting.leave's drain still follow each
    * line's full playback in both modes.
+   *
+   * say.cancel (cancelSpeech) answers the caller `{cancelled: true}` at once; the queue still
+   * follows the stopped line until the bot settles it, so the next line never overlaps it.
    */
   say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome> {
     const early = opts?.confirm === false;
     const prev = this.sayQueues.get(meeting) ?? Promise.resolve();
     this.saysInFlight.set(meeting, (this.saysInFlight.get(meeting) ?? 0) + 1);
-    const run = prev.then(() => this.speakOne(meeting, text, early));
+    let settle: () => void = () => {};
+    const stopped = new Promise<SayOutcome>((resolve) => {
+      settle = () => resolve({ cancelled: true });
+    });
+    const line: VexaLine = { sent: false, cancelled: false, settle };
+    const lines = this.lines.get(meeting) ?? new Set<VexaLine>();
+    this.lines.set(meeting, lines);
+    lines.add(line);
+    const run = prev.then(() => this.speakOne(meeting, text, early, line));
     // Full playback, both modes: this is what orders the next line, gates the tone and drains.
     const playback = run.then(
       (line) => line.playback,
@@ -412,6 +454,7 @@ export class VexaAdapter implements PlatformAdapter {
     );
     const settled = (): void => {
       this.saysInFlight.set(meeting, (this.saysInFlight.get(meeting) ?? 1) - 1);
+      lines.delete(line);
     };
     void playback.then(settled, settled);
     this.sayQueues.set(
@@ -421,7 +464,48 @@ export class VexaAdapter implements PlatformAdapter {
         () => undefined,
       ),
     );
-    return run.then((line) => line.caller);
+    return Promise.race([run.then((one) => one.caller), stopped]);
+  }
+
+  /**
+   * Barge-in (say.cancel): a person started talking, so the bot stops speaking. Lines not sent
+   * to the bot yet are dropped here and never sent; for lines the bot already has, quorum calls
+   * the stop route (`DELETE …/speak`), which stops the line playing and drops the bot's queue.
+   * Each say it cut short answers `{cancelled: true}`. Returns how many lines were stopped or
+   * dropped. Best effort, like the tone: when the stop cannot be delivered (a Vexa without the
+   * route, no bot listening, an upstream error) it is logged, the bot's lines play on and only
+   * the lines dropped here are counted.
+   */
+  async cancelSpeech(meeting: Meeting): Promise<number> {
+    const live = [...(this.lines.get(meeting) ?? [])].filter((l) => !l.cancelled);
+    const waiting = live.filter((l) => !l.sent);
+    const sent = live.filter((l) => l.sent);
+    for (const l of waiting) {
+      l.cancelled = true;
+      l.settle();
+    }
+    let stopped = 0;
+    if (sent.length > 0) {
+      try {
+        const r = await this.opts.client.stopSpeaking(meeting.platform, meeting.nativeId as string);
+        if (r.bots === 0) {
+          this.opts.log.warn("speech not stopped: no bot was listening for the stop");
+        } else {
+          for (const l of sent) {
+            l.cancelled = true;
+            l.settle();
+          }
+          stopped = sent.length;
+        }
+      } catch (err) {
+        this.opts.log.warn("speech not stopped", { error: String(err) });
+      }
+    }
+    const cancelled = waiting.length + stopped;
+    if (cancelled > 0) {
+      this.opts.log.info("vexa: speech cancelled (barge-in)", { cancelled });
+    }
+    return cancelled;
   }
 
   /**
@@ -452,6 +536,7 @@ export class VexaAdapter implements PlatformAdapter {
     meeting: Meeting,
     text: string,
     early: boolean,
+    line: VexaLine,
   ): Promise<{ caller: Promise<SayOutcome>; playback: Promise<void> }> {
     if (!meeting.voice) {
       throw new QuorumError(
@@ -459,6 +544,11 @@ export class VexaAdapter implements PlatformAdapter {
         "the bot joined without voice; join with voice:true to speak",
       );
     }
+    if (line.cancelled) {
+      // Queued behind a line a barge-in stopped: never sent to the bot.
+      return { caller: Promise.resolve({ cancelled: true }), playback: Promise.resolve() };
+    }
+    line.sent = true;
     const startedAt = Date.now();
     let r: { request_id?: string; duration_ms?: number };
     try {
@@ -495,6 +585,7 @@ export class VexaAdapter implements PlatformAdapter {
       : null;
     const spoken = this.awaitSpoken(
       meeting,
+      line,
       requestId,
       queuedDuration,
       startedAt,
@@ -513,11 +604,13 @@ export class VexaAdapter implements PlatformAdapter {
   /**
    * Reads the line's playback record until the bot settles it. `spoken` resolves with its
    * duration; `failed` throws platform_unavailable naming the bot's reason (for example
-   * `mic_muted`); no verdict in time, or a Vexa without the status route, resolves with what the
-   * send itself said.
+   * `mic_muted`), except a line the bot stopped (reason `stopped`, or any failure of a line
+   * say.cancel stopped), which resolves `{cancelled: true}`; no verdict in time, or a Vexa without
+   * the status route, resolves with what the send itself said.
    */
   private async awaitSpoken(
     meeting: Meeting,
+    line: VexaLine,
     requestId: string,
     queuedDuration: number | undefined,
     startedAt: number,
@@ -574,6 +667,12 @@ export class VexaAdapter implements PlatformAdapter {
           ...(synthMs === undefined ? {} : { synthMs }),
           ...(typeof rec.cached === "boolean" ? { cached: rec.cached } : {}),
         };
+        early(out);
+        return out;
+      }
+      if (rec.status === SPEAK_FAILED && (line.cancelled || rec.reason === SPEAK_STOPPED)) {
+        // The bot dropped or stopped the line on a speak_stop: a barge-in, not a failure.
+        const out = { cancelled: true };
         early(out);
         return out;
       }
@@ -666,7 +765,7 @@ export class VexaAdapter implements PlatformAdapter {
       }
     }
     const mapped = mapVexaStatus(status, completion, stage);
-    meeting.setState(mapped.state, mapped.reason);
+    meeting.setState(mapped.state, mapped.reason, refusalMessage(mapped));
     if (meeting.terminal) {
       this.release(meeting);
     }

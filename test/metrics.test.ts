@@ -85,6 +85,17 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_http_unauthorized_total{");
   });
 
+  it("counts say delivery failures by reason", () => {
+    const m = new Metrics();
+    m.sayDeliveryFailed("synthesize_skip");
+    m.sayDeliveryFailed("synthesize_skip");
+    m.sayDeliveryFailed("playback_error");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
+    expect(text).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 2');
+    expect(text).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -92,6 +103,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_adapter_connected{");
     expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
+    expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
+    expect(text).not.toContain("quorum_say_delivery_failures_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {
@@ -103,6 +116,29 @@ describe("Metrics", () => {
     const text = m.render();
     expect(text).toContain('tool="a\\"b\\\\c\\nd"');
     expect(text).toContain('quorum_adapter_connected{adapter="companion"} 0');
+  });
+
+  it("reports adapter connectivity for /readyz, reading probes at call time", () => {
+    const m = new Metrics();
+    let vexaUp = false;
+    m.adapter("vexa", () => vexaUp);
+    m.adapter("companion", () => {
+      throw new Error("boom");
+    });
+    expect(m.adapterStatus()).toEqual([
+      { name: "vexa", connected: false },
+      { name: "companion", connected: false },
+    ]);
+    vexaUp = true;
+    expect(m.adapterStatus()).toEqual([
+      { name: "vexa", connected: true },
+      { name: "companion", connected: false },
+    ]);
+  });
+
+  it("reports no adapters, and so an empty readiness verdict, before any registration", () => {
+    const m = new Metrics();
+    expect(m.adapterStatus()).toEqual([]);
   });
 
   it("times an upstream call as ok or error, and rethrows", async () => {
@@ -257,9 +293,11 @@ describe("GET /metrics", () => {
   });
 
   it("reports adapter connectivity", async () => {
-    // No QUORUM_TRANSCRIBE_URL: a companion join would answer platform_unavailable.
+    // No QUORUM_TRANSCRIBE_URL and no QUORUM_COMPANION_TEXT_SEGMENTS: the companion is
+    // not configured, so like vexa and discord its series is missing — a configuration
+    // question, not a permanent 0 an operator would read as down.
     const text = await (await scrape(`Bearer ${TOKEN}`)).text();
-    expect(text).toContain('quorum_adapter_connected{adapter="companion"} 0');
+    expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain('adapter="vexa"');
     expect(text).not.toContain('adapter="discord"');
   });
@@ -277,6 +315,19 @@ describe("GET /metrics with upstreams configured", () => {
       ).text();
       expect(text).toContain('quorum_adapter_connected{adapter="companion"} 1');
       expect(text).toContain('quorum_adapter_connected{adapter="vexa"} 1');
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("reports companion up in text-segment mode, which needs no transcription service", async () => {
+    const h = await startHarness({ QUORUM_COMPANION_TEXT_SEGMENTS: "1" });
+    try {
+      const text = await (
+        await fetch(h.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
+      expect(text).toContain('quorum_adapter_connected{adapter="companion"} 1');
+      expect(text).not.toContain('adapter="vexa"');
     } finally {
       await h.close();
     }

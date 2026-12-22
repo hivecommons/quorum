@@ -22,6 +22,8 @@ export interface RunningQuorum {
   server: Server;
   url: string;
   quorum: Quorum;
+  /** The logger the server runs with, so the entrypoint can route process-level failures through it. */
+  log: Logger;
   close(): Promise<void>;
 }
 
@@ -96,7 +98,12 @@ export async function startQuorum(
   }
   const companion = companionAdapter(config, log, metrics);
   adapters.companion = companion;
-  metrics.adapter("companion", () => companion.connected());
+  // Like vexa (config.vexaUrl) and discord, the gauge exists only when the adapter is
+  // configured: without a transcriber or text segments the companion cannot serve meetings,
+  // and a missing series is a configuration question, not a permanent 0 an alert reads as down.
+  if (config.transcribeUrl || config.companionTextSegments) {
+    metrics.adapter("companion", () => companion.connected());
+  }
   if (extraAdapters) {
     const extra = await extraAdapters({ config, registry, log, metrics });
     Object.assign(adapters, extra);
@@ -134,6 +141,7 @@ export async function startQuorum(
     server,
     url,
     quorum,
+    log,
     async close() {
       clearInterval(sweeper);
       scheduler.stop();

@@ -18,12 +18,12 @@ import type { Quorum } from "./service.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 /**
- * The loopback HTTP surface: `GET /healthz` (no auth), `POST /mcp` (MCP streamable HTTP,
- * stateless, JSON responses), `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus
- * text), and the companion platform's
- * `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`, plus
+ * The loopback HTTP surface: `GET /healthz` (no auth), `GET /readyz` (no auth, readiness from
+ * the adapter connectivity probes), `POST /mcp` (MCP streamable HTTP, stateless, JSON responses),
+ * `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus text), and the companion
+ * platform's `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`, plus
  * `POST /companion/segments` when QUORUM_COMPANION_TEXT_SEGMENTS is set (off by default).
- * Everything except /healthz needs `Authorization: Bearer <token>`.
+ * Everything except /healthz and /readyz needs `Authorization: Bearer <token>`.
  */
 
 const HTTP_OK = 200;
@@ -34,6 +34,7 @@ const HTTP_METHOD_NOT_ALLOWED = 405;
 const HTTP_CONFLICT = 409;
 const HTTP_TOO_LARGE = 413;
 const HTTP_INTERNAL = 500;
+const HTTP_SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1000;
 /** Least time between two `unauthorized request` warn lines. */
 const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
@@ -430,6 +431,19 @@ export function createHttpServer(opts: HttpOptions): Server {
     const url = new URL(req.url ?? "/", "http://quorum.local");
     if (url.pathname === "/healthz") {
       sendJson(res, HTTP_OK, { ok: true, version: VERSION, contract: CONTRACT_VERSION });
+      return;
+    }
+    // Readiness, not liveness: the same adapter probes /metrics renders, readable without the
+    // bearer token so a supervisor can tell "listening but cannot serve meetings" from "down".
+    // 200 while every registered adapter reports connected, 503 naming the ones that do not.
+    if (url.pathname === "/readyz") {
+      const disconnected = (metrics?.adapterStatus() ?? [])
+        .filter((a) => !a.connected)
+        .map((a) => a.name);
+      sendJson(res, disconnected.length === 0 ? HTTP_OK : HTTP_SERVICE_UNAVAILABLE, {
+        ready: disconnected.length === 0,
+        disconnected,
+      });
       return;
     }
     if (!bearerMatches(req.headers.authorization, token)) {

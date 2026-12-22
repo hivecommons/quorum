@@ -1,6 +1,13 @@
 import type { ChatOutcome, PlatformAdapter } from "./adapter.js";
 import type { Config } from "./config.js";
-import { QuorumError, success, toFailure, type ToolResult } from "./errors.js";
+import {
+  BLOCKED_MESSAGE,
+  LOBBY_TIMEOUT_MESSAGE,
+  QuorumError,
+  success,
+  toFailure,
+  type ToolResult,
+} from "./errors.js";
 import type { Logger } from "./log.js";
 import {
   Meeting,
@@ -134,10 +141,10 @@ export class Quorum {
       return;
     }
     if (m.state === "blocked") {
-      throw new QuorumError("blocked", "the meeting refused the bot");
+      throw new QuorumError("blocked", BLOCKED_MESSAGE);
     }
     if (m.state === "failed" && m.reason === "lobby_timeout") {
-      throw new QuorumError("lobby_timeout", "nobody admitted the bot from the lobby in time");
+      throw new QuorumError("lobby_timeout", LOBBY_TIMEOUT_MESSAGE);
     }
     throw new QuorumError("not_live", `the meeting is ${m.state}, not live`);
   }
@@ -192,6 +199,13 @@ export class Quorum {
           m.meeting.scheduleId = scheduleId;
         }
         return { meeting_id: m.meeting.id, platform: m.meeting.platform, state: m.meeting.state };
+      }
+      const active = this.opts.registry.all().filter((x) => !x.terminal).length;
+      if (active >= this.opts.config.maxMeetings) {
+        throw new QuorumError(
+          "rate_limited",
+          `at most ${this.opts.config.maxMeetings} meetings may be active at once (QUORUM_MAX_MEETINGS)`,
+        );
       }
       const meeting = m.meeting;
       if (scheduleId) {
