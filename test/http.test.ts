@@ -1,8 +1,9 @@
 import { request } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bearerMatches } from "../src/http.js";
+import { createLogger } from "../src/log.js";
 import { Meeting } from "../src/meeting.js";
-import { TOKEN, openSse, startHarness, type Harness } from "./helpers/harness.js";
+import { TOKEN, openSse, startHarness, until, type Harness } from "./helpers/harness.js";
 
 let h: Harness;
 beforeEach(async () => {
@@ -141,5 +142,99 @@ describe("HTTP surface", () => {
       ok: false,
       error: { code: "platform_unavailable" },
     });
+  });
+});
+
+describe("GET /events observability", () => {
+  const scrape = (): Promise<string> =>
+    rawRequest("GET", "/metrics").then((r) => {
+      expect(r.status).toBe(200);
+      return r.text;
+    });
+
+  /** Polls /metrics until `pred` holds, so a close that is still propagating is waited out. */
+  async function scrapeUntil(pred: (text: string) => boolean): Promise<string> {
+    const start = Date.now();
+    for (;;) {
+      const text = await scrape();
+      if (pred(text)) {
+        return text;
+      }
+      if (Date.now() - start > 3000) {
+        throw new Error("timed out waiting for metrics: " + text);
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  it("gauges attached clients by scope and counts every event written", async () => {
+    const m = new Meeting({ platform: "zoom", bufferSize: 5 });
+    h.q.quorum.registry.add(m);
+    const all = await openSse(`${h.q.url}/events`);
+    const one = await openSse(`${h.q.url}/events?meeting_id=${m.id}`);
+    await all.waitFor((e) => e.length === 1);
+    await one.waitFor((e) => e.length === 1);
+    let text = await scrape();
+    expect(text).toContain('quorum_sse_clients{scope="all"} 1');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+    expect(text).toContain("quorum_sse_events_sent_total 2");
+    m.setState("lobby", "needs_help");
+    await all.waitFor((e) => e.some((x) => x.reason === "needs_help"));
+    await one.waitFor((e) => e.some((x) => x.reason === "needs_help"));
+    text = await scrape();
+    expect(text).toContain("quorum_sse_events_sent_total 4");
+    all.close();
+    one.close();
+    text = await scrapeUntil((t) => t.includes('quorum_sse_clients{scope="all"} 0'));
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+  });
+
+  it("logs a client attaching and going away, and stays quiet when quorum ends the stream", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("info", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      const m = new Meeting({ platform: "zoom", bufferSize: 5 });
+      h2.q.quorum.registry.add(m);
+      const gone = await openSse(`${h2.q.url}/events?meeting_id=${m.id}`);
+      await gone.waitFor((e) => e.length === 1);
+      expect(lines).toContainEqual({
+        ts: expect.any(String),
+        level: "info",
+        msg: "sse client connected",
+        scope: "meeting",
+      });
+      gone.close();
+      await until(() => lines.some((l) => l.msg === "sse client disconnected"));
+      expect(lines.at(-1)).toMatchObject({
+        level: "info",
+        msg: "sse client disconnected",
+        scope: "meeting",
+      });
+
+      // A stream quorum ends itself (the followed meeting is removed) logs nothing and still
+      // drops the gauge.
+      const ended = await openSse(`${h2.q.url}/events?meeting_id=${m.id}`);
+      await ended.waitFor((e) => e.length === 1);
+      h2.q.quorum.registry.remove(m.id);
+      const text = await (async () => {
+        const start = Date.now();
+        for (;;) {
+          const res = await fetch(h2.q.url + "/metrics", {
+            headers: { Authorization: `Bearer ${TOKEN}` },
+          });
+          const t = await res.text();
+          if (t.includes('quorum_sse_clients{scope="meeting"} 0') || Date.now() - start > 3000) {
+            return t;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      })();
+      expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+      expect(lines.filter((l) => l.msg === "sse client connected")).toHaveLength(2);
+      expect(lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(1);
+    } finally {
+      await h2.close();
+    }
   });
 });

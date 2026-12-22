@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|sse_clients|sse_events_sent_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -26,16 +26,17 @@ when quorum restarts, so compare two reads a minute apart rather than one
 absolute value. Logs are JSON lines on stderr; every failed tool call logs
 `tool call failed` with `tool` and `error_code`.
 
-| Signal                                                                            | What people see                                                          | Go to                           |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
-| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
-| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
-| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+| Signal                                                                            | What people see                                                          | Go to                             |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------- |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription)   |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription)   |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription)   |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                       |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)               |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)       |
+| `quorum_sse_clients` 0 while a meeting is live                                    | Nobody is following the meeting: hive's event feed is dark               | [Event delivery](#event-delivery) |
 
 The `vexa` and `discord` series exist only when that adapter is configured; a
 missing series is a configuration question, not an outage. The companion series
@@ -170,6 +171,28 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
    meeting moves to `failed` with reason `audio_connection_lost` - a state
    event hive can surface and re-invite from. A quiet room is never flagged:
    only a connection that is not `Ready` for the whole window counts.
+
+## Event delivery
+
+Logs: `sse client connected`, `sse client disconnected` (each with `scope`:
+`meeting` for one meeting's stream, `all` for the global one).
+
+1. `quorum_sse_clients` is the number of clients attached to `GET /events`
+   right now. While a meeting is live it should be at least 1: hive follows
+   every meeting on its own stream. A 0 there with a live meeting means the
+   feed is dark — hive never subscribed, or its connection died without a TCP
+   close so quorum still counts it (see step 2).
+2. A consumer that half-dies (network drop without a close) stays counted, so
+   a gauge that never drops is not proof of delivery. Confirm the feed is
+   moving: `quorum_sse_events_sent_total` should rise between two reads a
+   minute apart while the meeting produces state, segment or chat events. A
+   flat counter with a live meeting and an attached client is a consumer not
+   reading; hive reconnects on its own (`retry:` is 2 s), so a `sse client
+disconnected` / `sse client connected` pair in the logs is a flap, and a
+   consumer that flaps repeatedly is on its side of the connection, not
+   quorum's.
+3. A stream quorum ends itself (the followed meeting was removed) logs
+   nothing; only the client going away logs `sse client disconnected`.
 
 ## Tool errors
 

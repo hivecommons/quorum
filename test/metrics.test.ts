@@ -73,6 +73,22 @@ describe("Metrics", () => {
     expect(text).not.toContain('status="418"');
   });
 
+  it("counts attached SSE clients per scope and the events written to them", () => {
+    const m = new Metrics();
+    m.sseClientConnected("all");
+    m.sseClientConnected("meeting");
+    m.sseClientConnected("meeting");
+    m.sseClientDisconnected("meeting");
+    m.sseEventSent();
+    m.sseEventSent();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    expect(text).toContain('quorum_sse_clients{scope="all"} 1');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+    expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
+    expect(text).toContain("quorum_sse_events_sent_total 2");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -80,6 +96,9 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_adapter_connected{");
     expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    expect(text).not.toContain("quorum_sse_clients{");
+    expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

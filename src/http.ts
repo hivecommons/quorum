@@ -11,7 +11,7 @@ import {
 import type { Config } from "./config.js";
 import { QuorumError } from "./errors.js";
 import type { Logger } from "./log.js";
-import type { CompanionRoute, Metrics } from "./metrics.js";
+import type { CompanionRoute, Metrics, SseScope } from "./metrics.js";
 import type { QuorumEvent, StateEvent } from "./meeting.js";
 import { createMcpServer } from "./mcp.js";
 import type { Quorum } from "./service.js";
@@ -170,9 +170,11 @@ export function createHttpServer(opts: HttpOptions): Server {
       "X-Accel-Buffering": "no",
     });
     res.write(`retry: ${SSE_RETRY_MS}\n\n`);
+    const scope: SseScope = meeting ? "meeting" : "all";
     const write = (e: QuorumEvent): void => {
       const id = "seq" in e ? `id: ${e.seq}\n` : "";
       res.write(`${id}data: ${JSON.stringify(e)}\n\n`);
+      metrics?.sseEventSent();
     };
     const current = (m: {
       id: string;
@@ -202,16 +204,26 @@ export function createHttpServer(opts: HttpOptions): Server {
       }
       unsubscribe = registry.onEvent(write);
     }
+    // True when quorum itself ended the stream (the followed meeting was removed); a close after
+    // that is the stream finishing, while a close before it is the client going away.
+    let endedByQuorum = false;
     const offRemoved = registry.onRemoved((id) => {
       if (meeting && id === meeting.id) {
+        endedByQuorum = true;
         res.end();
       }
     });
+    metrics?.sseClientConnected(scope);
+    log.info("sse client connected", { scope });
     const heartbeat = setInterval(() => res.write(": ping\n\n"), config.sseHeartbeatS * MS_PER_S);
     res.on("close", () => {
       clearInterval(heartbeat);
       unsubscribe();
       offRemoved();
+      metrics?.sseClientDisconnected(scope);
+      if (!endedByQuorum) {
+        log.info("sse client disconnected", { scope });
+      }
     });
   }
 

@@ -11,6 +11,8 @@ export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+/** The two `GET /events` subscription modes: one meeting, or every meeting. */
+export type SseScope = "meeting" | "all";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -112,6 +114,33 @@ class HistogramFamily {
   }
 }
 
+class GaugeFamily {
+  private readonly series = new Map<string, { labels: Labels; value: number }>();
+
+  constructor(
+    private readonly name: string,
+    private readonly help: string,
+  ) {}
+
+  add(labels: Labels, delta: number): void {
+    const k = keyOf(labels);
+    const s = this.series.get(k);
+    if (s) {
+      s.value += delta;
+    } else {
+      this.series.set(k, { labels, value: delta });
+    }
+  }
+
+  render(): string[] {
+    const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`];
+    for (const { labels, value } of this.series.values()) {
+      lines.push(`${this.name}${renderLabels(labels)} ${value}`);
+    }
+    return lines;
+  }
+}
+
 export class Metrics {
   private readonly toolCalls = new CounterFamily(
     "quorum_tool_calls_total",
@@ -137,6 +166,14 @@ export class Metrics {
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
   );
+  private readonly sseClients = new GaugeFamily(
+    "quorum_sse_clients",
+    "Clients currently attached to the /events Server-Sent Events feed, by subscription scope.",
+  );
+  private readonly sseEventsSent = new CounterFamily(
+    "quorum_sse_events_sent_total",
+    "Events written to /events Server-Sent Events clients, replayed events included.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -161,6 +198,21 @@ export class Metrics {
     this.companionRejections.inc({ route, status: COMPANION_STATUSES.has(code) ? code : "other" });
   }
 
+  /** An SSE client attached to /events, following one meeting (`meeting`) or all of them (`all`). */
+  sseClientConnected(scope: SseScope): void {
+    this.sseClients.add({ scope }, 1);
+  }
+
+  /** An SSE client gone from /events, whatever ended the stream. */
+  sseClientDisconnected(scope: SseScope): void {
+    this.sseClients.add({ scope }, -1);
+  }
+
+  /** One event written to an SSE client; the initial state and replay count too. */
+  sseEventSent(): void {
+    this.sseEventsSent.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -174,6 +226,8 @@ export class Metrics {
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
+      ...this.sseClients.render(),
+      ...this.sseEventsSent.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
