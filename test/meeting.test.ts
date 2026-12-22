@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { Logger } from "../src/log.js";
 import { Meeting, Registry, newMeetingId, type QuorumEvent } from "../src/meeting.js";
+import { Metrics } from "../src/metrics.js";
 
 const alice = { id: "alice", name: "Alice" };
 
@@ -8,6 +10,27 @@ function meeting(bufferSize = 10): { m: Meeting; events: QuorumEvent[] } {
   const events: QuorumEvent[] = [];
   m.onEvent((e) => events.push(e));
   return { m, events };
+}
+
+type InfoLine = { msg: string; fields: Record<string, unknown> };
+
+/** A logger that captures info lines, so tests can assert the overflow log fired once. */
+function capturingLogger(): { log: Logger; lines: InfoLine[] } {
+  const lines: InfoLine[] = [];
+  const log: Logger = {
+    debug: () => undefined,
+    info: (msg, fields) => lines.push({ msg, fields: fields ?? {} }),
+    warn: () => undefined,
+    error: () => undefined,
+  };
+  return { log, lines };
+}
+
+/** Adds final segments t0..t(n-1), each under its own key. */
+function addFinals(m: Meeting, n: number): void {
+  for (let i = 0; i < n; i++) {
+    m.addSegment({ key: String(i), speaker: alice, text: `t${i}`, start: i, end: i, final: true });
+  }
 }
 
 describe("Meeting", () => {
@@ -75,12 +98,65 @@ describe("Meeting", () => {
     expect(m.replayAfter(0).length).toBe(2);
   });
 
+  it("reports truncated only to a reader whose cursor is below the evicted segments", () => {
+    const { m } = meeting(2);
+    addFinals(m, 4);
+    // The buffer holds seq 3 and 4; seq 1 and 2 were evicted.
+    expect(m.readSegments(0).truncated).toBe(true);
+    expect(m.readSegments(1).truncated).toBe(true);
+    expect(m.readSegments(2).truncated).toBe(false);
+    expect(m.readSegments(3).truncated).toBe(false);
+  });
+
+  it("does not report truncated when seq gaps come from drafts and chat, not eviction", () => {
+    const { m } = meeting(10);
+    m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
+    m.addSegment({ key: "b", speaker: alice, text: "draft", start: 1, end: 2, final: false });
+    m.addChat({ author: alice, text: "hi", at: "2026-01-01T00:00:00.000Z" });
+    m.addSegment({ key: "c", speaker: alice, text: "two", start: 2, end: 3, final: true });
+    // seq 2 and 3 were never final segments, but nothing was evicted: no truncation.
+    expect(m.readSegments(0)).toMatchObject({ next_seq: 4, truncated: false });
+  });
+
+  it("counts each evicted final segment once and logs one overflow line per episode", () => {
+    const { log, lines } = capturingLogger();
+    const metrics = new Metrics();
+    const m = new Meeting({
+      platform: "google_meet",
+      bufferSize: 2,
+      displayName: "Hive",
+      log,
+      metrics,
+    });
+    addFinals(m, 4);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      msg: "transcript buffer overflow: evicting oldest buffered events",
+      fields: { platform: "google_meet", buffer_size: 2, evicted_from_seq: 1 },
+    });
+    // Both evicted final segments counted (the replay ring holds them too, but is not counted).
+    expect(metrics.render()).toContain("quorum_transcript_segments_evicted_total 2");
+
+    // clearTranscript ends the episode: a later overflow logs again and reads start fresh.
+    m.clearTranscript();
+    expect(m.readSegments(0).truncated).toBe(false);
+    addFinals(m, 3);
+    expect(lines).toHaveLength(2);
+    expect(metrics.render()).toContain("quorum_transcript_segments_evicted_total 3");
+  });
+
+  it("stays silent without a logger or metrics", () => {
+    const m = meeting(2);
+    expect(() => addFinals(m, 4)).not.toThrow();
+    expect(m.readSegments(0).truncated).toBe(true);
+  });
+
   it("reads after a cursor and keeps the cursor when nothing is new", () => {
     const { m } = meeting();
     m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
     m.addSegment({ key: "b", speaker: alice, text: "draft", start: 0, end: 1, final: false });
-    expect(m.readSegments(1)).toEqual({ segments: [], next_seq: 1 });
-    expect(m.readSegments(7)).toEqual({ segments: [], next_seq: 7 });
+    expect(m.readSegments(1)).toEqual({ segments: [], next_seq: 1, truncated: false });
+    expect(m.readSegments(7)).toEqual({ segments: [], next_seq: 7, truncated: false });
     expect(m.readSegments(-3).next_seq).toBe(1);
     expect(m.replayAfter(1).map((e) => e.type)).toEqual(["segment"]);
   });

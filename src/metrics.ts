@@ -133,6 +133,10 @@ export class Metrics {
     "quorum_transcript_segments_dropped_total",
     "Speech segments lost from the transcript because transcription failed after every retry.",
   );
+  private readonly segmentsEvicted = new CounterFamily(
+    "quorum_transcript_segments_evicted_total",
+    "Final transcript segments evicted from a meeting's bounded buffer once it overflowed.",
+  );
   private readonly companionRejections = new CounterFamily(
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
@@ -159,6 +163,14 @@ export class Metrics {
     this.segmentsDropped.inc({ adapter });
   }
 
+  /**
+   * A final segment dropped from a meeting's bounded transcript buffer to make room for newer
+   * ones: the speech was transcribed and delivered live, only the buffered history is gone.
+   */
+  segmentEvicted(): void {
+    this.segmentsEvicted.inc({});
+  }
+
   /** A companion request quorum refused or failed; `status` is the HTTP status it answered. */
   companionRejected(route: CompanionRoute, status: number): void {
     const code = String(status);
@@ -182,6 +194,7 @@ export class Metrics {
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
+      ...this.segmentsEvicted.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",

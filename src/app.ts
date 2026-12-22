@@ -105,7 +105,7 @@ export async function startQuorum(
     }
   }
 
-  const quorum = new Quorum({ config, registry, adapters, log });
+  const quorum = new Quorum({ config, registry, adapters, log, metrics });
   const server = createHttpServer({ quorum, config, log, token, companion, metrics });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

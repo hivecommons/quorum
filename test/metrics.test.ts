@@ -52,6 +52,17 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 1');
   });
 
+  it("counts evicted transcript segments in one label-free series", () => {
+    const m = new Metrics();
+    m.segmentEvicted();
+    m.segmentEvicted();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_transcript_segments_evicted_total counter");
+    expect(text).toContain("quorum_transcript_segments_evicted_total 2");
+    // No labels: eviction is a per-process capacity signal, never one series per meeting.
+    expect(text).not.toContain("quorum_transcript_segments_evicted_total{");
+  });
+
   it("counts rejected companion requests by route and a bounded status", () => {
     const m = new Metrics();
     m.companionRejected("segments", 400);
@@ -92,6 +103,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_adapter_connected{");
     expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
+    expect(text).toContain("# TYPE quorum_transcript_segments_evicted_total counter");
+    expect(text).not.toContain("quorum_transcript_segments_evicted_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

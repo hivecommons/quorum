@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_(dropped|evicted)_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -33,6 +33,7 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
+| `quorum_transcript_segments_evicted_total` rising                                 | A late transcript reader or SSE reconnect gets truncated history         | [Transcription](#transcription) |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
@@ -153,6 +154,18 @@ replayed later.
    transcript while the gauge reads 1. That audio only drives barge-in, and
    quorum logs it once, at debug level:
    `companion: no transcriber; audio utterances are not transcribed`.
+5. A rising `quorum_transcript_segments_evicted_total` is not lost speech.
+   Those segments were transcribed and delivered live; only the history each
+   meeting buffers for a late `transcript.read` or an SSE replay with an old
+   `after_seq` was dropped, because the meeting kept more than
+   `QUORUM_TRANSCRIPT_BUFFER` (2000) final segments. `transcript.read` says so:
+   `truncated` is true when the caller's `after_seq` is below what was evicted.
+   A meeting that overflows logs one `transcript buffer overflow: evicting
+   oldest buffered events` info line naming the evicted seq range. Raise
+   `QUORUM_TRANSCRIPT_BUFFER` when long meetings regularly overflow; a
+   transcript that stops mid-meeting with both this counter and
+   `quorum_transcript_segments_dropped_total` flat is a consumer-side problem,
+   not speech quorum lost.
 
 ## TTS
 

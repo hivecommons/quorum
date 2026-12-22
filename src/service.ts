@@ -2,6 +2,7 @@ import type { ChatOutcome, PlatformAdapter } from "./adapter.js";
 import type { Config } from "./config.js";
 import { QuorumError, success, toFailure, type ToolResult } from "./errors.js";
 import type { Logger } from "./log.js";
+import type { Metrics } from "./metrics.js";
 import {
   Meeting,
   type MeetingState,
@@ -79,6 +80,8 @@ export interface QuorumOptions {
   registry: Registry;
   adapters: Partial<Record<Platform, PlatformAdapter>>;
   log: Logger;
+  /** Counts transcript-buffer evictions in quorum_transcript_segments_evicted_total. */
+  metrics?: Metrics;
 }
 
 /** The `say` tool's result (docs/contract.md). */
@@ -232,6 +235,8 @@ export class Quorum {
       platform: parsed.platform,
       bufferSize: this.opts.config.transcriptBuffer,
       displayName,
+      log: this.opts.log,
+      metrics: this.opts.metrics,
     });
     meeting.nativeId = parsed.nativeId;
     const extra: Record<string, string> = {};
@@ -258,6 +263,8 @@ export class Quorum {
       platform: "companion",
       bufferSize: this.opts.config.transcriptBuffer,
       displayName,
+      log: this.opts.log,
+      metrics: this.opts.metrics,
     });
     return { meeting, created: true, extra: hostName ? { hostName } : {} };
   }
@@ -288,6 +295,8 @@ export class Quorum {
         platform: "discord",
         bufferSize: this.opts.config.transcriptBuffer,
         displayName,
+        log: this.opts.log,
+        metrics: this.opts.metrics,
       });
     meeting.guildId = guildId;
     meeting.channelId = channelId;
@@ -320,7 +329,9 @@ export class Quorum {
     });
   }
 
-  readTranscript(raw: unknown): Promise<ToolResult<{ segments: Segment[]; next_seq: number }>> {
+  readTranscript(
+    raw: unknown,
+  ): Promise<ToolResult<{ segments: Segment[]; next_seq: number; truncated: boolean }>> {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);

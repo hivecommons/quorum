@@ -169,4 +169,71 @@ describe("a second consumer without hive", () => {
       await client.close();
     }
   });
+
+  it("tells a late transcript reader that the buffer evicted older segments (#259)", async () => {
+    const segment = (text: string, sid: string) => ({
+      type: "transcript",
+      meeting: { id: 100 },
+      confirmed: [{ segment_id: sid, speaker: "Alice", text, start: 1, end: 2, completed: true }],
+      pending: [],
+    });
+    // A second quorum with a two-segment buffer, so four final segments overflow it.
+    const h2 = await startHarness({
+      QUORUM_VEXA_URL: fake.url,
+      QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
+      QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
+      QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
+      QUORUM_TRANSCRIPT_BUFFER: "2",
+    });
+    try {
+      const client = new Client({ name: "late-reader", version: "0.0.0" });
+      const transport = new StreamableHTTPClientTransport(new URL(`${h2.q.url}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+      });
+      await client.connect(transport);
+      try {
+        const join = await call(client, "meeting.join", {
+          url: MEET,
+          display_name: "Late reader",
+        });
+        expect(join).toMatchObject({ ok: true, platform: "google_meet" });
+        const id = join.meeting_id as string;
+        await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
+        await until(() =>
+          fake.requests.some((r) => r.method === "GET" && r.path.startsWith("/bots?")),
+        );
+        await new Promise((res) => setTimeout(res, 20));
+        fake.broadcast({
+          type: "meeting.status",
+          meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },
+          payload: { status: "active" },
+        });
+        await until(() => h2.q.quorum.registry.get(id)?.state === "live");
+
+        for (let i = 1; i <= 4; i++) {
+          fake.broadcast(segment(`line ${i}`, `s:${i}`));
+        }
+        await until(() => (h2.q.quorum.registry.get(id)?.lastSeq ?? 0) >= 4);
+
+        // Reading from 0: the two evicted segments are gone and the answer says so.
+        const tr = await call(client, "transcript.read", { meeting_id: id });
+        expect(tr).toMatchObject({ ok: true, next_seq: 4, truncated: true });
+        const texts = (tr.segments as { text: string }[]).map((s) => s.text);
+        expect(texts).toEqual(["line 3", "line 4"]);
+        // A reader caught up past the eviction point is not told it missed anything.
+        const caughtUp = await call(client, "transcript.read", { meeting_id: id, after_seq: 4 });
+        expect(caughtUp).toMatchObject({ ok: true, segments: [], truncated: false });
+
+        // And the eviction is visible on /metrics, not only to this reader.
+        const metrics = await (
+          await fetch(`${h2.q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+        ).text();
+        expect(metrics).toContain("quorum_transcript_segments_evicted_total 2");
+      } finally {
+        await client.close();
+      }
+    } finally {
+      await h2.close();
+    }
+  });
 });

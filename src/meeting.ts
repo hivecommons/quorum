@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
+import type { Logger } from "./log.js";
+import type { Metrics } from "./metrics.js";
 import type { VexaPlatform } from "./urls.js";
 
 /** docs/contract.md section 1 shapes. */
@@ -107,6 +109,13 @@ export class Meeting {
   private readonly seen = new Map<string, SeenSegment>();
   private readonly people = new Map<string, Person>();
   private readonly emitter = new EventEmitter();
+  private readonly log: Logger | undefined;
+  private readonly metrics: Metrics | undefined;
+  /** seq of the first event evicted since the transcript was last cleared, for the overflow log. */
+  private evictedFirstSeq: number | undefined;
+  /** Highest seq of a final segment evicted from the segment buffer; reads past it are truncated. */
+  private evictedSegmentSeq = 0;
+  private overflowLogged = false;
 
   constructor(opts: {
     platform: Platform;
@@ -114,12 +123,18 @@ export class Meeting {
     bufferSize: number;
     displayName?: string;
     id?: string;
+    /** Logs the buffer-overflow line; a meeting without one stays silent. */
+    log?: Logger;
+    /** Counts evicted final segments in quorum_transcript_segments_evicted_total. */
+    metrics?: Metrics;
   }) {
     this.id = opts.id ?? newMeetingId();
     this.platform = opts.platform;
     this.state = opts.state ?? "requested";
     this.bufferSize = opts.bufferSize;
     this.displayName = opts.displayName ?? "";
+    this.log = opts.log;
+    this.metrics = opts.metrics;
     this.emitter.setMaxListeners(0);
   }
 
@@ -140,10 +155,39 @@ export class Meeting {
     if (e.type !== "state") {
       this.replay.push(e);
       if (this.replay.length > this.bufferSize) {
-        this.replay.shift();
+        const evicted = this.replay.shift();
+        if (evicted && evicted.type !== "state") {
+          this.noteEviction(evicted.seq, false);
+        }
       }
     }
     this.emitter.emit("event", e);
+  }
+
+  /**
+   * Records one eviction from a bounded buffer (the final-segment buffer behind transcript.read, or
+   * the SSE replay ring). Once a buffer is full every later event evicts another, so an overflow
+   * episode never ends on its own and the log line fires once per episode, not per segment; the
+   * eviction counter and the truncated signal stay exact. `transcript` marks an eviction from the
+   * final-segment buffer, the only one that loses transcript.read history.
+   */
+  private noteEviction(seq: number, transcript: boolean): void {
+    this.evictedFirstSeq ??= seq;
+    if (transcript) {
+      this.evictedSegmentSeq = seq;
+      this.metrics?.segmentEvicted();
+    }
+    if (this.overflowLogged) {
+      return;
+    }
+    this.overflowLogged = true;
+    this.log?.info("transcript buffer overflow: evicting oldest buffered events", {
+      meeting_id: this.id,
+      platform: this.platform,
+      buffer_size: this.bufferSize,
+      evicted_from_seq: this.evictedFirstSeq,
+      evicted_to_seq: seq,
+    });
   }
 
   /** Moves to `state`, emitting a state event when anything changed. Terminal states stick. */
@@ -218,7 +262,10 @@ export class Meeting {
       }
       this.segments.push({ key: input.key, segment });
       if (this.segments.length > this.bufferSize) {
-        this.segments.shift();
+        const evicted = this.segments.shift();
+        if (evicted) {
+          this.noteEviction(evicted.segment.seq, true);
+        }
       }
     }
     this.emit({ type: "segment", ...segment });
@@ -244,11 +291,19 @@ export class Meeting {
     return event;
   }
 
-  /** Final segments with seq greater than afterSeq. next_seq is the cursor for the next call. */
-  readSegments(afterSeq = 0): { segments: Segment[]; next_seq: number } {
+  /**
+   * Final segments with seq greater than afterSeq. next_seq is the cursor for the next call;
+   * truncated is true when final segments the caller asked for (seq greater than afterSeq) were
+   * already evicted from the bounded buffer, so the history is incomplete.
+   */
+  readSegments(afterSeq = 0): { segments: Segment[]; next_seq: number; truncated: boolean } {
     const segments = this.segments.map((s) => s.segment).filter((s) => s.seq > afterSeq);
     const last = segments.at(-1);
-    return { segments, next_seq: last ? last.seq : Math.max(afterSeq, 0) };
+    return {
+      segments,
+      next_seq: last ? last.seq : Math.max(afterSeq, 0),
+      truncated: afterSeq < this.evictedSegmentSeq,
+    };
   }
 
   /** Buffered segment and chat events after afterSeq, for SSE replay. */
@@ -261,6 +316,9 @@ export class Meeting {
     this.segments.length = 0;
     this.replay.length = 0;
     this.seen.clear();
+    this.evictedFirstSeq = undefined;
+    this.evictedSegmentSeq = 0;
+    this.overflowLogged = false;
   }
 }
 

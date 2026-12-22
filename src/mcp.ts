@@ -58,8 +58,9 @@ export const TOOLS = [
   {
     name: "transcript.read",
     description:
-      "Final transcript segments with seq greater than after_seq. Returns {segments, next_seq}; " +
-      "pass next_seq back as after_seq to continue.",
+      "Final transcript segments with seq greater than after_seq. Returns {segments, next_seq, " +
+      "truncated}; pass next_seq back as after_seq to continue. truncated is true when segments " +
+      "after after_seq were evicted from the bounded buffer, so the history is incomplete.",
     inputSchema: {
       type: "object",
       properties: { meeting_id: meetingId, after_seq: { type: "integer", minimum: 0 } },
