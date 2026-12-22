@@ -76,3 +76,32 @@ describe.each(ENVIRONMENTS)("deploy/$dir pins", ({ dir, extraTranscription, extr
     }
   });
 });
+
+describe("deploy/selfhost pins", () => {
+  const compose = readFileSync(
+    new URL("../deploy/selfhost/docker-compose.yml", import.meta.url),
+    "utf8",
+  );
+
+  it("runs the same transcription build as the cluster trees", () => {
+    // The recipe must not become a third tree pinning its own Vexa build (#220, #263): it runs
+    // exactly the CPU image the cluster's shared batch tier runs, tag and digest.
+    const commit = valueOf(deployFile("base", "values.yaml"), "vexaCommit");
+    const tag = `main-${commit.slice(0, SHORT_SHA_CHARS)}-quorum`;
+    const clusterCpu = [
+      ...deployFile("base", "transcription.yaml").matchAll(/vexa-transcription-cpu:(main-\S+)/g),
+    ].map((m) => m[1] ?? "");
+    expect(clusterCpu).toHaveLength(1);
+    expect(vexaPins(compose)).toEqual(clusterCpu);
+    // No other build is named anywhere, comments included.
+    for (const m of compose.matchAll(/main-[0-9a-f]{7,40}-quorum/g)) expect(m[0]).toBe(tag);
+  });
+
+  it("runs the same Kokoro TTS build as the cluster's CPU tier", () => {
+    const clusterTts = deployFile("hive-oke", "tts-cpu.yaml").match(
+      /ghcr\.io\/remsky\/kokoro-fastapi-cpu:\S+/,
+    );
+    expect(clusterTts).toHaveLength(1);
+    expect(compose).toContain(clusterTts?.[0] ?? "");
+  });
+});

@@ -1,0 +1,42 @@
+# Smoke-tests the self-host recipe (deploy/selfhost) on both architectures of its platform
+# matrix, the same arrangement the release bundle's smoke test has: it runs when the recipe
+# changes and weekly to keep the digest pins honest (the images are immutable, but the recipe
+# and the runners are not). Heavy on purpose — it pulls both multi-arch images — so it does not
+# run on every pull request, only on ones that touch the recipe.
+name: selfhost-smoke
+
+on:
+  pull_request:
+    paths:
+      - deploy/selfhost/**
+      - .github/workflows/selfhost-smoke.yml
+  push:
+    branches: [main]
+    paths:
+      - deploy/selfhost/**
+      - .github/workflows/selfhost-smoke.yml
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bring the recipe up and check both services against the contract shapes
+        run: bash deploy/selfhost/smoke.sh
