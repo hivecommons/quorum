@@ -683,23 +683,37 @@ describe("chat.post and say", () => {
     });
   });
 
-  it("answers blocked and lobby_timeout for meetings that ended that way", async () => {
+  it("answers blocked and lobby_timeout for meetings that ended that way, naming the companion", async () => {
     let id = await joinMeet();
+    let sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
     let row = fake.rows[0];
     if (row) row.completion_reason = "platform_join_refused";
     fake.broadcast(status("failed"));
     await until(() => h.q.quorum.registry.get(id)?.state === "blocked");
+    await sse.waitFor((e) => e.some((x) => x.type === "state" && x.state === "blocked"));
+    expect(sse.events.filter((x) => x.type === "state").at(-1)).toMatchObject({
+      state: "blocked",
+      reason: "platform_join_refused",
+      message: expect.stringContaining('platform "companion"'),
+    });
     expect(await h.call("chat.post", { meeting_id: id, text: "x" })).toMatchObject({
-      error: { code: "blocked" },
+      error: { code: "blocked", message: expect.stringContaining('platform "companion"') },
     });
 
     id = await joinMeet();
+    sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
     row = fake.rows[0];
     if (row) row.completion_reason = "awaiting_admission_timeout";
     fake.broadcast(status("completed", "abc-defg-hij", row?.id));
     await until(() => h.q.quorum.registry.get(id)?.state === "failed");
+    await sse.waitFor((e) => e.some((x) => x.reason === "lobby_timeout"));
+    expect(sse.events.filter((x) => x.type === "state").at(-1)).toMatchObject({
+      state: "failed",
+      reason: "lobby_timeout",
+      message: expect.stringContaining("nobody admitted the bot"),
+    });
     expect(await h.call("say", { meeting_id: id, text: "x" })).toMatchObject({
-      error: { code: "lobby_timeout" },
+      error: { code: "lobby_timeout", message: expect.stringContaining('platform "companion"') },
     });
   });
 

@@ -8,7 +8,7 @@ import type {
   SayOutcome,
 } from "../adapter.js";
 import { DEFAULTS } from "../config.js";
-import { QuorumError } from "../errors.js";
+import { BLOCKED_MESSAGE, LOBBY_TIMEOUT_MESSAGE, QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Meeting, MeetingState, Registry } from "../meeting.js";
 import {
@@ -36,6 +36,22 @@ const TERMINAL_VEXA = new Set(["completed", "failed"]);
 export interface MappedState {
   state: MeetingState;
   reason?: string;
+}
+
+/**
+ * The message the two states that mean the meeting would not take the bot carry on their state
+ * event (the contract's state events hold a human-readable `message` next to their `reason`):
+ * both name the companion alternative, so a client following `/events` sees the same pointer
+ * the `blocked` / `lobby_timeout` tool errors give, not a dead end (#236).
+ */
+function refusalMessage(mapped: MappedState): { message: string } | undefined {
+  if (mapped.state === "blocked") {
+    return { message: BLOCKED_MESSAGE };
+  }
+  if (mapped.state === "failed" && mapped.reason === "lobby_timeout") {
+    return { message: LOBBY_TIMEOUT_MESSAGE };
+  }
+  return undefined;
 }
 
 /** Vexa MeetingStatus (plus completion_reason / failure_stage) to the contract state. */
@@ -666,7 +682,7 @@ export class VexaAdapter implements PlatformAdapter {
       }
     }
     const mapped = mapVexaStatus(status, completion, stage);
-    meeting.setState(mapped.state, mapped.reason);
+    meeting.setState(mapped.state, mapped.reason, refusalMessage(mapped));
     if (meeting.terminal) {
       this.release(meeting);
     }
