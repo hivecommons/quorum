@@ -47,7 +47,7 @@ export async function startQuorum(
   const token = readSecretFile(config.tokenFile, "QUORUM_TOKEN_FILE");
   if (!LOOPBACK.has(config.host)) {
     log.warn(
-      "QUORUM_LISTEN is not a loopback address; quorum is meant to listen on loopback only",
+      "QUORUM_LISTEN is not a loopback address; quorum serves cleartext HTTP where the bearer token is the only authentication - put a TLS-terminating reverse proxy or tunnel in front of it before exposing it to a network you do not fully trust (README, Putting quorum on a network)",
       {
         host: config.host,
       },

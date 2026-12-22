@@ -26,7 +26,7 @@ Hive is quorum's first consumer, not a requirement. The same server runs standal
 
 1. **Get the server.** Node 22 or later and the [release bundle](#release-bundle) (or `npm i @hivecommons/quorum`). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
 2. **Write the credentials to files** quorum can read: the bearer token your client will present (`QUORUM_TOKEN_FILE`), the tenant Vexa API key (`QUORUM_VEXA_API_KEY_FILE`, with `QUORUM_VEXA_URL` pointing at your Vexa deployment), and for Discord or spoken replies the Discord bot token and the transcription and TTS tokens (`QUORUM_DISCORD_TOKEN_FILE`, `QUORUM_TRANSCRIBE_TOKEN_FILE`, `QUORUM_TTS_TOKEN_FILE`). The [Configuration](#configuration) table below is the same whichever consumer drives the server; secrets are only ever read from files, on use.
-3. **Pick `QUORUM_LISTEN`.** Loopback (the default) when the client runs on the same host, otherwise an address the client can reach; quorum logs a warning when it listens off loopback, because the bearer token is then the only authentication on `/mcp` and `/events`. Keep quorum on loopback, on a network you trust that token with, or behind a TLS-terminating reverse proxy.
+3. **Pick `QUORUM_LISTEN`.** Loopback (the default) when the client runs on the same host. Quorum serves plain HTTP where the bearer token is the only authentication — it never terminates TLS itself — so an off-loopback listener belongs behind a TLS-terminating reverse proxy or tunnel before any client reaches it over a network you do not fully trust; quorum logs a warning saying so when it listens off loopback. See [Putting quorum on a network](#putting-quorum-on-a-network).
 4. **Run it as a service.** With the bundle at `/opt/quorum` and the secret files under `/etc/quorum` (root-owned, readable by the service user):
 
 ```ini
@@ -59,13 +59,33 @@ WantedBy=multi-user.target
 
 5. **Point any MCP client at it.** The endpoint is streamable HTTP, stateless, JSON responses: `POST http://<host>:8765/mcp` with `Authorization: Bearer <token>` and `Accept: application/json, text/event-stream`. The curl example under [Local development](#local-development) shows the exact request shape; any MCP client that takes a streamable-HTTP URL and a bearer header works the same way. Follow the meeting on `GET /events?meeting_id=<id>` (Server-Sent Events, same bearer), reconnecting with `after_seq=<last seq>` to replay what was missed — as far back as the bounded replay buffer still holds — exactly as hive does; that stream is the low-latency path, not a requirement. A consumer that keeps no stream open still loses nothing: `meeting.list` re-enumerates the meetings that have not ended, `transcript.read` and `chat.read` pull segments and chat lines past an `after_seq` cursor, and all three cursors are the same `seq` the stream carries. `test/standalone-consumer.test.ts` drives this path end to end as a second consumer.
 
+### Putting quorum on a network
+
+Quorum's transport-security posture is decided: **quorum itself never terminates TLS.** It serves plain HTTP on a single listener where the bearer token from `QUORUM_TOKEN_FILE` is the only authentication, and that listener carries meeting content — transcript segments on `GET /events`, raw companion audio on `POST /companion/audio`. Cleartext is acceptable only on loopback, or on a network you already trust with that token and that content. Any deployment that reaches quorum over a network it does not fully trust — which is what "standalone, client on another host" means in practice — must put a TLS-terminating reverse proxy or tunnel in front of it. There are no `QUORUM_TLS_*` variables by design: the bundle stays one file with no certificate-rotation or SNI surface of its own, matching how the deploy trees already expose services through ingresses.
+
+The proxy terminates TLS for clients and forwards to quorum's loopback listener:
+
+```caddyfile
+# Caddyfile — automatic HTTPS for quorum.example.com
+quorum.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Any equivalent terminator works — nginx, a Kubernetes ingress, a Cloudflare or Tailscale tunnel. Two properties to check in whichever you pick:
+
+- **Streaming must not be buffered.** Quorum sends `X-Accel-Buffering: no` on `GET /events`, so nginx and most terminators pass segments through unbuffered; verify the equivalent setting in yours, or live transcripts arrive in bursts instead of as spoken.
+- **The bearer travels in a header.** The same token opens the tools, the live stream and `/metrics`, so terminate TLS close to quorum and do not log request headers at the proxy.
+
+The MCP endpoint is stateless JSON over `POST /mcp`, so no session affinity is needed: one quorum behind one proxy is the shape.
+
 ## Configuration
 
 Secrets are only ever read from files, on use, so hive can rotate them without a restart; their values are redacted from every log line.
 
 | Variable                            | Default                                                 | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QUORUM_LISTEN`                     | `127.0.0.1:8765`                                        | `host:port` to listen on. Keep it on loopback.                                                                                                                                                                                                                                                                                                                                                                             |
+| `QUORUM_LISTEN`                     | `127.0.0.1:8765`                                        | `host:port` to listen on. Keep it on loopback; off loopback, terminate TLS in front of it ([Putting quorum on a network](#putting-quorum-on-a-network)).                                                                                                                                                                                                                                                                   |
 | `QUORUM_TOKEN_FILE`                 | required                                                | File holding the bearer token for `/mcp` and `/events`.                                                                                                                                                                                                                                                                                                                                                                    |
 | `QUORUM_VEXA_URL`                   | unset                                                   | Vexa gateway base URL. Unset: Meet, Teams and Zoom answer `platform_unavailable`.                                                                                                                                                                                                                                                                                                                                          |
 | `QUORUM_VEXA_API_KEY_FILE`          | unset                                                   | File holding the tenant Vexa API key (scopes `bot`, `tx`), sent as `X-API-Key`.                                                                                                                                                                                                                                                                                                                                            |
