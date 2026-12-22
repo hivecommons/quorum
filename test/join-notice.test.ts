@@ -7,13 +7,7 @@ import { Meeting, Registry } from "../src/meeting.js";
 import { Scheduler } from "../src/schedule.js";
 import { Quorum } from "../src/service.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
-import {
-  startHarness,
-  tempDir,
-  until,
-  writeSecret,
-  type Harness,
-} from "./helpers/harness.js";
+import { startHarness, tempDir, until, writeSecret, type Harness } from "./helpers/harness.js";
 
 /**
  * The join notice (#240): one chat line posted when a meeting first goes live, so a standalone
@@ -110,7 +104,7 @@ describe("the join notice", () => {
     // Post-live work the notice would have raced with: a transcript segment arrives and is read.
     fake.broadcast({
       type: "transcript",
-      meeting: { id: 100 },
+      meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },
       confirmed: [
         { segment_id: "s:1", speaker: "Alice", text: "hello", start: 1, end: 2, completed: true },
       ],

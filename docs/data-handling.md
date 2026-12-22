@@ -59,7 +59,7 @@ restart loses it. Schedules (`meeting.schedule`) are memory too.
 
 1. The bot leaves the meeting.
 2. On Vexa platforms quorum asks Vexa to delete its meeting record (`DELETE
-   /meetings/{platform}/{native_id}`); on Discord and companion there is nothing upstream to
+/meetings/{platform}/{native_id}`); on Discord and companion there is nothing upstream to
    erase (audio and transcripts exist only in quorum's memory).
 3. Quorum clears its transcript buffer for the meeting and forgets the meeting.
 
