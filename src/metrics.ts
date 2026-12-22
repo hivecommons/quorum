@@ -1,9 +1,11 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes and status codes), never from caller input: no meeting ids, user
- * ids, URLs or error strings.
+ * ok/error, the companion routes and status codes, the build's own version constants), never from
+ * caller input: no meeting ids, user ids, URLs or error strings.
  */
+
+import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
@@ -142,6 +144,8 @@ export class Metrics {
     "Requests answered 401 because the bearer token did not match.",
   );
   private readonly adapters = new Map<AdapterName, () => boolean>();
+  /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
+  private readonly startedAtSec = Math.floor(Date.now() / MS_PER_S);
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
   toolCall(tool: string, outcome: Outcome, durationMs: number): void {
@@ -177,6 +181,12 @@ export class Metrics {
 
   render(): string {
     const lines = [
+      "# HELP quorum_process_start_time_seconds Unix seconds when this process started; a jump between scrapes means quorum restarted and every counter reset with it.",
+      "# TYPE quorum_process_start_time_seconds gauge",
+      `quorum_process_start_time_seconds ${this.startedAtSec}`,
+      "# HELP quorum_build_info Build and contract version of this process, fixed at 1; the same values GET /healthz reports.",
+      "# TYPE quorum_build_info gauge",
+      `quorum_build_info${renderLabels({ version: VERSION, contract: CONTRACT_VERSION })} 1`,
       ...this.toolCalls.render(),
       ...this.toolDuration.render(),
       ...this.upstreamRequests.render(),

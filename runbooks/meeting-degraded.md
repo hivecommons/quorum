@@ -18,12 +18,15 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total|process_start_time_seconds|build_info)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
 when quorum restarts, so compare two reads a minute apart rather than one
-absolute value. Logs are JSON lines on stderr; every failed tool call logs
+absolute value; a restart is itself visible as a jump in
+`quorum_process_start_time_seconds` between two reads, and
+`quorum_build_info` names the version and contract the process is running.
+Logs are JSON lines on stderr; every failed tool call logs
 `tool call failed` with `tool` and `error_code`, and with `meeting_id` when the
 call names a meeting, so failures can be attributed to one meeting with
 several live. A `meeting.join` that fails carries no id in its tool result;
@@ -40,6 +43,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+| `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it              | the process supervisor's logs   |
 
 The `vexa` and `discord` series exist only when that adapter is configured; a
 missing series is a configuration question, not an outage. The companion series
@@ -57,11 +61,16 @@ quorum_adapter_connected{adapter!="companion"} == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
+time() - quorum_process_start_time_seconds < 120
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
 still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
-is speech that is actually lost.
+is speech that is actually lost. A restart alert fires when the start-time
+gauge moves: check stderr around the `quorum listening` line and whatever the
+host's process supervisor recorded for the exit that preceded it — the
+crash-restarting class in issue #145 looks, from the counters alone, like a
+quiet minute.
 
 ## Auth
 
