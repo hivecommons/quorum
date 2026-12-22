@@ -35,7 +35,10 @@ test("only lines addressing Betty are marked addressed, and they name her", () =
       assert.ok(phrase.hotwords.includes("Betty"));
     }
   }
-  assert.ok(PHRASES.some((p) => !p.addressed), "no unaddressed lines at all");
+  assert.ok(
+    PHRASES.some((p) => !p.addressed),
+    "no unaddressed lines at all",
+  );
 });
 
 test("the fixture covers the betty-leave command and plain non-hotword speech", () => {

@@ -25,8 +25,8 @@ test("info and warn go to stdout with the level padded to five columns", () => {
     log.info("joined the channel");
     log.warn("slow TTS");
     assert.equal(captured.lines.out.length, 2);
-    assert.match(captured.lines.out[0], /^\S+ INFO  joined the channel$/);
-    assert.match(captured.lines.out[1], /^\S+ WARN  slow TTS$/);
+    assert.match(captured.lines.out[0], /^\S+ INFO {2}joined the channel$/);
+    assert.match(captured.lines.out[1], /^\S+ WARN {2}slow TTS$/);
     assert.deepEqual(captured.lines.err, []);
   } finally {
     captured.restore();
