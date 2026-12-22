@@ -168,6 +168,12 @@ npm install --prefix /opt/quorum --no-save @snazzah/davey@0.1.12
 
 Without it quorum runs normally and logs `discord disabled`; Discord tools answer `platform_unavailable`. CI smoke-tests the bundle both ways, from a directory with no other `node_modules`, on amd64 and arm64 runners before a release is published.
 
+**Supported versions.** Quorum is 0.x: any release may change behaviour, and the surface a consumer builds against is the contract (`quorum.contract/v1`, [docs/contract.md](docs/contract.md)), versioned independently of the release version. The release policy on top of that:
+
+- **Only the latest minor line is supported.** A consumer may pin any tagged release, but only the newest minor line receives fixes; nothing is backported to an older minor or an older patch.
+- **Security fixes land in a new patch of the latest minor.** A vulnerability in quorum or an inlined dependency (the minimatch advisory in #213, fixed by #235) is fixed on main and published as a patch release of the latest minor. A consumer pinned to an older version takes the fix by upgrading to that patch — the same download, checksum and restart steps as above; there is no backported artifact to fetch instead. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
+- **Consumers are expected to track the latest minor.** Staying supported means taking each new release of the latest minor, at least the security patches; watch [releases](https://github.com/hivecommons/quorum/releases). The policy covers the release bundle and the `@hivecommons/quorum` npm package alike.
+
 Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge, then push a tag `v<version>`. `.github/workflows/release.yml` checks that the tag matches, runs lint, typecheck, tests and the build, smoke-tests on both architectures, and creates the GitHub release with both assets.
 
 ## Local development
