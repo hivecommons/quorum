@@ -46,6 +46,8 @@ export interface StateEvent {
   guild_id?: string;
   channel_id?: string;
   requested_by?: Person;
+  /** Present when a scheduled join (meeting.schedule) created or returned this meeting. */
+  schedule_id?: string;
 }
 
 export type QuorumEvent = SegmentEvent | ChatEvent | StateEvent;
@@ -99,6 +101,8 @@ export class Meeting {
   /** Discord addressing. */
   guildId: string | undefined;
   channelId: string | undefined;
+  /** The schedule that created (or returned) this meeting, on its state events (meeting.schedule). */
+  scheduleId: string | undefined;
 
   private seq = 0;
   private readonly bufferSize: number;
@@ -159,7 +163,13 @@ export class Meeting {
     if (this.terminal && this.endedAt === undefined) {
       this.endedAt = Date.now();
     }
-    const event: StateEvent = { type: "state", meeting_id: this.id, state, ...extra };
+    const event: StateEvent = {
+      type: "state",
+      meeting_id: this.id,
+      state,
+      ...(this.scheduleId ? { schedule_id: this.scheduleId } : {}),
+      ...extra,
+    };
     if (reason) {
       event.reason = reason;
     }
@@ -314,6 +324,14 @@ export class Registry {
   onEvent(listener: (e: QuorumEvent) => void): () => void {
     this.emitter.on("event", listener);
     return () => this.emitter.off("event", listener);
+  }
+
+  /**
+   * Raises an event on the shared stream, as a meeting would. For the scheduler's schedule-keyed
+   * state events (a scheduled join that failed at fire time), which have no meeting to emit them.
+   */
+  emit(e: QuorumEvent): void {
+    this.emitter.emit("event", e);
   }
 
   /** Forgets terminal meetings that ended longer ago than the retention window. */

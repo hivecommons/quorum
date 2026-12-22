@@ -47,6 +47,57 @@ export const TOOLS = [
     },
   },
   {
+    name: "meeting.schedule",
+    description:
+      "Schedule a join: the same arguments as meeting.join plus at, an ISO-8601 time with an " +
+      "explicit UTC offset (2027-01-05T16:00:00Z). At that time quorum runs meeting.join and the " +
+      "meeting's state events carry schedule_id; a join that fails then raises a failed state " +
+      "event keyed by the schedule id. Returns {schedule_id, at_ms}. Schedules are held in memory " +
+      "and lost on restart; the caller re-arms what it still needs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        at: {
+          type: "string",
+          description:
+            "Start time, ISO-8601 with an explicit UTC offset, in the future " +
+            "(e.g. 2027-01-05T16:00:00Z or 2027-01-05T11:00:00-05:00)",
+        },
+        url: { type: "string", description: "Meeting link (Meet, Teams, Zoom)" },
+        display_name: { type: "string", description: "Name the bot shows in the meeting" },
+        platform: { type: "string", enum: ["google_meet", "teams", "zoom", "discord"] },
+        guild_id: { type: "string", description: "Discord server id" },
+        channel_id: { type: "string", description: "Discord voice channel id" },
+        voice: { type: "boolean", description: "Start the bot with voice so say works" },
+        voice_id: {
+          type: "string",
+          description: "TTS voice for say (Discord: a Kokoro voice such as af_heart)",
+        },
+      },
+      required: ["at"],
+    },
+  },
+  {
+    name: "schedule.list",
+    description:
+      "The scheduled joins still pending, earliest first. Returns " +
+      "{schedules:[{schedule_id, at_ms, args}]}, where args is the stored meeting.join arguments.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "schedule.cancel",
+    description:
+      "Cancel a scheduled join before it fires. Pass the schedule_id meeting.schedule returned. " +
+      "Returns {cancelled:true}; not_found for an unknown, fired or already-cancelled schedule.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        schedule_id: { type: "string", description: "The schedule_id meeting.schedule returned" },
+      },
+      required: ["schedule_id"],
+    },
+  },
+  {
     name: "meeting.status",
     description: "Current state and participants. Returns {state, participants:[{id,name}]}.",
     inputSchema: {
@@ -171,6 +222,12 @@ export function callTool(q: Quorum, name: string, args: unknown): Promise<ToolRe
       return q.join(args);
     case "meeting.leave":
       return q.leave(args);
+    case "meeting.schedule":
+      return q.schedule(args);
+    case "schedule.list":
+      return q.scheduleList();
+    case "schedule.cancel":
+      return q.scheduleCancel(args);
     case "meeting.status":
       return q.status(args);
     case "transcript.read":

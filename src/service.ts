@@ -10,6 +10,7 @@ import {
   type Registry,
   type Segment,
 } from "./meeting.js";
+import { parseScheduleAt, type ScheduledJoin, type Scheduler } from "./schedule.js";
 import { parseMeetingUrl } from "./urls.js";
 
 /**
@@ -79,6 +80,7 @@ export interface QuorumOptions {
   registry: Registry;
   adapters: Partial<Record<Platform, PlatformAdapter>>;
   log: Logger;
+  scheduler: Scheduler;
 }
 
 /** The `say` tool's result (docs/contract.md). */
@@ -140,38 +142,62 @@ export class Quorum {
     throw new QuorumError("not_live", `the meeting is ${m.state}, not live`);
   }
 
+  /**
+   * Parses and validates meeting.join's arguments and resolves the meeting to join. Shared by
+   * meeting.join (which goes on to join) and meeting.schedule (which validates now, at scheduling
+   * time, and joins later): a bad url, a missing display_name or an unconfigured platform fails a
+   * schedule when it is made, not when it fires.
+   */
+  private prepareJoin(args: Args): {
+    m: { meeting: Meeting; created: boolean; extra: Record<string, string> };
+    displayName: string;
+    voice: boolean;
+    voiceId: string | undefined;
+    speechAllowed: boolean;
+  } {
+    const platformArg = optionalString(args, "platform");
+    const voice = optionalBool(args, "voice") ?? this.opts.config.vexaVoiceDefault;
+    const displayName = optionalString(args, "display_name") ?? "";
+    if (displayName.length > DISPLAY_NAME_MAX_CHARS) {
+      throw new QuorumError(
+        "invalid_argument",
+        `display_name is longer than ${DISPLAY_NAME_MAX_CHARS} characters`,
+      );
+    }
+    const speechAllowed = optionalBool(args, "speech_allowed") ?? false;
+    const voiceId = optionalString(args, "voice_id");
+    if (voiceId !== undefined && voiceId.length > VOICE_ID_MAX_CHARS) {
+      throw new QuorumError(
+        "invalid_argument",
+        `voice_id is longer than ${VOICE_ID_MAX_CHARS} characters`,
+      );
+    }
+    const m =
+      platformArg === "discord"
+        ? this.discordMeeting(args, displayName)
+        : platformArg === "companion"
+          ? this.companionMeeting(args, displayName)
+          : this.urlMeeting(args, platformArg, displayName);
+    return { m, displayName, voice, voiceId, speechAllowed };
+  }
+
   join(
     raw: unknown,
+    scheduleId?: string,
   ): Promise<ToolResult<{ meeting_id: string; platform: Platform; state: MeetingState }>> {
     return this.run(async () => {
-      const args = asArgs(raw);
-      const platformArg = optionalString(args, "platform");
-      const voice = optionalBool(args, "voice") ?? this.opts.config.vexaVoiceDefault;
-      const displayName = optionalString(args, "display_name") ?? "";
-      if (displayName.length > DISPLAY_NAME_MAX_CHARS) {
-        throw new QuorumError(
-          "invalid_argument",
-          `display_name is longer than ${DISPLAY_NAME_MAX_CHARS} characters`,
-        );
-      }
-      const speechAllowed = optionalBool(args, "speech_allowed") ?? false;
-      const voiceId = optionalString(args, "voice_id");
-      if (voiceId !== undefined && voiceId.length > VOICE_ID_MAX_CHARS) {
-        throw new QuorumError(
-          "invalid_argument",
-          `voice_id is longer than ${VOICE_ID_MAX_CHARS} characters`,
-        );
-      }
-      const m =
-        platformArg === "discord"
-          ? this.discordMeeting(args, displayName)
-          : platformArg === "companion"
-            ? this.companionMeeting(args, displayName)
-            : this.urlMeeting(args, platformArg, displayName);
+      const { m, displayName, voice, voiceId, speechAllowed } = this.prepareJoin(asArgs(raw));
       if (!m.created) {
+        if (scheduleId && !m.meeting.scheduleId) {
+          m.meeting.scheduleId = scheduleId;
+        }
         return { meeting_id: m.meeting.id, platform: m.meeting.platform, state: m.meeting.state };
       }
       const meeting = m.meeting;
+      if (scheduleId) {
+        // Set before the meeting is registered, so every state event carries the schedule id.
+        meeting.scheduleId = scheduleId;
+      }
       meeting.voice = voice;
       meeting.voiceId = voiceId;
       const adapter = this.adapter(meeting.platform);
@@ -200,6 +226,39 @@ export class Quorum {
         throw err;
       }
       return { meeting_id: meeting.id, platform: meeting.platform, state: meeting.state };
+    });
+  }
+
+  /**
+   * meeting.schedule: the same arguments as meeting.join plus `at`, an ISO-8601 time with an
+   * explicit UTC offset. The join arguments are validated now; at the time given, the scheduler
+   * runs the ordinary join path and raises the schedule's state events.
+   */
+  schedule(raw: unknown): Promise<ToolResult<{ schedule_id: string; at_ms: number }>> {
+    return this.run(async () => {
+      const args = asArgs(raw);
+      const atMs = parseScheduleAt(requireString(args, "at"));
+      const joinArgs: Args = { ...args };
+      delete joinArgs.at;
+      this.prepareJoin(joinArgs);
+      const s = this.opts.scheduler.add(atMs, joinArgs);
+      return { schedule_id: s.schedule_id, at_ms: s.at_ms };
+    });
+  }
+
+  /** schedule.list: the scheduled joins still pending, earliest first. */
+  scheduleList(): Promise<ToolResult<{ schedules: ScheduledJoin[] }>> {
+    return this.run(async () => ({ schedules: this.opts.scheduler.list() }));
+  }
+
+  /** schedule.cancel: drops a pending scheduled join; not_found once it has fired. */
+  scheduleCancel(raw: unknown): Promise<ToolResult<{ cancelled: true }>> {
+    return this.run(async () => {
+      const id = requireString(asArgs(raw), "schedule_id");
+      if (!this.opts.scheduler.cancel(id)) {
+        throw new QuorumError("not_found", `no pending scheduled join ${id}`);
+      }
+      return { cancelled: true as const };
     });
   }
 

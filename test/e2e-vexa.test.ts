@@ -1169,11 +1169,14 @@ describe("meeting.leave, meeting.delete and status", () => {
 });
 
 describe("tool surface", () => {
-  it("lists the eleven tools and rejects unknown ones", async () => {
+  it("lists the fourteen tools and rejects unknown ones", async () => {
     const tools = await h.raw.listTools();
     expect(tools.tools.map((t) => t.name)).toEqual([
       "meeting.join",
       "meeting.leave",
+      "meeting.schedule",
+      "schedule.list",
+      "schedule.cancel",
       "meeting.status",
       "transcript.read",
       "chat.post",
