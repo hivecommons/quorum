@@ -189,6 +189,7 @@ npm run lint
 npm run typecheck
 npm run build         # tsc, then dist/quorum.mjs and its checksum
 npm run smoke         # runs dist/quorum.mjs from an empty directory
+npm run check:tools    # every tools/ logic module has a test importing it, or an allowlist entry
 ```
 
 To try quorum by hand without Vexa, run the bundled fake gateway. It accepts any bot, walks it through joining, lobby and live, then sends a transcript line every few seconds and a chat line now and then:

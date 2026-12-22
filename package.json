@@ -26,6 +26,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:tools": "node --test tools/betty-sim/test/*.test.js",
+    "check:tools": "node scripts/check-tools-test-coverage.mjs",
     "smoke": "node scripts/smoke.mjs dist/quorum.mjs"
   },
   "devDependencies": {

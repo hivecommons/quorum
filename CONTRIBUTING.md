@@ -12,4 +12,5 @@ Open an issue before large changes. Keep pull requests focused, with tests for n
 ## Before you open a pull request
 
 - Run the checks in [README.md, Local development](README.md#local-development): `npm run lint`, `npm run typecheck`, `npm run test:coverage` (90% lines and branches on `src/`), `npm run build` and `npm run smoke`. CI runs the same checks and the DCO check on every commit.
+- Changes under `tools/` also run `npm run check:tools`: every logic module there (each tool's `src/`, the parakeet top-level scripts and `tools/smart-turn/*.py`) needs a test that imports it, or an explicit, commented allowlist entry in `scripts/check-tools-test-coverage.mjs`.
 - Tools, events and the hive API are fixed in [docs/contract.md](docs/contract.md) (`quorum.contract/v1`), which hive and Spektacular build against. A change to any of them updates that file in the same pull request.

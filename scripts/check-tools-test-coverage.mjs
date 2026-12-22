@@ -1,0 +1,117 @@
+// Test-completeness gate for the tools/ sidecars (#239). The vitest coverage gate measures
+// src/**/*.ts only, so nothing checked that a logic-bearing module under tools/ has a test at
+// all — the class recurred three times (#216, #214, score.py). This script walks each tool's
+// logic modules and fails, listing them, when the tool's test/ directory never imports one.
+//
+// A module counts as tested when a file under tools/<tool>/test/ references it: for JS by the
+// module's basename (tests import "../src/dsp.js"), for Python by `import <module>` or
+// `from <module> import`. Deliberately untested modules are allowlisted below with the reason —
+// a new allowlist entry is a reviewable decision, not a silent gap, and a stale entry (module
+// gone) fails too, so the list cannot rot.
+//
+// Usage: node scripts/check-tools-test-coverage.mjs [tool ...]   (no arguments: every tool)
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Which directories hold each tool's logic modules, and their language. The "." directories are
+// walked flat (top-level files only); "src" directories are walked flat as well, matching how
+// the tools lay their modules out.
+const TOOLS = {
+  "betty-sim": { dirs: ["src"], extension: ".js" },
+  parakeet: { dirs: ["src", "."], extension: ".js" },
+  "smart-turn": { dirs: ["."], extension: ".py" },
+};
+
+// Deliberately untested modules, each with the reason. Everything else under the directories
+// above must be imported by a test.
+const ALLOWLIST = {
+  // Loads the native sherpa-onnx-node dependency on demand; no test can import it without the
+  // native module, which CI never installs (the tools job runs only tests that avoid it).
+  "tools/parakeet/src/engines.js": "needs the native sherpa-onnx-node dependency",
+  // Loads the real discord.js / @discordjs/voice dependencies on demand.
+  "tools/betty-sim/src/runtime.js": "loads the real discord dependencies",
+  // The four parakeet top-level scripts are CLI harnesses that run on import (no main() guard)
+  // and need a live server, a built dist/ or the native engines; their logic lives in the src/
+  // modules they compose, which this gate covers.
+  "tools/parakeet/bench-http.js": "CLI harness against a live server and a built dist/",
+  "tools/parakeet/make-fixture.js": "CLI harness driving the native Kokoro TTS",
+  "tools/parakeet/score.js": "CLI harness spawning real engine child processes",
+  "tools/parakeet/server.js": "service entry point loading the native engine",
+};
+
+const wanted = process.argv.slice(2);
+const toolNames = wanted.length ? wanted : Object.keys(TOOLS);
+for (const name of toolNames) {
+  if (!TOOLS[name]) {
+    console.error(`unknown tool ${name}; known: ${Object.keys(TOOLS).join(", ")}`);
+    process.exit(2);
+  }
+}
+
+/** Every file directly inside `dir` with the tool's extension, as repo-relative paths. */
+function modulesIn(tool, dir) {
+  const absolute = join(repoRoot, "tools", tool, dir);
+  return readdirSync(absolute, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(TOOLS[tool].extension))
+    .map((e) => `tools/${tool}/${dir === "." ? "" : `${dir}/`}${e.name}`);
+}
+
+/** The concatenated text of every file under the tool's test/ directory. */
+function testContent(tool) {
+  const absolute = join(repoRoot, "tools", tool, "test");
+  return readdirSync(absolute)
+    .map((name) => readFileSync(join(absolute, name), "utf8"))
+    .join("\n");
+}
+
+/** Does `content` import the module at repo-relative `path`? */
+function references(path, content) {
+  if (path.endsWith(".js")) {
+    return content.includes(path.split("/").pop());
+  }
+  const module = path.split("/").pop().replace(/\.py$/, "");
+  return new RegExp(`\\b(?:from|import)\\s+${module}\\b`).test(content);
+}
+
+const untested = [];
+const allowlisted = [];
+const seen = new Set();
+for (const tool of toolNames) {
+  const content = testContent(tool);
+  for (const dir of TOOLS[tool].dirs) {
+    for (const path of modulesIn(tool, dir)) {
+      seen.add(path);
+      if (path in ALLOWLIST) {
+        allowlisted.push(path);
+      } else if (!references(path, content)) {
+        untested.push(path);
+      }
+    }
+  }
+}
+
+// An allowlist entry is stale when its module disappeared while the tool was checked; entries
+// belonging to tools this run skipped were never looked for and do not count.
+const staleChecked = Object.keys(ALLOWLIST).filter(
+  (path) => toolNames.includes(path.split("/")[1]) && !seen.has(path),
+);
+
+if (untested.length) {
+  console.error("tools/ modules with no test importing them:");
+  for (const path of untested) {
+    console.error(`  ${path} — add a test under tools/${path.split("/")[1]}/test/ or allowlist it`);
+  }
+}
+if (staleChecked.length) {
+  console.error("allowlist entries whose module no longer exists (remove them):");
+  for (const path of staleChecked) console.error(`  ${path}`);
+}
+if (untested.length || staleChecked.length) process.exit(1);
+
+console.log(
+  `ok: ${seen.size - allowlisted.length} tools/ module(s) tested, ` +
+    `${allowlisted.length} allowlisted, across ${toolNames.join(", ")}`,
+);
