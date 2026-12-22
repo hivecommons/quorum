@@ -98,6 +98,15 @@ function H(): Harness {
   return h;
 }
 
+/** Scrapes /metrics with the harness token, the way the runbook does. */
+async function scrapeMetrics(): Promise<string> {
+  const res = await fetch(H().q.url + "/metrics", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+  });
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
 async function joinDiscord(extra: Record<string, unknown> = {}): Promise<string> {
   const r = await H().call("meeting.join", {
     platform: "discord",
@@ -1707,6 +1716,10 @@ describe("Discord voice watchdog", () => {
       text: "hello from discord",
     });
     sse.close();
+    // The rejoin is counted; a meeting the watchdog recovers is not a failure.
+    const metrics = await scrapeMetrics();
+    expect(metrics).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(metrics).not.toContain("\nquorum_discord_voice_failures_total ");
   });
 
   it("fails the meeting as audio_connection_lost when the rejoin cannot re-establish voice", async () => {
@@ -1729,6 +1742,10 @@ describe("Discord voice watchdog", () => {
       error: { code: "not_live" },
     });
     sse.close();
+    // One rejoin was attempted and the audio loss it could not fix is counted.
+    const metrics = await scrapeMetrics();
+    expect(metrics).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(metrics).toContain("quorum_discord_voice_failures_total 1");
   });
 
   it("fails the meeting without a second rejoin when the connection dies again", async () => {
@@ -1742,6 +1759,10 @@ describe("Discord voice watchdog", () => {
     expect(H().q.quorum.registry.get(id)?.reason).toBe("audio_connection_lost");
     expect(rt.connections).toHaveLength(2); // no second rejoin was attempted
     expect(rt.connections[1]?.destroyed).toBe(true);
+    // The second death fails the meeting without another rejoin attempt.
+    const metrics = await scrapeMetrics();
+    expect(metrics).toContain("quorum_discord_voice_rejoins_total 1");
+    expect(metrics).toContain("quorum_discord_voice_failures_total 1");
   });
 
   it("leaves a quiet room alone: a Ready connection is healthy however long the silence", async () => {
@@ -1753,6 +1774,10 @@ describe("Discord voice watchdog", () => {
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
     expect(log.warns()).toHaveLength(0);
+    // Silence never counts: neither voice counter has a series.
+    const metrics = await scrapeMetrics();
+    expect(metrics).not.toContain("\nquorum_discord_voice_rejoins_total ");
+    expect(metrics).not.toContain("\nquorum_discord_voice_failures_total ");
   });
 
   it("rides out a brief disconnect that recovers on its own", async () => {

@@ -85,6 +85,21 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_http_unauthorized_total{");
   });
 
+  it("counts Discord voice watchdog rejoins and failures in label-free series", () => {
+    const m = new Metrics();
+    m.discordVoiceRejoin();
+    m.discordVoiceRejoin();
+    m.discordVoiceFailure();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_discord_voice_rejoins_total counter");
+    expect(text).toContain("quorum_discord_voice_rejoins_total 2");
+    expect(text).toContain("# TYPE quorum_discord_voice_failures_total counter");
+    expect(text).toContain("quorum_discord_voice_failures_total 1");
+    // No guild or channel label: every channel the bot ever joins would be unbounded.
+    expect(text).not.toContain("quorum_discord_voice_rejoins_total{");
+    expect(text).not.toContain("quorum_discord_voice_failures_total{");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -92,6 +107,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_adapter_connected{");
     expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
+    expect(text).toContain("# TYPE quorum_discord_voice_rejoins_total counter");
+    expect(text).not.toContain("quorum_discord_voice_rejoins_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

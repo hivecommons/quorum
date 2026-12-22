@@ -141,6 +141,14 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly discordVoiceRejoins = new CounterFamily(
+    "quorum_discord_voice_rejoins_total",
+    "Discord voice connections the watchdog rejoined after a stall.",
+  );
+  private readonly discordVoiceFailures = new CounterFamily(
+    "quorum_discord_voice_failures_total",
+    "Discord meetings that failed as audio_connection_lost because the watchdog could not recover the voice connection.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -170,6 +178,19 @@ export class Metrics {
     this.unauthorizedRequests.inc({});
   }
 
+  /**
+   * The Discord voice watchdog rejoined a stalled channel. Label-free on purpose: a per-guild or
+   * per-channel label would be unbounded (every channel the bot ever joins).
+   */
+  discordVoiceRejoin(): void {
+    this.discordVoiceRejoins.inc({});
+  }
+
+  /** A Discord meeting failed as audio_connection_lost: the rejoin failed or the connection died again. */
+  discordVoiceFailure(): void {
+    this.discordVoiceFailures.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -184,6 +205,8 @@ export class Metrics {
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.discordVoiceRejoins.render(),
+      ...this.discordVoiceFailures.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

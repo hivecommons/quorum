@@ -595,6 +595,7 @@ export class DiscordAdapter implements PlatformAdapter {
       return;
     }
     live.rejoined = true;
+    this.opts.metrics?.discordVoiceRejoin();
     this.opts.log.warn("discord: voice connection stalled; rejoining the channel", {
       guild_id: guildId,
       channel_id: channelId,
@@ -654,6 +655,7 @@ export class DiscordAdapter implements PlatformAdapter {
     this.clearWatchdog(live);
     this.stopSpeech(live);
     this.live.delete(meeting.id);
+    this.opts.metrics?.discordVoiceFailure();
     // The failed state goes on before the destroy: the connection's own Destroyed event must not
     // end the meeting as a plain disconnect instead.
     meeting.setState("failed", "audio_connection_lost");
