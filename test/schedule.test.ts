@@ -345,4 +345,49 @@ describe("meeting.schedule over MCP", () => {
       error: { code: "rate_limited", message: /at most 1 scheduled joins/ },
     });
   });
+
+  it("answers rate_limited past QUORUM_MAX_MEETINGS, for a join and for a schedule that fires", async () => {
+    await h.close();
+    sse.close();
+    h = await startHarness({
+      QUORUM_TRANSCRIBE_URL: "http://127.0.0.1:9",
+      QUORUM_MAX_MEETINGS: "1",
+    });
+    sse = await openSse(h.q.url + "/events");
+    const first = await h.call("meeting.join", { platform: "companion", display_name: "Hive" });
+    expect(first).toMatchObject({ ok: true, state: "live" });
+
+    const second = await h.call("meeting.join", { platform: "companion", display_name: "Hive" });
+    expect(second).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited", message: /at most 1 meetings/ },
+    });
+    expect(h.q.quorum.registry.all()).toHaveLength(1);
+
+    // Pending schedules do not count; one that fires at the cap fails with rate_limited.
+    const s = await h.call("meeting.schedule", {
+      at: atIn(300),
+      platform: "companion",
+      display_name: "Hive",
+    });
+    expect(s).toMatchObject({ ok: true });
+    const scheduleId = s.schedule_id as string;
+    await sse.waitFor((events) =>
+      events.some(
+        (e) =>
+          e.type === "state" &&
+          e.schedule_id === scheduleId &&
+          e.state === "failed" &&
+          e.reason === "rate_limited",
+      ),
+    );
+
+    // An ended meeting frees its slot even while it is still retained for reading.
+    expect(await h.call("meeting.leave", { meeting_id: first.meeting_id })).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await h.call("meeting.join", { platform: "companion", display_name: "Hive" }),
+    ).toMatchObject({ ok: true, state: "live" });
+  });
 });

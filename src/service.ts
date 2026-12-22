@@ -193,6 +193,13 @@ export class Quorum {
         }
         return { meeting_id: m.meeting.id, platform: m.meeting.platform, state: m.meeting.state };
       }
+      const active = this.opts.registry.all().filter((x) => !x.terminal).length;
+      if (active >= this.opts.config.maxMeetings) {
+        throw new QuorumError(
+          "rate_limited",
+          `at most ${this.opts.config.maxMeetings} meetings may be active at once (QUORUM_MAX_MEETINGS)`,
+        );
+      }
       const meeting = m.meeting;
       if (scheduleId) {
         // Set before the meeting is registered, so every state event carries the schedule id.

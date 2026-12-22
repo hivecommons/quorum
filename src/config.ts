@@ -75,6 +75,7 @@ export const DEFAULTS = {
   bargeIn: false,
   companionTextSegments: false,
   scheduleMaxPending: 100,
+  maxMeetings: 20,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -187,6 +188,13 @@ export interface Config {
   companionTextSegments: boolean;
   /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
   scheduleMaxPending: number;
+  /**
+   * Most meetings one process holds at once, counting every meeting not yet ended, failed or
+   * blocked (QUORUM_MAX_MEETINGS). A join past it answers rate_limited instead of degrading
+   * silently; a scheduled join that fires at the cap fails the same way. A starting envelope,
+   * not a measured one: raise it once headroom numbers exist (#247).
+   */
+  maxMeetings: number;
   logLevel: string | undefined;
 }
 
@@ -458,6 +466,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SCHEDULE_MAX_PENDING",
       DEFAULTS.scheduleMaxPending,
     ),
+    maxMeetings: positiveInt(env, "QUORUM_MAX_MEETINGS", DEFAULTS.maxMeetings),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

@@ -45,6 +45,13 @@ describe("loadConfig", () => {
     expect(c.discordCommands).toBe("guild");
     expect(c.vexaVoiceDefault).toBe(false);
     expect(c.vexaUrl).toBeUndefined();
+    expect(c.maxMeetings).toBe(20);
+  });
+
+  it("reads QUORUM_MAX_MEETINGS and refuses a non-positive cap", () => {
+    expect(loadConfig({ QUORUM_MAX_MEETINGS: "3" }).maxMeetings).toBe(3);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "0" })).toThrow(/QUORUM_MAX_MEETINGS/);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "many" })).toThrow(/QUORUM_MAX_MEETINGS/);
   });
 
   it("defaults Discord noise suppression to RNNoise, with the gate settings kept", () => {
