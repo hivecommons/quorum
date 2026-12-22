@@ -21,6 +21,8 @@ export interface RunningQuorum {
   server: Server;
   url: string;
   quorum: Quorum;
+  /** The logger the server runs with, so the entrypoint can route process-level failures through it. */
+  log: Logger;
   close(): Promise<void>;
 }
 
@@ -125,6 +127,7 @@ export async function startQuorum(
     server,
     url,
     quorum,
+    log,
     async close() {
       clearInterval(sweeper);
       stream?.stop();
