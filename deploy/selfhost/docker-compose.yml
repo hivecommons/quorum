@@ -1,0 +1,57 @@
+# The two audio services a standalone quorum needs for the platforms that do not go through
+# Vexa (issue #263): an OpenAI-compatible Whisper transcription service (Discord and companion
+# audio, QUORUM_TRANSCRIBE_URL) and a Kokoro TTS service (`say`, QUORUM_TTS_URL). This is the
+# same software the shared hive cluster runs (deploy/lke), packaged for one Docker host instead
+# of Kubernetes: both images are digest-pinned, multi-arch (linux/amd64 and linux/arm64, the
+# release bundle's matrix) and carry their models baked in, so nothing is downloaded at startup.
+#
+#   cp .env.example .env    # then fill in the two tokens
+#   docker compose up -d --wait
+#   bash smoke.sh           # checks both services against the shapes docs/contract.md fixes
+#
+# Point quorum at the result (README, "Running quorum without hive"): set
+# QUORUM_TRANSCRIBE_URL=http://<host>:$STT_PORT and QUORUM_TTS_URL=http://<host>:$TTS_PORT, with
+# the tokens in the files QUORUM_TRANSCRIBE_TOKEN_FILE and QUORUM_TTS_TOKEN_FILE name.
+services:
+  # faster-whisper `small` (int8, CPU) behind POST /v1/audio/transcriptions - the same CPU build
+  # the cluster's batch tier runs, `hotwords` and `prompt` included (it is the hivecommons/vexa
+  # build, not upstream Vexa's). Serves about 2 concurrent requests on a modest VM and answers
+  # 503 while busy; quorum retries (QUORUM_TRANSCRIBE_MAX_ATTEMPTS), so that is fine. Budget
+  # roughly 2 cores and 2-4 GB RAM.
+  stt:
+    image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+    environment:
+      API_TOKEN: ${STT_TOKEN:-}
+      HF_HUB_OFFLINE: "1"
+      CPU_THREADS: ${STT_CPU_THREADS:-0}
+    ports:
+      - "${STT_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 300s
+    restart: unless-stopped
+  # Kokoro-82M behind POST /v1/audio/speech - the same Kokoro-FastAPI the cluster runs, CPU
+  # build, model baked in. `response_format: "pcm"` answers the 24 kHz s16le mono quorum plays;
+  # a sentence costs 0.7-3 s on CPU. Voices are Kokoro names (QUORUM_TTS_VOICE, default
+  # af_heart); the cluster's openai_mappings patch (deploy/lke/tts.yaml) exists for the Vexa
+  # bot's voice "auto" and is not needed for quorum.
+  tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44
+    environment:
+      API_KEYS: ${TTS_API_KEYS:-[]}
+      ENABLE_WEB_PLAYER: "false"
+      ENABLE_WEBSOCKET_TTS: "false"
+      ENABLE_VOICE_TAGS: "false"
+      ENABLE_SSML: "false"
+    ports:
+      - "${TTS_PORT:-8880}:8880"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8880/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 300s
+    restart: unless-stopped

@@ -57,6 +57,17 @@ WantedBy=multi-user.target
 
 5. **Point any MCP client at it.** The endpoint is streamable HTTP, stateless, JSON responses: `POST http://<host>:8765/mcp` with `Authorization: Bearer <token>` and `Accept: application/json, text/event-stream`. The curl example under [Local development](#local-development) shows the exact request shape; any MCP client that takes a streamable-HTTP URL and a bearer header works the same way. Follow the meeting on `GET /events?meeting_id=<id>` (Server-Sent Events, same bearer), reconnecting with `after_seq=<last seq>` to replay what was missed, exactly as hive does. `test/standalone-consumer.test.ts` drives this path end to end as a second consumer.
 
+The transcription and TTS URLs in step 4 are services you run yourself — the shared hive ones
+are not open to outsiders. [`deploy/selfhost/`](deploy/selfhost/) is a minimal docker-compose
+recipe for both: the same Whisper and Kokoro images the shared cluster runs, digest-pinned with
+their models baked in, smoke-tested in CI on both architectures, so Discord and the companion
+work end to end with no hive infrastructure
+([#263](https://github.com/hivecommons/quorum/issues/263)). Any other services satisfying the
+shapes [docs/contract.md](docs/contract.md) fixes work too. Without
+`QUORUM_TRANSCRIBE_URL`, Discord voice still joins but produces no transcript and companion
+`meeting.join` answers `platform_unavailable`; Meet, Teams and Zoom transcribe through Vexa
+instead.
+
 ## Configuration
 
 Secrets are only ever read from files, on use, so hive can rotate them without a restart; their values are redacted from every log line.
