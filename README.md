@@ -18,6 +18,45 @@ Quorum is a child process inside the hive container, like the `spektacular` bina
 
 Meet, Teams and Zoom go through a shared [Vexa](https://github.com/Vexa-ai/vexa) deployment (hivecommons/vexa). Discord goes directly from quorum to Discord voice, with audio transcribed by the shared Whisper service.
 
+## Running quorum without hive
+
+Hive is quorum's first consumer, not a requirement. The same server runs standalone: any MCP client that speaks streamable HTTP can drive it, against the quorum operator's own Vexa (and, if used, Discord, transcription and TTS) credentials. The surface is the one [docs/contract.md](docs/contract.md) fixes: `POST /mcp` with a bearer token for the tools, `GET /events` for the live stream, `GET /healthz` and `GET /metrics`. Contract sections 2 and 3 (Spektacular, the hive meeting API) belong to hive and do not apply.
+
+1. **Get the server.** Node 22 or later and the [release bundle](#release-bundle) (or `npm i @hivecommons/quorum`). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
+2. **Write the credentials to files** quorum can read: the bearer token your client will present (`QUORUM_TOKEN_FILE`), the tenant Vexa API key (`QUORUM_VEXA_API_KEY_FILE`, with `QUORUM_VEXA_URL` pointing at your Vexa deployment), and for Discord or spoken replies the Discord bot token and the transcription and TTS tokens (`QUORUM_DISCORD_TOKEN_FILE`, `QUORUM_TRANSCRIBE_TOKEN_FILE`, `QUORUM_TTS_TOKEN_FILE`). The [Configuration](#configuration) table below is the same whichever consumer drives the server; secrets are only ever read from files, on use.
+3. **Pick `QUORUM_LISTEN`.** Loopback (the default) when the client runs on the same host, otherwise an address the client can reach; quorum logs a warning when it listens off loopback, because the bearer token is then the only authentication on `/mcp` and `/events`. Keep quorum on loopback, on a network you trust that token with, or behind a TLS-terminating reverse proxy.
+4. **Run it as a service.** With the bundle at `/opt/quorum` and the secret files under `/etc/quorum` (root-owned, readable by the service user):
+
+```ini
+# /etc/systemd/system/quorum.service
+[Unit]
+Description=Quorum meeting MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/quorum/quorum.mjs serve
+Environment=QUORUM_TOKEN_FILE=/etc/quorum/token
+Environment=QUORUM_VEXA_URL=https://vexa.example.com
+Environment=QUORUM_VEXA_API_KEY_FILE=/etc/quorum/vexa-key
+# Optional, same meanings as the Configuration table:
+# Environment=QUORUM_DISCORD_TOKEN_FILE=/etc/quorum/discord-token
+# Environment=QUORUM_TRANSCRIBE_URL=https://stt.example.com
+# Environment=QUORUM_TRANSCRIBE_TOKEN_FILE=/etc/quorum/stt-token
+# Environment=QUORUM_TTS_URL=https://tts.example.com
+# Environment=QUORUM_TTS_TOKEN_FILE=/etc/quorum/tts-token
+Restart=on-failure
+User=quorum
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now quorum`, then check `curl -s http://127.0.0.1:8765/healthz` answers `{"ok":true,...}`.
+
+5. **Point any MCP client at it.** The endpoint is streamable HTTP, stateless, JSON responses: `POST http://<host>:8765/mcp` with `Authorization: Bearer <token>` and `Accept: application/json, text/event-stream`. The curl example under [Local development](#local-development) shows the exact request shape; any MCP client that takes a streamable-HTTP URL and a bearer header works the same way. Follow the meeting on `GET /events?meeting_id=<id>` (Server-Sent Events, same bearer), reconnecting with `after_seq=<last seq>` to replay what was missed, exactly as hive does. `test/standalone-consumer.test.ts` drives this path end to end as a second consumer.
+
 ## Configuration
 
 Secrets are only ever read from files, on use, so hive can rotate them without a restart; their values are redacted from every log line.
