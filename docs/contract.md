@@ -112,7 +112,7 @@ Behaviour targets: act on final segments only; ask at pauses longer than `SPEK_M
 
 ## Metrics
 
-`GET /metrics` serves Prometheus text format on the same loopback listener, with the same bearer as `/mcp` and `/events` (401 without it). Nothing is pushed anywhere; a scraper on the host pulls it. Label values come from fixed sets, never from caller input: no meeting ids, user ids, URLs or error strings.
+`GET /metrics` serves Prometheus text format on the same loopback listener, with the same bearer as `/mcp` and `/events` (401 without it). Nothing is pushed anywhere; a scraper on the host pulls it — and quorum runs one itself: every `QUORUM_METRICS_WATCH_S` (default 30 s, `0` off) it evaluates the user-impact alert expressions from the degraded-meeting runbook over the last five minutes of its own exposition and logs a `metrics alert:` warn line when one trips (runbooks/meeting-degraded.md). Label values come from fixed sets, never from caller input: no meeting ids, user ids, URLs or error strings.
 
 | Metric | Type | Labels |
 |---|---|---|

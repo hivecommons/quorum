@@ -4,6 +4,10 @@
 Vexa, Discord, the transcription service or the TTS service, so every failure
 below leaves it answering `{"ok":true,...}` while people in a meeting lose the
 transcript, the chat or the bot's voice. `GET /metrics` is where these show up.
+Quorum watches for them itself: every `QUORUM_METRICS_WATCH_S` (30 s, `0` turns
+the watcher off) it evaluates the user-impact expressions below and logs a
+`metrics alert: …` warn line when one trips, so the incident is reported by the
+system and not only by the people in the meeting.
 
 ## Who is affected
 
@@ -50,7 +54,14 @@ permanently. It never reflects the transcription service's health; for the
 companion use the `transcribe` and `tts` counters instead, or, in text-segment
 mode, the step in [Transcription](#transcription).
 
-If a scraper is added later, these expressions are the user-impact alerts:
+These expressions are the user-impact alerts. Quorum evaluates them itself,
+every `QUORUM_METRICS_WATCH_S` (30 s by default, `0` turns the watcher off): it
+renders the same text `/metrics` serves, keeps a five-minute window of
+snapshots, and logs a `metrics alert: …` warn line when one trips and a
+`metrics alert cleared: …` info line when it ends, each naming the section of
+this runbook to open. The tick after boot only records a baseline, so an
+adapter still logging in is not flagged. An external scraper is still welcome
+to pull `/metrics`; nothing is pushed anywhere.
 
 ```promql
 quorum_adapter_connected{adapter!="companion"} == 0
@@ -209,6 +220,7 @@ new quorum version, follow [release-rollback.md](release-rollback.md).
 
 ## After
 
-- Confirm the gauges are back to 1 and the error counters have stopped rising
-  across two reads, then check a live meeting's transcript is moving again.
+- The `metrics alert cleared:` info line marks the end. Confirm the gauges are
+  back to 1 and the error counters have stopped rising across two reads, then
+  check a live meeting's transcript is moving again.
 - Record the cause and what was done in the issue that tracked the incident.

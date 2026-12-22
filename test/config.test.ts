@@ -107,6 +107,16 @@ describe("loadConfig", () => {
     );
   });
 
+  it("reads the metrics watch interval, and 0 turns the watcher off", () => {
+    expect(loadConfig({}).metricsWatchS).toBe(30);
+    expect(loadConfig({ QUORUM_METRICS_WATCH_S: "5" }).metricsWatchS).toBe(5);
+    expect(loadConfig({ QUORUM_METRICS_WATCH_S: "0" }).metricsWatchS).toBe(0);
+    expect(() => loadConfig({ QUORUM_METRICS_WATCH_S: "-1" })).toThrow(
+      /QUORUM_METRICS_WATCH_S must be a non-negative integer/,
+    );
+    expect(() => loadConfig({ QUORUM_METRICS_WATCH_S: "1.5" })).toThrow(/QUORUM_METRICS_WATCH_S/);
+  });
+
   it("reads the speech, leave and early transcription overrides", () => {
     expect(
       loadConfig({

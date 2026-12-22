@@ -75,6 +75,7 @@ export const DEFAULTS = {
   bargeIn: false,
   companionTextSegments: false,
   scheduleMaxPending: 100,
+  metricsWatchS: 30,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -187,6 +188,11 @@ export interface Config {
   companionTextSegments: boolean;
   /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
   scheduleMaxPending: number;
+  /**
+   * How often quorum evaluates the runbook's user-impact alert expressions over its own
+   * Prometheus exposition, logging a warn line when one trips (QUORUM_METRICS_WATCH_S; 0 off).
+   */
+  metricsWatchS: number;
   logLevel: string | undefined;
 }
 
@@ -458,6 +464,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SCHEDULE_MAX_PENDING",
       DEFAULTS.scheduleMaxPending,
     ),
+    metricsWatchS: nonNegativeInt(env, "QUORUM_METRICS_WATCH_S", DEFAULTS.metricsWatchS),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }
