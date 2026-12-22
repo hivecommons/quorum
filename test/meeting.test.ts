@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createLogger } from "../src/log.js";
 import { Meeting, Registry, newMeetingId, type QuorumEvent } from "../src/meeting.js";
 
 const alice = { id: "alice", name: "Alice" };
@@ -118,6 +119,28 @@ describe("Meeting", () => {
     ]);
   });
 
+  it("logs one info line per state transition when a logger is wired", () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("info", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const m = new Meeting({ platform: "zoom", bufferSize: 5, displayName: "Hive", log });
+    m.setState("joining");
+    m.setState("joining");
+    m.setState("live");
+    m.setState("ended", "left");
+    m.setState("live");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatchObject({
+      level: "info",
+      msg: "meeting state changed",
+      meeting_id: m.id,
+      platform: "zoom",
+      state: "joining",
+    });
+    expect(lines[0]).not.toHaveProperty("reason");
+    expect(lines[1]).toMatchObject({ state: "live" });
+    expect(lines[2]).toMatchObject({ state: "ended", reason: "left" });
+  });
+
   it("tracks participants and clears the transcript", () => {
     const { m } = meeting();
     m.addParticipant({ id: "", name: "nobody" });
@@ -170,5 +193,19 @@ describe("Registry", () => {
     expect(r.sweep((a.endedAt ?? 0) + 1500)).toBe(1);
     expect(r.get(b.id)).toBe(b);
     expect(r.sweep()).toBe(0);
+  });
+
+  it("logs at debug how many meetings a sweep forgot", () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const r = new Registry(1000, log);
+    const a = r.add(new Meeting({ platform: "zoom", bufferSize: 5 }));
+    r.add(new Meeting({ platform: "zoom", bufferSize: 5 }));
+    a.setState("ended");
+    expect(r.sweep((a.endedAt ?? 0) + 500)).toBe(0);
+    expect(lines).toHaveLength(0);
+    expect(r.sweep((a.endedAt ?? 0) + 1500)).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ level: "debug", msg: "meeting retention sweep", removed: 1 });
   });
 });

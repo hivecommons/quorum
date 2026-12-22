@@ -1,9 +1,11 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes and status codes), never from caller input: no meeting ids, user
- * ids, URLs or error strings.
+ * ok/error, the companion routes and status codes, the seven meeting states and five platforms),
+ * never from caller input: no meeting ids, user ids, URLs or error strings.
  */
+
+import type { Meeting } from "./meeting.js";
 
 export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
@@ -148,6 +150,7 @@ export class Metrics {
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
   );
   private readonly adapters = new Map<AdapterName, () => boolean>();
+  private meetingsProvider: (() => readonly Meeting[]) | undefined;
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
   toolCall(tool: string, outcome: Outcome, durationMs: number): void {
@@ -203,6 +206,11 @@ export class Metrics {
     });
   }
 
+  /** Registers the meeting registry, read on every scrape for quorum_meetings. */
+  meetings(provider: () => readonly Meeting[]): void {
+    this.meetingsProvider = provider;
+  }
+
   render(): string {
     const lines = [
       ...this.toolCalls.render(),
@@ -218,6 +226,32 @@ export class Metrics {
     ];
     for (const { name: adapter, connected: up } of this.adapterStatus()) {
       lines.push(`quorum_adapter_connected${renderLabels({ adapter })} ${up ? 1 : 0}`);
+    }
+    lines.push(
+      "# HELP quorum_meetings Meetings quorum is tracking right now, by state and platform.",
+      "# TYPE quorum_meetings gauge",
+    );
+    const meetings = new Map<string, { labels: Labels; value: number }>();
+    if (this.meetingsProvider) {
+      let tracked: readonly Meeting[] = [];
+      try {
+        tracked = this.meetingsProvider();
+      } catch {
+        // A provider that fails leaves the gauge empty rather than breaking the scrape.
+      }
+      for (const m of tracked) {
+        const labels = { state: m.state, platform: m.platform };
+        const k = keyOf(labels);
+        const s = meetings.get(k);
+        if (s) {
+          s.value += 1;
+        } else {
+          meetings.set(k, { labels, value: 1 });
+        }
+      }
+    }
+    for (const { labels, value } of meetings.values()) {
+      lines.push(`quorum_meetings${renderLabels(labels)} ${value}`);
     }
     return lines.join("\n") + "\n";
   }

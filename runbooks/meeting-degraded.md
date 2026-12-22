@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|say_delivery_failures_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|say_delivery_failures_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -33,20 +33,25 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 `tool call failed` with `tool` and `error_code`, and with `meeting_id` when the
 call names a meeting, so failures can be attributed to one meeting with
 several live. A `meeting.join` that fails carries no id in its tool result;
-its own `meeting.join failed` line logs the id quorum minted for it.
+its own `meeting.join failed` line logs the id quorum minted for it. Every
+state transition logs `meeting state changed` with `meeting_id`, `platform`
+and `state`, so a meeting's whole lifecycle is in the logs without an
+`/events` subscriber.
 
-| Signal                                                                            | What people see                                                          | Go to                           |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
-| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
-| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
-| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
-| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                     |
-| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
+| Signal                                                                            | What people see                                                                | Go to                           |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------- |
+| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                   | [Auth](#auth)                   |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                         | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail                  | [Vexa](#vexa)                   |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                          | [Transcription](#transcription) |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                      | [Transcription](#transcription) |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript             | [Transcription](#transcription) |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent       | [TTS](#tts)                     |
+| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy        | [TTS](#tts)                     |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                    | [Discord](#discord)             |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                             | [Tool errors](#tool-errors)     |
+| `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy | [Meetings](#meetings)           |
+| `quorum_meetings{state="live"}` 0 while a meeting should be running               | No meeting is live: either nothing was joined or it already ended              | [Meetings](#meetings)           |
 
 Every adapter series — `vexa`, `discord` and `companion` alike — exists only
 when that adapter is configured; a missing series is a configuration question,
@@ -65,11 +70,40 @@ sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
+sum(quorum_meetings{state="failed"}) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
 still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
 is speech that is actually lost.
+
+## Meetings
+
+Logs: `meeting state changed` (one per transition, with `meeting_id`,
+`platform`, `state` and `reason`), `meeting retention sweep` (debug, with how
+many terminal meetings were forgotten).
+
+`quorum_meetings` is the only signal about the meetings themselves: the
+adapter gauges and the counters above can all be healthy while every meeting
+fails at `joining` or `lobby`. Read it with two reads a minute apart — it is
+computed at scrape time from what quorum tracks in memory, and it starts at
+zero after a restart.
+
+1. `quorum_meetings{state="failed"}` names the platform in its label; the
+   `reason` on the failed meeting's `meeting state changed` line (or the
+   matching `meeting.join failed` line) says why. `join_error`,
+   `audio_connection_lost` and `lobby_timeout` point back at the sections
+   above for that platform; failures across platforms at once point at
+   quorum itself.
+2. Meetings stuck in `joining` or `lobby` for longer than the join should
+   take are meetings nobody admitted or the platform never confirmed: the
+   `reason` field on their last `meeting state changed` line says which.
+3. `quorum_meetings{state="live"} 0` while a meeting should be running is
+   not always an outage — the meeting may have ended and been forgotten
+   after `QUORUM_MEETING_RETENTION_S`. Check the meeting's last
+   `meeting state changed` line before treating it as one.
+4. A quiet quorum (`live` at 0, nothing failing) simply has no meetings:
+   nothing is wrong with the service.
 
 ## Auth
 

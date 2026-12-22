@@ -306,6 +306,7 @@ export class Quorum {
       platform: parsed.platform,
       bufferSize: this.opts.config.transcriptBuffer,
       displayName,
+      log: this.opts.log,
     });
     meeting.nativeId = parsed.nativeId;
     const extra: Record<string, string> = {};
@@ -332,6 +333,7 @@ export class Quorum {
       platform: "companion",
       bufferSize: this.opts.config.transcriptBuffer,
       displayName,
+      log: this.opts.log,
     });
     return { meeting, created: true, extra: hostName ? { hostName } : {} };
   }
@@ -362,6 +364,7 @@ export class Quorum {
         platform: "discord",
         bufferSize: this.opts.config.transcriptBuffer,
         displayName,
+        log: this.opts.log,
       });
     meeting.guildId = guildId;
     meeting.channelId = channelId;

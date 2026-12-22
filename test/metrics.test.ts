@@ -3,6 +3,7 @@ import { TtsClient } from "../src/tts.js";
 import { Transcriber } from "../src/transcribe.js";
 import { TOOLS, boundedToolName } from "../src/mcp.js";
 import { DURATION_BUCKETS, Metrics, timedUpstream } from "../src/metrics.js";
+import { Meeting } from "../src/meeting.js";
 import { VexaClient } from "../src/vexa/client.js";
 import { TOKEN, startHarness, type Harness } from "./helpers/harness.js";
 
@@ -105,6 +106,39 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
     expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
     expect(text).not.toContain("quorum_say_delivery_failures_total{");
+    expect(text).toContain("# TYPE quorum_meetings gauge");
+    expect(text).not.toContain("quorum_meetings{");
+  });
+
+  it("counts meetings by state and platform, read from the registry at scrape time", () => {
+    const m = new Metrics();
+    const tracked = [
+      new Meeting({ platform: "zoom", bufferSize: 5, state: "live" }),
+      new Meeting({ platform: "zoom", bufferSize: 5, state: "live" }),
+      new Meeting({ platform: "discord", bufferSize: 5, state: "failed" }),
+      new Meeting({ platform: "companion", bufferSize: 5, state: "ended" }),
+    ];
+    m.meetings(() => tracked);
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_meetings gauge");
+    expect(text).toContain('quorum_meetings{state="live",platform="zoom"} 2');
+    expect(text).toContain('quorum_meetings{state="failed",platform="discord"} 1');
+    expect(text).toContain('quorum_meetings{state="ended",platform="companion"} 1');
+    // The gauge follows the registry on every scrape rather than counting events.
+    tracked[0]?.setState("ended", "left");
+    text = m.render();
+    expect(text).toContain('quorum_meetings{state="live",platform="zoom"} 1');
+    expect(text).toContain('quorum_meetings{state="ended",platform="zoom"} 1');
+  });
+
+  it("treats a throwing meetings provider as an empty gauge", () => {
+    const m = new Metrics();
+    m.meetings(() => {
+      throw new Error("boom");
+    });
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_meetings gauge");
+    expect(text).not.toContain("quorum_meetings{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {
@@ -300,6 +334,20 @@ describe("GET /metrics", () => {
     expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain('adapter="vexa"');
     expect(text).not.toContain('adapter="discord"');
+  });
+
+  it("counts the meetings the running quorum tracks, by state and platform", async () => {
+    h.q.quorum.registry.add(new Meeting({ platform: "zoom", bufferSize: 5, state: "live" }));
+    const pending = new Meeting({ platform: "discord", bufferSize: 5 });
+    h.q.quorum.registry.add(pending);
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(text).toContain('quorum_meetings{state="live",platform="zoom"} 1');
+    expect(text).toContain('quorum_meetings{state="requested",platform="discord"} 1');
+    // The gauge reads the registry at scrape time, so a transition moves the count.
+    pending.setState("joining");
+    const after = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(after).toContain('quorum_meetings{state="joining",platform="discord"} 1');
+    expect(after).not.toContain('quorum_meetings{state="requested"');
   });
 });
 

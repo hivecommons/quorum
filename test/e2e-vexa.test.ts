@@ -484,6 +484,11 @@ describe("log lines name the meeting", () => {
     fake.reset();
     const joinWarn = lines.find((l) => l.msg === "meeting.join failed");
     expect(joinWarn?.fields?.meeting_id).toMatch(/^m_[A-Za-z0-9_-]+$/);
+    // The failed join also logs its state transition, naming the same meeting.
+    expect(
+      lines.find((l) => l.msg === "meeting state changed" && l.fields?.state === "failed")?.fields
+        ?.meeting_id,
+    ).toBe(joinWarn?.fields?.meeting_id);
 
     // Tool call lines name the meeting they are about, also on failure; a junk id logs nothing.
     const id = await joinMeet();
@@ -531,6 +536,13 @@ describe("log lines name the meeting", () => {
       meeting_id: id,
       native_id: "abc-defg-hij",
     });
+
+    // The meeting's lifecycle left a trace in the logs, one line per transition.
+    const transitions = lines.filter(
+      (l) => l.msg === "meeting state changed" && l.fields?.meeting_id === id,
+    );
+    expect(transitions.length).toBeGreaterThan(0);
+    expect(transitions.at(-1)?.fields).toMatchObject({ state: "ended", platform: "google_meet" });
   });
 });
 

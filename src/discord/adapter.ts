@@ -1399,6 +1399,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const meeting = new Meeting({
       platform: "discord",
       bufferSize: this.opts.config.transcriptBuffer,
+      log: this.opts.log,
     });
     meeting.guildId = guildId;
     meeting.channelId = channelId;

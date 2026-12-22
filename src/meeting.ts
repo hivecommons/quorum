@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
+import type { Logger } from "./log.js";
 import type { VexaPlatform } from "./urls.js";
 
 /** docs/contract.md section 1 shapes. */
@@ -111,6 +112,7 @@ export class Meeting {
   private readonly seen = new Map<string, SeenSegment>();
   private readonly people = new Map<string, Person>();
   private readonly emitter = new EventEmitter();
+  private readonly log: Logger | undefined;
 
   constructor(opts: {
     platform: Platform;
@@ -118,12 +120,14 @@ export class Meeting {
     bufferSize: number;
     displayName?: string;
     id?: string;
+    log?: Logger;
   }) {
     this.id = opts.id ?? newMeetingId();
     this.platform = opts.platform;
     this.state = opts.state ?? "requested";
     this.bufferSize = opts.bufferSize;
     this.displayName = opts.displayName ?? "";
+    this.log = opts.log;
     this.emitter.setMaxListeners(0);
   }
 
@@ -173,6 +177,12 @@ export class Meeting {
     if (reason) {
       event.reason = reason;
     }
+    this.log?.info("meeting state changed", {
+      meeting_id: this.id,
+      platform: this.platform,
+      state,
+      ...(reason ? { reason } : {}),
+    });
     this.emit(event);
     return true;
   }
@@ -280,7 +290,10 @@ export class Registry {
   private readonly emitter = new EventEmitter();
   private readonly unsubscribers = new Map<string, () => void>();
 
-  constructor(private readonly retentionMs: number) {
+  constructor(
+    private readonly retentionMs: number,
+    private readonly log?: Logger,
+  ) {
     this.emitter.setMaxListeners(0);
   }
 
@@ -334,7 +347,10 @@ export class Registry {
     this.emitter.emit("event", e);
   }
 
-  /** Forgets terminal meetings that ended longer ago than the retention window. */
+  /**
+   * Forgets terminal meetings that ended longer ago than the retention window. How many were
+   * forgotten is logged at debug level, so the passage of meetings leaves a trace in the logs.
+   */
   sweep(now = Date.now()): number {
     let removed = 0;
     for (const m of this.all()) {
@@ -342,6 +358,9 @@ export class Registry {
         this.remove(m.id);
         removed += 1;
       }
+    }
+    if (removed > 0) {
+      this.log?.debug("meeting retention sweep", { removed });
     }
     return removed;
   }

@@ -54,7 +54,9 @@ export async function startQuorum(
     );
   }
   const metrics = new Metrics();
-  const registry = new Registry(config.meetingRetentionS * MS_PER_S);
+  const registry = new Registry(config.meetingRetentionS * MS_PER_S, log);
+  // The meetings gauge is computed from the registry on every scrape, like the adapter gauges.
+  metrics.meetings(() => registry.all());
   const adapters: Partial<Record<Platform, PlatformAdapter & { close?: () => Promise<void> }>> = {};
   let stream: VexaStream | undefined;
 
