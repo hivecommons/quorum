@@ -7,6 +7,7 @@ import {
   type MeetingState,
   type Person,
   type Platform,
+  type QuorumEvent,
   type Registry,
   type Segment,
 } from "./meeting.js";
@@ -95,10 +96,53 @@ export interface SayResult {
 }
 
 export class Quorum {
-  constructor(private readonly opts: QuorumOptions) {}
+  /** Meetings that already had their join notice posted; entries leave with the meeting object. */
+  private readonly noticed = new WeakSet<Meeting>();
+
+  constructor(private readonly opts: QuorumOptions) {
+    const notice = opts.config.joinNotice;
+    if (notice) {
+      opts.registry.onEvent((e) => this.onEvent(e, notice));
+    }
+  }
 
   get registry(): Registry {
     return this.opts.registry;
+  }
+
+  /**
+   * The join notice (QUORUM_JOIN_NOTICE, docs/data-handling.md): one chat line posted when a
+   * meeting first goes live, so participants are told a bot is recording even when no consumer
+   * posts its own consent notice. A consumer that posts one (hive) sets the notice off.
+   */
+  private onEvent(e: QuorumEvent, notice: string): void {
+    if (e.type !== "state" || e.state !== "live") {
+      return;
+    }
+    const m = this.opts.registry.get(e.meeting_id);
+    if (!m || this.noticed.has(m)) {
+      return;
+    }
+    this.noticed.add(m);
+    void this.postJoinNotice(m, notice);
+  }
+
+  /** One chat line, fire and forget: a failure is logged and never fails the meeting. */
+  private async postJoinNotice(m: Meeting, text: string): Promise<void> {
+    try {
+      const outcome = await this.adapter(m.platform).chat(m, text);
+      this.opts.log.info("join notice posted", {
+        meeting_id: m.id,
+        platform: m.platform,
+        delivery: outcome.delivery,
+      });
+    } catch (err) {
+      this.opts.log.warn("join notice could not be posted", {
+        meeting_id: m.id,
+        platform: m.platform,
+        error: String(err),
+      });
+    }
   }
 
   private async run<T extends object>(fn: () => Promise<T>): Promise<ToolResult<T>> {

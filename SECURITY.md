@@ -1,5 +1,11 @@
 # Security Policy
 
+## Participant privacy
+
+Quorum records and transcribes meetings: questions about what data goes where, how long each hop
+keeps it, and what `meeting.delete` erases are answered in
+[docs/data-handling.md](docs/data-handling.md) — start there before filing an issue.
+
 ## Reporting a Vulnerability
 
 Please do not report security vulnerabilities through public GitHub issues,

@@ -541,7 +541,8 @@ describe("chat.post and say", () => {
     const r = await h.call("chat.post", { meeting_id: id, text: "recording notice" });
     expect(r).toMatchObject({ ok: true });
     expect(Date.parse(r.posted_at as string)).not.toBeNaN();
-    const req = fake.requests.find((x) => x.path === "/bots/google_meet/abc-defg-hij/chat");
+    // The join notice was posted when the meeting went live; this line is the latest chat send.
+    const req = fake.requests.findLast((x) => x.path === "/bots/google_meet/abc-defg-hij/chat");
     expect(req?.body).toEqual({ text: "recording notice" });
     fake.broadcast({
       type: "chat_message",

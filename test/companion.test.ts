@@ -777,6 +777,9 @@ describe("companion platform end to end", () => {
       QUORUM_COMPANION_MAX_CHUNK_BYTES: "65536",
       QUORUM_CHAT_CONFIRM_TIMEOUT_MS: "300",
       QUORUM_CHAT_CONFIRM_POLL_MS: "20",
+      // These tests count the outbox's lines and seqs from the first; the join notice
+      // (test/join-notice.test.ts) would occupy line 1 of every live meeting.
+      QUORUM_JOIN_NOTICE: "off",
     });
   });
   afterEach(async () => {

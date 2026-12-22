@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_JOIN_NOTICE,
   DEFAULT_TRANSCRIBE_HOTWORDS,
   DEFAULTS,
   loadConfig,
@@ -176,6 +177,23 @@ describe("loadConfig", () => {
       tokenFile: "/t",
     });
     expect(loadConfig({ QUORUM_VEXA_VOICE: "off" }).vexaVoiceDefault).toBe(false);
+  });
+
+  it("defaults the join notice on, reads a custom text and turns it off", () => {
+    expect(loadConfig({}).joinNotice).toBe(DEFAULT_JOIN_NOTICE);
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: "off" }).joinNotice).toBeUndefined();
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: " OFF " }).joinNotice).toBeUndefined();
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: "" }).joinNotice).toBe(DEFAULT_JOIN_NOTICE);
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: " Custom notice " }).joinNotice).toBe("Custom notice");
+  });
+
+  it("rejects a join notice longer than the chat line limit", () => {
+    expect(() => loadConfig({ QUORUM_JOIN_NOTICE: "x".repeat(2001) })).toThrow(
+      /QUORUM_JOIN_NOTICE is 2001 characters/,
+    );
+    expect(() =>
+      loadConfig({ QUORUM_CHAT_MAX_CHARS: "10", QUORUM_JOIN_NOTICE: "x".repeat(11) }),
+    ).toThrow(/QUORUM_JOIN_NOTICE is 11 characters/);
   });
 
   it.each([

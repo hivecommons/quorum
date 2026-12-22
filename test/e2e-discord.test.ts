@@ -73,6 +73,9 @@ async function boot(
       QUORUM_TRANSCRIBE_LANGUAGE: "en",
       QUORUM_DISCORD_MIN_SEGMENT_MS: "100",
       QUORUM_DISCORD_MAX_SEGMENT_S: "2",
+      // These tests count the channel's messages and message ids from the first line; the join
+      // notice (test/join-notice.test.ts) would shift them.
+      QUORUM_JOIN_NOTICE: "off",
       ...env,
     },
     discordAdapters(async () => rt),

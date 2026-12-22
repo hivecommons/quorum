@@ -23,6 +23,17 @@ export const DEFAULT_TRANSCRIBE_HOTWORDS =
   "homebrew-hive, hotshot, pluk, promptargs, rationguard, quorum, vexa, quorum-companion, " +
   "Kubernetes, KubeCon, CNCF, Spektacular, Spek, Plaud, RFC, inbox, spoke, hub";
 
+/**
+ * The join notice (QUORUM_JOIN_NOTICE): posted to the meeting chat once, when a meeting first
+ * goes live, so participants are told a bot is recording and transcribing even when no consumer
+ * (hive posts its own consent notice) does it. `off` suppresses it; docs/data-handling.md is the
+ * full data-handling story the notice points at.
+ */
+export const DEFAULT_JOIN_NOTICE =
+  "This meeting is joined by an AI agent. It records and transcribes the meeting, and may post " +
+  "or speak replies. The transcript is kept by this quorum's operator; ask the meeting host or " +
+  "the operator to have it erased.";
+
 export const DEFAULTS = {
   listen: "127.0.0.1:8765",
   chatMaxChars: 2000,
@@ -187,6 +198,12 @@ export interface Config {
   companionTextSegments: boolean;
   /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
   scheduleMaxPending: number;
+  /**
+   * The join notice text, posted to the meeting chat when a meeting first goes live
+   * (QUORUM_JOIN_NOTICE; `off` suppresses it, and a consumer that posts its own consent notice —
+   * hive — sets it off). Undefined means suppressed.
+   */
+  joinNotice: string | undefined;
   logLevel: string | undefined;
 }
 
@@ -287,8 +304,30 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/**
+ * The join notice: unset gives the default text, `off` suppresses it (a consumer that posts its
+ * own consent notice — hive — sets it off), any other text is used verbatim. The notice is a chat
+ * line, so it may not be longer than QUORUM_CHAT_MAX_CHARS.
+ */
+function joinNotice(env: Env, chatMaxChars: number): string | undefined {
+  const raw = optional(env, "QUORUM_JOIN_NOTICE");
+  if (raw === undefined) {
+    return DEFAULT_JOIN_NOTICE;
+  }
+  if (raw.toLowerCase() === "off") {
+    return undefined;
+  }
+  if (raw.length > chatMaxChars) {
+    throw new Error(
+      `QUORUM_JOIN_NOTICE is ${raw.length} characters; the limit is ${chatMaxChars} (QUORUM_CHAT_MAX_CHARS)`,
+    );
+  }
+  return raw;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const { host, port } = parseListen(optional(env, "QUORUM_LISTEN") ?? DEFAULTS.listen);
+  const chatMaxChars = positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars);
   return {
     host,
     port,
@@ -321,7 +360,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SAY_PREWARM_MAX_LINES",
       DEFAULTS.sayPrewarmMaxLines,
     ),
-    chatMaxChars: positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars),
+    chatMaxChars,
     chatConfirmTimeoutMs: positiveInt(
       env,
       "QUORUM_CHAT_CONFIRM_TIMEOUT_MS",
@@ -458,6 +497,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SCHEDULE_MAX_PENDING",
       DEFAULTS.scheduleMaxPending,
     ),
+    joinNotice: joinNotice(env, chatMaxChars),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }
