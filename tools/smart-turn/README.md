@@ -10,9 +10,15 @@ It runs in Python next to the shared transcription service, where `onnxruntime` 
 in the single-file quorum bundle, and ONNX Runtime packaging in the companion app. C2 (the
 companion port) remains the follow-up.
 
-**Status: opt-in tooling, not wired into quorum.** On the only fixture available here (synthetic
-TTS) the detector fails the RFC's "without more false cut-ins" bar. The quorum turn route and
-barge-in are deliberately held until the consented real fixture is measured. See "Scorecard".
+**Status: opt-in tooling, not wired into quorum — decided, not pending (#204).** On the only
+fixture available here (synthetic TTS) the detector fails the RFC's "without more false cut-ins"
+bar, so on the evidence gathered the sidecar stays unwired and barge-in stays off by default.
+This is a decision, not a hold: the one input that could change it — the RFC Q4 consented
+real-audio fixture — is people-only work (two to three consenting speakers on real hardware,
+[fixture/README.md](fixture/README.md)), which an agent cannot record. A person who wants the
+real-fixture answer runs that session, scores it with `score.py`, and the decision is retaken on
+that data. The Parakeet switch is not part of this decision; it is tracked in
+[#205](https://github.com/hivecommons/quorum/issues/205). See "Scorecard".
 
 ## Wire format
 
