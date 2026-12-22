@@ -83,6 +83,10 @@ token="$(openssl rand -hex 16)"
 docker run --rm --network host -e SMART_TURN_TOKEN="$token" smart-turn-sidecar
 ```
 
+CI builds this image and polls the running container's `/healthz` (#253), so a broken
+Dockerfile, a dependency bump that fails in the slim base, or a bad model URL or checksum
+in `fetch-model.sh` fails the build before it reaches a deploy-time `docker build`.
+
 ## Scorecard (synthetic fixture, 2026-12-04)
 
 Fixture: the Spike A synthetic fixture, five TTS phrases from macOS `say` over generated noise
