@@ -4,7 +4,7 @@ Quorum lets AI agents take part in live meetings. It joins Microsoft Teams, Goog
 
 Quorum is part of [Hive Commons](https://github.com/hivecommons). Its first consumer is [Hive](https://github.com/hivecommons/hive), where Spektacular asks clarifying questions during the meeting and hive agents research topics in the background, posting results back while the conversation continues.
 
-The interface hive, quorum and spektacular build against is [docs/contract.md](docs/contract.md) (`quorum.contract/v1`). Forward work and roadmap decisions are recorded in [docs/roadmap.md](docs/roadmap.md).
+The interface hive, quorum and spektacular build against is [docs/contract.md](docs/contract.md) (`quorum.contract/v1`). Forward work is tracked in [`roadmap`-labelled issues](https://github.com/hivecommons/quorum/issues?q=is%3Aissue+label%3Aroadmap); the RFC-tail decisions are recorded in [docs/roadmap.md](docs/roadmap.md).
 
 ## How hive runs it
 
