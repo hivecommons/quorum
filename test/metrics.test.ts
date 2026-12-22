@@ -85,6 +85,17 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_http_unauthorized_total{");
   });
 
+  it("counts say delivery failures by reason", () => {
+    const m = new Metrics();
+    m.sayDeliveryFailed("synthesize_skip");
+    m.sayDeliveryFailed("synthesize_skip");
+    m.sayDeliveryFailed("playback_error");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
+    expect(text).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 2');
+    expect(text).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -92,6 +103,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_adapter_connected{");
     expect(text).toContain("# TYPE quorum_transcript_segments_dropped_total counter");
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
+    expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
+    expect(text).not.toContain("quorum_say_delivery_failures_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

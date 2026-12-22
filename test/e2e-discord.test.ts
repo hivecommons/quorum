@@ -1025,6 +1025,42 @@ describe("Discord speech", () => {
     player().finish();
   });
 
+  it("counts a streaming say whose first sentence fails as a delivery failure", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 503, body: "kokoro is down" });
+    // Streaming: the caller is told ok before the first sentence is even synthesized, so the
+    // failure never reaches it — the counter is the only trace of the line that was not spoken.
+    expect(await H().call("say", { meeting_id: id, text: S1, confirm: false })).toEqual({
+      ok: true,
+      queued: true,
+    });
+    await until(() => tts.requests.length === 1);
+    await new Promise((r) => setTimeout(r, 50));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 1');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
+  });
+
+  it("counts playback failures that cut a line short after say answered ok", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 200, body: clip(1) });
+    // The player refusing the resource drops the line after the say call already answered ok.
+    player().playError = new Error("the player refused the resource");
+    expect(await H().call("say", { meeting_id: id, text: S1 })).toMatchObject({ ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    // An error the player emits on its own drops the rest of the line the same way.
+    player().emit("error", new Error("the opus stream broke"));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 2');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
+  });
+
   it("barge-in stops the line playing, drops queued lines unsynthesized, and speaks again after", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord();
@@ -1159,6 +1195,12 @@ describe("Discord speech", () => {
     player().finish();
     await new Promise((r) => setTimeout(r, 30));
     expect(player().played).toHaveLength(2);
+    // The skipped sentence is counted even though the say call itself answered ok.
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 1');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
   });
 
   it("prewarms fixed lines so a later say needs no synthesis, and validates say.prewarm", async () => {

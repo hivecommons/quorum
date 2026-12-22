@@ -7,6 +7,8 @@
 
 export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
+/** Why spoken audio never reached the channel, even though the `say` call may have answered ok. */
+export type SayDeliveryReason = "synthesize_skip" | "playback_error";
 export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
@@ -141,6 +143,10 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly sayDeliveryFailures = new CounterFamily(
+    "quorum_say_delivery_failures_total",
+    "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -168,6 +174,11 @@ export class Metrics {
   /** A request whose bearer token did not match; counted before any route runs (no route label). */
   httpUnauthorized(): void {
     this.unauthorizedRequests.inc({});
+  }
+
+  /** Speech quorum meant to play but did not deliver: a sentence skipped, or playback that failed. */
+  sayDeliveryFailed(reason: SayDeliveryReason): void {
+    this.sayDeliveryFailures.inc({ reason });
   }
 
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
@@ -201,6 +212,7 @@ export class Metrics {
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.sayDeliveryFailures.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

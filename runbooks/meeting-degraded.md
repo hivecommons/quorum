@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|say_delivery_failures_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -44,6 +44,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
+| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 
@@ -63,6 +64,7 @@ quorum_adapter_connected{adapter!="companion"} == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
+sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
@@ -178,6 +180,14 @@ Logs: `discord: a sentence could not be synthesized; skipped`,
 2. A `say` that fails is not spoken, so hive's spoken-else-chat fallback posts
    the line in the meeting chat instead; tell the people in the meeting the bot
    will type rather than speak until TTS is back.
+3. `quorum_say_delivery_failures_total` rising while
+   `quorum_upstream_requests_total{service="tts"}` stays healthy is a delivery
+   problem, not a TTS outage: `synthesize_skip` counts a sentence skipped
+   because its synthesis failed (a `say` in streaming mode answers `ok` even
+   then), and `playback_error` counts a clip the audio player could not play,
+   which drops the rest of its line. The bot's lines are cut short while the
+   TTS service answers fine, so look at the player and the voice connection
+   (see [Discord](#discord)), not at the TTS deployment.
 
 ## Discord
 

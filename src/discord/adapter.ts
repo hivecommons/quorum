@@ -449,9 +449,12 @@ export class DiscordAdapter implements PlatformAdapter {
     };
     if (this.opts.tts) {
       const player = voice.createAudioPlayer();
-      player.on("error", (err: Error) =>
-        this.opts.log.warn("discord: speech playback failed", { error: err.message }),
-      );
+      player.on("error", (err: Error) => {
+        // Log-only by design: the player emits this off the tool-call path, so the metric is the
+        // only signal that a line was cut short (the say call already answered ok).
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
+        this.opts.log.warn("discord: speech playback failed", { error: err.message });
+      });
       live.player = player;
     }
     this.live.set(meeting.id, live);
@@ -1032,7 +1035,11 @@ export class DiscordAdapter implements PlatformAdapter {
           if (i === 0) {
             // Set here, ahead of the next sentence's turn, so nothing more of the line is asked for.
             failed = true;
+            // A streaming say (confirm: false) never hears this failure back: count it here so a
+            // line dropped before its first sentence is not indistinguishable from one spoken.
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
           } else if (!failed) {
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
             this.opts.log.warn("discord: a sentence could not be synthesized; skipped", {
               error: String(err),
             });
@@ -1223,6 +1230,7 @@ export class DiscordAdapter implements PlatformAdapter {
       try {
         player.play(runtime.voice.createOpusResource(stream));
       } catch (err) {
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
         this.opts.log.warn("discord: speech playback failed", { error: String(err) });
         done();
       }
