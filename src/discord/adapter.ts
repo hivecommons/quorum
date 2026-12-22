@@ -885,7 +885,10 @@ export class DiscordAdapter implements PlatformAdapter {
         hints: nameHints(meeting.displayName),
       });
     } catch (err) {
-      this.opts.log.warn("discord: transcription failed; segment dropped", { error: String(err) });
+      this.opts.log.warn("discord: transcription failed; segment dropped", {
+        meeting_id: meeting.id,
+        error: String(err),
+      });
       this.opts.metrics?.segmentDropped("discord");
       return;
     }

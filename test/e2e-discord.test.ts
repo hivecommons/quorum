@@ -358,7 +358,12 @@ describe("Discord voice", () => {
   });
 
   it("cuts long speech at QUORUM_DISCORD_MAX_SEGMENT_S, drops short blips, bad packets and failed transcriptions", async () => {
-    await boot({ QUORUM_TRANSCRIBE_MAX_ATTEMPTS: "1" });
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields }),
+    };
+    await boot({ QUORUM_TRANSCRIBE_MAX_ATTEMPTS: "1" }, log);
     const id = await joinDiscord();
     const conn = rt.connections[0];
     conn?.speaking.emit("start", "500002");
@@ -392,6 +397,10 @@ describe("Discord voice", () => {
       await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
     ).text();
     expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="discord"} 1');
+    // The drop is attributed to the meeting it happened in.
+    expect(
+      warns.find((w) => w.msg === "discord: transcription failed; segment dropped")?.fields,
+    ).toMatchObject({ meeting_id: id });
   });
 
   it("prompts Whisper with the bot's name and retries a busy service before keeping the segment", async () => {

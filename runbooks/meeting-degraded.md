@@ -24,7 +24,10 @@ curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
 when quorum restarts, so compare two reads a minute apart rather than one
 absolute value. Logs are JSON lines on stderr; every failed tool call logs
-`tool call failed` with `tool` and `error_code`.
+`tool call failed` with `tool` and `error_code`, and with `meeting_id` when the
+call names a meeting, so failures can be attributed to one meeting with
+several live. A `meeting.join` that fails carries no id in its tool result;
+its own `meeting.join failed` line logs the id quorum minted for it.
 
 | Signal                                                                            | What people see                                                          | Go to                           |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
@@ -61,8 +64,10 @@ is speech that is actually lost.
 
 ## Vexa
 
-Logs: `vexa ws closed`, `vexa ws error`, `vexa ws: no pong, reconnecting`,
-`vexa ws: no API key, retrying`, `vexa: resync failed`.
+Logs: `vexa ws closed`, `vexa ws error`, `vexa ws error frame`, `vexa ws: no
+pong, reconnecting`, `vexa ws: no API key, retrying`, `vexa: resync failed`.
+The error frames come from the gateway itself and carry the `meeting_id` and
+Vexa `native_id` they could be routed to.
 
 1. Quorum reconnects the websocket on its own with jittered backoff up to
    `QUORUM_VEXA_WS_BACKOFF_MAX_MS` (30 s). A gauge that is 0 for longer than
@@ -93,7 +98,7 @@ Logs: `vexa ws closed`, `vexa ws error`, `vexa ws: no pong, reconnecting`,
 ## Transcription
 
 Logs: `discord: transcription failed; segment dropped`,
-`companion: transcription failed; segment dropped`.
+`companion: transcription failed; segment dropped`. Both carry `meeting_id`.
 
 Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
 or no answer before it is dropped and counted in
@@ -173,7 +178,8 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
 
 ## Tool errors
 
-Group the `tool call failed` lines by `error_code`. `blocked`, `lobby_timeout`,
+Group the `tool call failed` lines by `error_code`, then by their `meeting_id`
+to see which meeting each failure is about. `blocked`, `lobby_timeout`,
 `not_live`, `invalid_argument` and `not_found` are answers about one meeting or
 one request, not a service problem. `rate_limited` and `upstream_error` across
 many meetings point back to the sections above. If the errors started with a

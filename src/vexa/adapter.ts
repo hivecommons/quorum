@@ -658,7 +658,11 @@ export class VexaAdapter implements PlatformAdapter {
         completion = found?.completion_reason;
         stage = found?.failure_stage;
       } catch (err) {
-        this.opts.log.warn("vexa: could not read the end reason", { error: String(err) });
+        this.opts.log.warn("vexa: could not read the end reason", {
+          meeting_id: meeting.id,
+          native_id: meeting.nativeId,
+          error: String(err),
+        });
       }
     }
     const mapped = mapVexaStatus(status, completion, stage);
@@ -719,9 +723,23 @@ export class VexaAdapter implements PlatformAdapter {
         }
         return;
       }
-      case "error":
-        this.opts.log.warn("vexa ws error frame", { error: str(frame.error) });
+      case "error": {
+        const error = str(frame.error);
+        // The frame names a meeting when it can be routed to one, so the failure is attributable.
+        const meetings = this.route(frame);
+        if (meetings.length === 0) {
+          this.opts.log.warn("vexa ws error frame", { error });
+          return;
+        }
+        for (const m of meetings) {
+          this.opts.log.warn("vexa ws error frame", {
+            meeting_id: m.id,
+            native_id: m.nativeId,
+            error,
+          });
+        }
         return;
+      }
       default:
         return;
     }
