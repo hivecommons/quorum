@@ -53,7 +53,7 @@ NoNewPrivileges=yes
 WantedBy=multi-user.target
 ```
 
-`systemctl enable --now quorum`, then check `curl -s http://127.0.0.1:8765/healthz` answers `{"ok":true,...}`.
+`systemctl enable --now quorum`, then check `curl -s http://127.0.0.1:8765/healthz` answers `{"ok":true,...}`. To check the adapters are connected too (no token needed), `curl -s http://127.0.0.1:8765/readyz` answers `200 {"ready":true,"disconnected":[]}` or `503` naming the adapters that are down.
 
 5. **Point any MCP client at it.** The endpoint is streamable HTTP, stateless, JSON responses: `POST http://<host>:8765/mcp` with `Authorization: Bearer <token>` and `Accept: application/json, text/event-stream`. The curl example under [Local development](#local-development) shows the exact request shape; any MCP client that takes a streamable-HTTP URL and a bearer header works the same way. Follow the meeting on `GET /events?meeting_id=<id>` (Server-Sent Events, same bearer), reconnecting with `after_seq=<last seq>` to replay what was missed, exactly as hive does. `test/standalone-consumer.test.ts` drives this path end to end as a second consumer.
 

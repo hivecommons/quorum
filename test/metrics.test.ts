@@ -105,6 +105,29 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_adapter_connected{adapter="companion"} 0');
   });
 
+  it("reports adapter connectivity for /readyz, reading probes at call time", () => {
+    const m = new Metrics();
+    let vexaUp = false;
+    m.adapter("vexa", () => vexaUp);
+    m.adapter("companion", () => {
+      throw new Error("boom");
+    });
+    expect(m.adapterStatus()).toEqual([
+      { name: "vexa", connected: false },
+      { name: "companion", connected: false },
+    ]);
+    vexaUp = true;
+    expect(m.adapterStatus()).toEqual([
+      { name: "vexa", connected: true },
+      { name: "companion", connected: false },
+    ]);
+  });
+
+  it("reports no adapters, and so an empty readiness verdict, before any registration", () => {
+    const m = new Metrics();
+    expect(m.adapterStatus()).toEqual([]);
+  });
+
   it("times an upstream call as ok or error, and rethrows", async () => {
     const m = new Metrics();
     await expect(timedUpstream(m, "tts", async () => 5)).resolves.toBe(5);

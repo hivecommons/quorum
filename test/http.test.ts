@@ -62,6 +62,31 @@ describe("HTTP surface", () => {
     expect(JSON.parse(r.text)).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
   });
 
+  it("serves /readyz without auth, 503 naming the disconnected adapters", async () => {
+    // The default harness registers only the companion, which is disconnected without
+    // QUORUM_TRANSCRIBE_URL or QUORUM_COMPANION_TEXT_SEGMENTS.
+    const r = await rawRequest("GET", "/readyz", undefined, false);
+    expect(r.status).toBe(503);
+    expect(JSON.parse(r.text)).toEqual({ ready: false, disconnected: ["companion"] });
+  });
+
+  it("answers /readyz 200 once every registered adapter reports connected", async () => {
+    // Text-segment mode: the companion transcribes locally, so it needs no transcription
+    // service; vexa and discord are not registered at all.
+    const h2 = await startHarness({ QUORUM_COMPANION_TEXT_SEGMENTS: "1" });
+    try {
+      const r = await fetch(h2.q.url + "/readyz");
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ ready: true, disconnected: [] });
+      // /healthz stays pure liveness either way.
+      const liveness = await fetch(h2.q.url + "/healthz");
+      expect(liveness.status).toBe(200);
+      expect(await liveness.json()).toMatchObject({ ok: true });
+    } finally {
+      await h2.close();
+    }
+  });
+
   it("refuses requests without the bearer token", async () => {
     for (const path of ["/mcp", "/events", "/other"]) {
       const r = await rawRequest("GET", path, undefined, false);

@@ -170,9 +170,26 @@ export class Metrics {
     this.unauthorizedRequests.inc({});
   }
 
-  /** Registers an adapter's connectivity, read on every scrape. */
+  /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
+  }
+
+  /**
+   * Every registered adapter's connectivity, probed the same way as the `quorum_adapter_connected`
+   * series: read at call time, and an adapter whose probe throws counts as disconnected. Names come
+   * from the fixed `AdapterName` set, never from caller input.
+   */
+  adapterStatus(): { name: AdapterName; connected: boolean }[] {
+    return [...this.adapters].map(([name, connected]) => {
+      let up: boolean;
+      try {
+        up = connected();
+      } catch {
+        up = false;
+      }
+      return { name, connected: up };
+    });
   }
 
   render(): string {
@@ -187,13 +204,7 @@ export class Metrics {
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
-    for (const [adapter, connected] of this.adapters) {
-      let up: boolean;
-      try {
-        up = connected();
-      } catch {
-        up = false;
-      }
+    for (const { name: adapter, connected: up } of this.adapterStatus()) {
       lines.push(`quorum_adapter_connected${renderLabels({ adapter })} ${up ? 1 : 0}`);
     }
     return lines.join("\n") + "\n";

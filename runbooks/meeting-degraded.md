@@ -3,7 +3,13 @@
 `GET /healthz` only proves the quorum process is listening. It does not check
 Vexa, Discord, the transcription service or the TTS service, so every failure
 below leaves it answering `{"ok":true,...}` while people in a meeting lose the
-transcript, the chat or the bot's voice. `GET /metrics` is where these show up.
+transcript, the chat or the bot's voice. `GET /readyz` is the unauthenticated
+first check: it reads the same adapter connectivity probes as
+`quorum_adapter_connected` and answers `200 {"ready":true,"disconnected":[]}`
+while every configured adapter reports connected, or
+`503 {"ready":false,"disconnected":["<adapter>",...]}` naming the ones that do
+not — the named adapter picks the section below. Which upstream within that
+adapter is failing, and everything else, still shows up on `GET /metrics`.
 
 ## Who is affected
 
