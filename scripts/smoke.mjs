@@ -1,8 +1,9 @@
 // Smoke-tests the release bundle from a directory with no node_modules:
 //   node scripts/smoke.mjs dist/quorum.mjs [--with-davey]
-// Checks `version`, then `serve`: /healthz, bearer auth, MCP initialize and tools/list, and
-// whether the Discord runtime loads (it needs @snazzah/davey next to the bundle). Also checks that
-// RNNoise, the Discord receive default, is inlined with its WASM and license notice.
+// Checks `version`, then `serve`: /healthz, bearer auth, MCP initialize, tools/list and one
+// tools/call, and whether the Discord runtime loads (it needs @snazzah/davey next to the bundle).
+// Also checks that RNNoise, the Discord receive default, is inlined with its WASM and license
+// notice.
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -116,6 +117,28 @@ try {
   const names = list?.result?.tools?.map((t) => t.name) ?? [];
   if (names.length !== EXPECTED_TOOLS) fail(`tools/list: ${JSON.stringify(names)}`);
   console.log(`smoke: MCP ok, tools ${names.join(", ")}`);
+  // One real tool call through the built bundle: meeting.status on an id that cannot exist needs
+  // no Discord or Vexa upstream and must answer the contract's not_found error envelope
+  // ({ok:false, error:{code:"not_found"}}) — the shape test/helpers/harness.ts asserts in-process.
+  const call = await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "meeting.status", arguments: { meeting_id: "m_smoke00000" } },
+    }),
+  }).then((r) => r.json());
+  const envelope = call?.result?.structuredContent;
+  if (
+    call?.error ||
+    call?.result?.isError !== true ||
+    envelope?.ok !== false ||
+    envelope?.error?.code !== "not_found"
+  )
+    fail(`tools/call meeting.status: ${JSON.stringify(call)}`);
+  console.log(`smoke: tools/call ok, ${envelope.error.code} for an unknown meeting id`);
   const expected = withDavey ? "discord login failed" : "discord disabled";
   await waitFor(() => logs.includes(expected), 30_000, `log line "${expected}"`);
   console.log(
