@@ -65,7 +65,9 @@ test("highPass removes DC and keeps its input length", () => {
 test("lowPass attenuates near-Nyquist content and passes low frequencies", () => {
   const alt = Float32Array.from({ length: 2000 }, (_, i) => (i % 2) * 2 - 1);
   assert.ok(rms(lowPass(alt, 16000, 3400)) < 0.05);
-  const sine = Float32Array.from({ length: 2000 }, (_, i) => Math.sin((2 * Math.PI * 100 * i) / 16000));
+  const sine = Float32Array.from({ length: 2000 }, (_, i) =>
+    Math.sin((2 * Math.PI * 100 * i) / 16000),
+  );
   const out = rms(lowPass(sine, 16000, 3400));
   assert.ok(Math.abs(out - rms(sine)) / rms(sine) < 0.01);
 });
@@ -83,13 +85,7 @@ test("echo adds delayed attenuated copies and leaves the pre-delay start intact"
 test("pad prepends and appends silence of the requested length", () => {
   const p = pad(Float32Array.from([1, 2, 3]), 1000, 100, 50);
   assert.equal(p.length, 153);
-  assert.deepEqual(Array.from(p), [
-    ...Array(100).fill(0),
-    1,
-    2,
-    3,
-    ...Array(50).fill(0),
-  ]);
+  assert.deepEqual(Array.from(p), [...Array(100).fill(0), 1, 2, 3, ...Array(50).fill(0)]);
 });
 
 test("limit clamps the peak to 0.98 and leaves quieter signals alone", () => {

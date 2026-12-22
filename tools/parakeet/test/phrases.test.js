@@ -17,10 +17,7 @@ test("every phrase has non-empty text, a hotwords array and a boolean addressed"
 test("every hotword occurs in its line, per the scoring matcher", () => {
   for (const p of PHRASES) {
     for (const h of p.hotwords) {
-      assert.ok(
-        containsHotword(p.text, h),
-        `"${h}" not found in "${p.text}"`,
-      );
+      assert.ok(containsHotword(p.text, h), `"${h}" not found in "${p.text}"`);
     }
   }
 });
