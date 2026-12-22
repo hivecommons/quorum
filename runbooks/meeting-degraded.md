@@ -47,19 +47,19 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 
-The `vexa` and `discord` series exist only when that adapter is configured; a
-missing series is a configuration question, not an outage. The companion series
-is always exported: `quorum_adapter_connected{adapter="companion"}` is 1 when
-`QUORUM_TRANSCRIBE_URL` is set or `QUORUM_COMPANION_TEXT_SEGMENTS` is on, and 0
-when neither is, so on a deployment without the companion it reads 0
-permanently. It never reflects the transcription service's health; for the
+Every adapter series — `vexa`, `discord` and `companion` alike — exists only
+when that adapter is configured; a missing series is a configuration question,
+not an outage. `quorum_adapter_connected{adapter="companion"}` exists when
+`QUORUM_TRANSCRIBE_URL` is set or `QUORUM_COMPANION_TEXT_SEGMENTS` is on, and
+is then 1; a deployment without the companion exports no companion series at
+all. The series never reflects the transcription service's health; for the
 companion use the `transcribe` and `tts` counters instead, or, in text-segment
 mode, the step in [Transcription](#transcription).
 
 If a scraper is added later, these expressions are the user-impact alerts:
 
 ```promql
-quorum_adapter_connected{adapter!="companion"} == 0
+quorum_adapter_connected == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0

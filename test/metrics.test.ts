@@ -280,9 +280,11 @@ describe("GET /metrics", () => {
   });
 
   it("reports adapter connectivity", async () => {
-    // No QUORUM_TRANSCRIBE_URL: a companion join would answer platform_unavailable.
+    // No QUORUM_TRANSCRIBE_URL and no QUORUM_COMPANION_TEXT_SEGMENTS: the companion is
+    // not configured, so like vexa and discord its series is missing — a configuration
+    // question, not a permanent 0 an operator would read as down.
     const text = await (await scrape(`Bearer ${TOKEN}`)).text();
-    expect(text).toContain('quorum_adapter_connected{adapter="companion"} 0');
+    expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain('adapter="vexa"');
     expect(text).not.toContain('adapter="discord"');
   });
@@ -300,6 +302,19 @@ describe("GET /metrics with upstreams configured", () => {
       ).text();
       expect(text).toContain('quorum_adapter_connected{adapter="companion"} 1');
       expect(text).toContain('quorum_adapter_connected{adapter="vexa"} 1');
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("reports companion up in text-segment mode, which needs no transcription service", async () => {
+    const h = await startHarness({ QUORUM_COMPANION_TEXT_SEGMENTS: "1" });
+    try {
+      const text = await (
+        await fetch(h.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
+      expect(text).toContain('quorum_adapter_connected{adapter="companion"} 1');
+      expect(text).not.toContain('adapter="vexa"');
     } finally {
       await h.close();
     }
