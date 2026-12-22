@@ -161,9 +161,9 @@ node bench-http.js --url https://stt-gw.hivecommons.dev --condition all
 `--token` (default: `$TRANSCRIPTION_SERVICE_TOKEN`, the `vexa-admin` secret's value the
 consuming hives hold in their keystore) supplies the `X-API-Key` the endpoint checks.
 `--condition all` prints one row per condition plus an `all` row — WER, hotword recall, "Betty"
-on addressed lines, and the round trip — the same columns the scorecard below reports, so the
+on addressed lines, and the round trip — the same columns the scorecard above reports, so the
 rows paste next to the Parakeet and `base.en` tables. WER and the recall columns are comparable
-across machines; the round-trip columns are not (the scorecard's machine is described below).
+across machines; the round-trip columns are not (the scorecard's machine is described above).
 If the deployed tier still loses on the accuracy columns, the next steps are the verdict's 2 and
 3: Parakeet as a model choice in the shared transcription service (hivecommons/vexa), then
 hotword biasing. The decision is tracked in
