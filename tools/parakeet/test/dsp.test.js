@@ -82,9 +82,10 @@ test("highPass removes a DC offset and lowPass smooths a fast square wave", () =
 
 test("echo adds a delayed, attenuated copy at the rounded sample offset", () => {
   const rate = 1000; // 1 sample per ms, so a 10 ms tap lands exactly 10 samples later
-  const impulse = Float32Array.from([1]);
+  const impulse = new Float32Array(11); // echo keeps the input length, so leave room for the tap
+  impulse[0] = 1;
   const out = echo(impulse, rate, [[10, 0.5]]);
-  assert.equal(out.length, 1 + 10);
+  assert.equal(out.length, 11);
   assert.equal(out[0], 1);
   assert.equal(out[10], 0.5);
   assert.equal(out[5], 0);
@@ -101,7 +102,7 @@ test("pad prepends and appends the requested silence", () => {
 
 test("limit caps the peak and leaves quiet signals untouched", () => {
   const quiet = Float32Array.from([0.1, -0.2]);
-  assert.deepEqual([...limit(quiet)], [0.1, -0.2]);
+  assert.deepEqual([...limit(quiet)], [...quiet]); // untouched: bit-identical float32 values
   const loud = Float32Array.from([2.0, -1.0]);
   const capped = limit(loud);
   // float32 rounding, so compare with a tolerance well above 2^-24
