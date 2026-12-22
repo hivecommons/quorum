@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bearerMatches } from "../src/http.js";
+import { createLogger } from "../src/log.js";
 import { Meeting } from "../src/meeting.js";
 import { TOKEN, openSse, startHarness, type Harness } from "./helpers/harness.js";
 
@@ -15,9 +16,10 @@ function rawRequest(
   path: string,
   body?: string,
   auth = true,
+  hh: Harness = h,
 ): Promise<{ status: number; text: string; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const u = new URL(h.q.url + path);
+    const u = new URL(hh.q.url + path);
     const req = request(
       {
         host: u.hostname,
@@ -68,6 +70,24 @@ describe("HTTP surface", () => {
     }
     const bad = await openSse(`${h.q.url}/events`, "nope");
     expect(bad.status).toBe(401);
+  });
+
+  it("logs one warn a minute at most for refused bearers, and never the token", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      for (const path of ["/mcp", "/events", "/other"]) {
+        expect((await rawRequest("GET", path, undefined, false, h2)).status).toBe(401);
+      }
+      // Three refusals inside one minute: one warn line, on the first of them.
+      const warns = lines.filter((l) => l.msg === "unauthorized request");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", method: "GET", path: "/mcp" });
+      expect(JSON.stringify(warns[0])).not.toContain(TOKEN);
+    } finally {
+      await h2.close();
+    }
   });
 
   it("answers 404, 405, 413 and parse errors", async () => {

@@ -73,6 +73,18 @@ describe("Metrics", () => {
     expect(text).not.toContain('status="418"');
   });
 
+  it("counts unauthorized requests in one label-free series", () => {
+    const m = new Metrics();
+    m.httpUnauthorized();
+    m.httpUnauthorized();
+    m.httpUnauthorized();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_http_unauthorized_total counter");
+    expect(text).toContain("quorum_http_unauthorized_total 3");
+    // No route label: a client failing auth on every path is one number, not one per path.
+    expect(text).not.toContain("quorum_http_unauthorized_total{");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -195,6 +207,14 @@ describe("GET /metrics", () => {
     expect(missing.status).toBe(401);
     expect(missing.headers.get("www-authenticate")).toBe("Bearer");
     expect((await scrape("Bearer wrong")).status).toBe(401);
+  });
+
+  it("counts every refused bearer in quorum_http_unauthorized_total", async () => {
+    expect((await scrape(undefined)).status).toBe(401);
+    expect((await scrape("Bearer wrong")).status).toBe(401);
+    expect((await scrape(`Bearer ${TOKEN}`)).status).toBe(200);
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(text).toContain("quorum_http_unauthorized_total 2");
   });
 
   it("answers GET only", async () => {

@@ -35,6 +35,8 @@ const HTTP_CONFLICT = 409;
 const HTTP_TOO_LARGE = 413;
 const HTTP_INTERNAL = 500;
 const MS_PER_S = 1000;
+/** Least time between two `unauthorized request` warn lines. */
+const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
@@ -246,6 +248,21 @@ export function createHttpServer(opts: HttpOptions): Server {
     });
   }
 
+  /**
+   * One warn line a minute at most while the bearer check refuses requests: a client with the
+   * wrong token retries every request, so one line is enough to see it in stderr. The presented
+   * token is never logged (and `addSecret` would redact it); only the method and path are.
+   */
+  let lastUnauthorizedWarnMs = 0;
+  function warnUnauthorized(req: IncomingMessage, url: URL): void {
+    const now = Date.now();
+    if (now - lastUnauthorizedWarnMs < UNAUTHORIZED_WARN_INTERVAL_MS) {
+      return;
+    }
+    lastUnauthorizedWarnMs = now;
+    log.warn("unauthorized request", { method: req.method, path: url.pathname });
+  }
+
   function companionError(res: ServerResponse, err: unknown): void {
     if (err instanceof ChunkGapError) {
       sendJson(res, HTTP_CONFLICT, { error: err.message, expected_seq: err.expected });
@@ -416,6 +433,8 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     if (!bearerMatches(req.headers.authorization, token)) {
+      metrics?.httpUnauthorized();
+      warnUnauthorized(req, url);
       sendJson(res, HTTP_UNAUTHORIZED, { error: "unauthorized" }, { "WWW-Authenticate": "Bearer" });
       return;
     }

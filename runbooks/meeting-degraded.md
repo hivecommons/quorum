@@ -18,7 +18,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -28,6 +28,7 @@ absolute value. Logs are JSON lines on stderr; every failed tool call logs
 
 | Signal                                                                            | What people see                                                          | Go to                           |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
+| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
@@ -58,6 +59,27 @@ sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 The upstream error ratio counts every retry, so it can rise while each segment
 still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
 is speech that is actually lost.
+
+## Auth
+
+Logs: `unauthorized request` (at most one line a minute while it continues).
+
+Every route except `/healthz` needs the bearer token from the file named by
+`QUORUM_TOKEN_FILE`. A rising `quorum_http_unauthorized_total` means the token
+quorum holds no longer matches the one a client presents — rotated, revoked or
+miswritten — so quorum refuses that client on every route. An all-401 quorum
+otherwise looks idle: no tool calls, no companion rejections, no upstream
+requests, and every other signal in this runbook reads flat.
+
+1. A scrape or `curl` that itself answers 401 means the token the operator
+   reads from `$QUORUM_TOKEN_FILE` differs from the one quorum holds; the
+   stderr warn line is then the only signal. Compare the file's contents on
+   both sides: the one the quorum process was started with, and the one the
+   client (hive, a companion) presents.
+2. Hive generates this token once per boot and writes the file; a mismatch
+   that survives a quorum restart is a hive-side change, so fix it there.
+3. Quorum reads the file once, at start, so after fixing the file restart
+   quorum (hive supervises and restarts it).
 
 ## Vexa
 

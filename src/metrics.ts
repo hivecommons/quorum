@@ -137,6 +137,10 @@ export class Metrics {
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
   );
+  private readonly unauthorizedRequests = new CounterFamily(
+    "quorum_http_unauthorized_total",
+    "Requests answered 401 because the bearer token did not match.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -161,6 +165,11 @@ export class Metrics {
     this.companionRejections.inc({ route, status: COMPANION_STATUSES.has(code) ? code : "other" });
   }
 
+  /** A request whose bearer token did not match; counted before any route runs (no route label). */
+  httpUnauthorized(): void {
+    this.unauthorizedRequests.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -174,6 +183,7 @@ export class Metrics {
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
+      ...this.unauthorizedRequests.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
