@@ -15,6 +15,9 @@ export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
 
+/** Status codes /mcp refuses a request with before it becomes a tool call; other is `other`. */
+const MCP_STATUSES = new Set(["400", "405", "413"]);
+
 /** Seconds; spans a cached local call to a transcription request that runs into its timeout. */
 export const DURATION_BUCKETS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
@@ -141,6 +144,10 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly mcpRejections = new CounterFamily(
+    "quorum_mcp_requests_rejected_total",
+    "MCP requests rejected at the /mcp transport layer (wrong method, unparseable or oversized body), by status.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -168,6 +175,15 @@ export class Metrics {
   /** A request whose bearer token did not match; counted before any route runs (no route label). */
   httpUnauthorized(): void {
     this.unauthorizedRequests.inc({});
+  }
+
+  /**
+   * An /mcp request quorum refused before it could become a tool call (wrong method, unparseable
+   * or oversized body); `status` is the HTTP status it was answered with.
+   */
+  mcpRejected(status: number): void {
+    const code = String(status);
+    this.mcpRejections.inc({ status: MCP_STATUSES.has(code) ? code : "other" });
   }
 
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
@@ -201,6 +217,7 @@ export class Metrics {
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.mcpRejections.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
