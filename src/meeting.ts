@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
+import type { Logger } from "./log.js";
 import type { VexaPlatform } from "./urls.js";
 
 /** docs/contract.md section 1 shapes. */
@@ -62,6 +63,28 @@ export interface TranscriptEviction {
   buffer: "segments" | "replay";
   /** Seq of the entry the episode first dropped. */
   seq: number;
+}
+
+/**
+ * The onEvict callback every Meeting construction site shares (#259), so the documented log line
+ * fires no matter who created the meeting: the service for the meetings it creates, and the
+ * Discord adapter for `/hive join` requests, whose meeting the service deliberately reuses once
+ * approved. One info line per overflowing buffer per episode, naming the meeting and the seq the
+ * drop started from.
+ */
+export function transcriptEvictLogger(
+  log: Logger,
+  meetingId: () => string,
+  bufferSize: number,
+): (eviction: TranscriptEviction) => void {
+  return (eviction) => {
+    log.info("transcript buffer overflow: oldest history dropped", {
+      meeting_id: meetingId(),
+      buffer: eviction.buffer,
+      from_seq: eviction.seq,
+      buffer_size: bufferSize,
+    });
+  };
 }
 
 /** A segment as an adapter hands it over, before quorum numbers it. */

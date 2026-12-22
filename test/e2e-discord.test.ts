@@ -1532,6 +1532,61 @@ describe("/hive slash commands", () => {
     all.close();
   });
 
+  it("logs transcript buffer overflow on a meeting born from /hive join (#259)", async () => {
+    const lines: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      debug: () => undefined,
+      info: (msg, fields) => lines.push({ msg, fields }),
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    await boot({ QUORUM_TRANSCRIPT_BUFFER: "2" }, log);
+    // The slash command creates the Meeting; approving it reuses that exact instance, so the
+    // eviction wiring has to live on the adapter's construction too, not only the service's.
+    rt.client.emit("interactionCreate", interaction({ sub: "join" }));
+    await until(() =>
+      H()
+        .q.quorum.registry.all()
+        .some((m) => m.state === "requested"),
+    );
+    const requested = H()
+      .q.quorum.registry.all()
+      .find((m) => m.state === "requested");
+    const approved = await H().call("meeting.join", {
+      platform: "discord",
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+    });
+    expect(approved).toMatchObject({ ok: true, meeting_id: requested?.id, state: "live" });
+
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    const speakers = ["500010", "500011", "500012"];
+    for (const userId of speakers) {
+      channel.members.set(userId, member(userId, `Sim ${userId.slice(-1)}`, true));
+      conn.speaking.emit("start", userId);
+      const stream = conn.streams.get(userId);
+      for (let i = 0; i < 25; i++) stream?.emit("data", pcm48(20));
+      stream?.emit("end");
+    }
+    await until(() => H().q.quorum.registry.get(requested?.id as string)?.lastSeq === 3);
+
+    // Seq 1 was evicted from both bounded buffers (QUORUM_TRANSCRIPT_BUFFER=2).
+    const tr = await H().call("transcript.read", { meeting_id: requested?.id as string });
+    expect(tr).toMatchObject({ ok: true, next_seq: 3, truncated: true });
+    const overflows = lines.filter(
+      (l) => l.msg === "transcript buffer overflow: oldest history dropped",
+    );
+    expect(overflows.map((l) => l.fields?.buffer).sort()).toEqual(["replay", "segments"]);
+    for (const line of overflows) {
+      expect(line.fields).toMatchObject({
+        meeting_id: requested?.id,
+        from_seq: 1,
+        buffer_size: 2,
+      });
+    }
+  });
+
   it("lets hive decline a request, expires stale ones, and answers misuse", async () => {
     await boot({ QUORUM_DISCORD_REQUEST_TTL_S: "1" });
     rt.client.emit("interactionCreate", interaction({ sub: "join" }));

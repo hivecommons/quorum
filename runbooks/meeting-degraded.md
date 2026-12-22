@@ -173,11 +173,11 @@ replayed later.
    `after_seq` cursor, or reads a long meeting from the start sees a
    truncated history that looks like a quiet meeting. The eviction is not
    silent: quorum logs `transcript buffer overflow: oldest history dropped`
-   once per overflow episode (not per segment) with the meeting id, which
-   buffer overflowed (`segments` for `transcript.read`, `replay` for the SSE
-   replay list), the seq the drop started from and the buffer size, and
-   `transcript.read` answers `truncated:true` while the caller's `after_seq`
-   asks for evicted history. Nothing is counted in
+   once per overflowing buffer per overflow episode (not per segment), with
+   the meeting id, which buffer overflowed (`segments` for `transcript.read`,
+   `replay` for the SSE replay list), the seq the drop started from, the
+   buffer size, and `transcript.read` answering `truncated:true` while the
+   caller's `after_seq` asks for evicted history. Nothing is counted in
    `quorum_transcript_segments_dropped_total`: that counter is speech lost
    before transcription, this is transcribed speech quorum no longer holds.
    When agents need the whole meeting, raise `QUORUM_TRANSCRIPT_BUFFER`

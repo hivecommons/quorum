@@ -16,6 +16,7 @@ import {
   type Platform,
   type Registry,
   type Segment,
+  transcriptEvictLogger,
 } from "./meeting.js";
 import { parseScheduleAt, type ScheduledJoin, type Scheduler } from "./schedule.js";
 import { parseMeetingUrl } from "./urls.js";
@@ -278,23 +279,20 @@ export class Quorum {
   }
 
   /**
-   * A new Meeting with its transcript buffer's overflow wired to the log (#259): one info line
-   * per overflow episode, naming the meeting and the seq the eviction started from, so a
-   * consumer that stopped tracking the discussion is distinguishable from a quiet meeting.
+   * A new Meeting with its transcript buffer's overflow wired to the log (#259) through the
+   * shared transcriptEvictLogger, so a consumer that stopped tracking the discussion is
+   * distinguishable from a quiet meeting.
    */
   private newMeeting(platform: Platform, displayName: string): Meeting {
-    const meeting = new Meeting({
+    const meeting: Meeting = new Meeting({
       platform,
       displayName,
       bufferSize: this.opts.config.transcriptBuffer,
-      onEvict: (eviction) => {
-        this.opts.log.info("transcript buffer overflow: oldest history dropped", {
-          meeting_id: meeting.id,
-          buffer: eviction.buffer,
-          from_seq: eviction.seq,
-          buffer_size: this.opts.config.transcriptBuffer,
-        });
-      },
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
     });
     return meeting;
   }
