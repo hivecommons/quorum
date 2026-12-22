@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CAPABILITIES } from "../src/capabilities.js";
 import { TOOLS } from "../src/mcp.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
@@ -67,10 +68,15 @@ async function call(
 
 describe("a second consumer without hive", () => {
   it("healthz, then drives /mcp and /events with a stock MCP client and its own bearer", async () => {
-    // 1. Health needs no auth and names the contract the consumer builds against.
+    // 1. Health needs no auth and names the contract the consumer builds against, with the
+    // capability keys it feature-detects on instead of tracking quorum versions.
     const health = await fetch(`${h.q.url}/healthz`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
+    const reported = (await health.json()) as Record<string, unknown>;
+    expect(reported).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
+    const capabilities = reported.capabilities as Record<string, boolean>;
+    expect(Object.keys(capabilities).sort()).toEqual([...CAPABILITIES].sort());
+    expect(capabilities.barge_in).toBe(false);
 
     // 2. The bearer is the only auth: without it the MCP endpoint refuses the client.
     const anon = await fetch(`${h.q.url}/mcp`, {

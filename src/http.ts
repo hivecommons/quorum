@@ -8,6 +8,7 @@ import {
   parseTextSegment,
   type CompanionAdapter,
 } from "./companion/adapter.js";
+import { contractCapabilities } from "./capabilities.js";
 import type { Config } from "./config.js";
 import { QuorumError } from "./errors.js";
 import type { Logger } from "./log.js";
@@ -18,7 +19,8 @@ import type { Quorum } from "./service.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 /**
- * The loopback HTTP surface: `GET /healthz` (no auth), `POST /mcp` (MCP streamable HTTP,
+ * The loopback HTTP surface: `GET /healthz` (no auth; names the contract version and the
+ * capability list, docs/contract.md "Capabilities"), `POST /mcp` (MCP streamable HTTP,
  * stateless, JSON responses), `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus
  * text), and the companion platform's
  * `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`, plus
@@ -429,7 +431,12 @@ export function createHttpServer(opts: HttpOptions): Server {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://quorum.local");
     if (url.pathname === "/healthz") {
-      sendJson(res, HTTP_OK, { ok: true, version: VERSION, contract: CONTRACT_VERSION });
+      sendJson(res, HTTP_OK, {
+        ok: true,
+        version: VERSION,
+        contract: CONTRACT_VERSION,
+        capabilities: contractCapabilities(config),
+      });
       return;
     }
     if (!bearerMatches(req.headers.authorization, token)) {
