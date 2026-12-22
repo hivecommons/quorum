@@ -70,6 +70,7 @@ export async function startQuorum(
       backoffMinMs: config.wsBackoffMinMs,
       backoffMaxMs: config.wsBackoffMaxMs,
       log,
+      metrics,
     });
     const vexa = new VexaAdapter({
       client,

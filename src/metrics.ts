@@ -1,8 +1,8 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes and status codes), never from caller input: no meeting ids, user
- * ids, URLs or error strings.
+ * ok/error, the companion routes and status codes, the Vexa websocket events), never from caller
+ * input: no meeting ids, user ids, URLs or error strings.
  */
 
 export type Outcome = "ok" | "error";
@@ -11,6 +11,8 @@ export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+/** Vexa gateway websocket lifecycle events, counted at the log site that names each one. */
+export type VexaWsEvent = "reconnect" | "dropped_frame" | "pong_timeout" | "error";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -141,6 +143,10 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly vexaWsEvents = new CounterFamily(
+    "quorum_vexa_ws_events_total",
+    "Vexa gateway websocket lifecycle events by event.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -170,6 +176,15 @@ export class Metrics {
     this.unauthorizedRequests.inc({});
   }
 
+  /**
+   * A Vexa gateway websocket lifecycle event, counted where it is logged: a re-open after a drop
+   * (`reconnect`), a non-JSON frame (`dropped_frame`), a ping-watchdog termination
+   * (`pong_timeout`) or a socket error (`error`).
+   */
+  vexaWsEvent(event: VexaWsEvent): void {
+    this.vexaWsEvents.inc({ event });
+  }
+
   /** Registers an adapter's connectivity, read on every scrape. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -184,6 +199,7 @@ export class Metrics {
       ...this.segmentsDropped.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.vexaWsEvents.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

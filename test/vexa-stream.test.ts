@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { silentLogger } from "../src/log.js";
+import { Metrics } from "../src/metrics.js";
 import { VexaStream, backoffDelay, wsUrl, type VexaFrame } from "../src/vexa/stream.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import { until } from "./helpers/harness.js";
@@ -93,7 +94,8 @@ describe("VexaStream", () => {
   });
 
   it("terminates a socket that stops answering pings", async () => {
-    const s = stream({ pingIntervalMs: 20 });
+    const m = new Metrics();
+    const s = stream({ pingIntervalMs: 20, metrics: m });
     let opens = 0;
     s.on("open", () => opens++);
     s.subscribe("zoom", "2");
@@ -103,6 +105,7 @@ describe("VexaStream", () => {
       (ws as unknown as { _socket: { pause(): void } })._socket.pause();
     await until(() => opens >= 2, 4000);
     s.stop();
+    expect(m.render()).toContain('quorum_vexa_ws_events_total{event="pong_timeout"} 1');
   });
 
   it("keeps a socket that answers pings across many ping intervals", async () => {
@@ -123,9 +126,11 @@ describe("VexaStream", () => {
 
   it("logs the socket error and keeps retrying when the gateway refuses the connection", async () => {
     const warnings: string[] = [];
+    const m = new Metrics();
     const s = stream({
       baseUrl: "http://127.0.0.1:1",
       log: { ...silentLogger, warn: (msg) => warnings.push(msg) },
+      metrics: m,
     });
     let closes = 0;
     s.on("close", () => closes++);
@@ -134,6 +139,24 @@ describe("VexaStream", () => {
     s.stop();
     expect(warnings.filter((w) => w === "vexa ws error").length).toBeGreaterThanOrEqual(2);
     expect(s.connected).toBe(false);
+    const errors = Number(
+      m.render().match(/quorum_vexa_ws_events_total\{event="error"\} (\d+)/)?.[1],
+    );
+    expect(errors).toBeGreaterThanOrEqual(2);
+  });
+
+  it("counts reconnects and dropped frames in the metrics", async () => {
+    const m = new Metrics();
+    const s = stream({ metrics: m });
+    s.subscribe("zoom", "6");
+    await until(() => s.connected);
+    fake.broadcast("not json");
+    await until(() => m.render().includes('quorum_vexa_ws_events_total{event="dropped_frame"} 1'));
+    fake.dropSockets();
+    await until(() => m.render().includes('quorum_vexa_ws_events_total{event="reconnect"} 1'));
+    // The first open is not a reconnect: only the re-open after the drop counts.
+    expect(m.render()).toContain('quorum_vexa_ws_events_total{event="reconnect"} 1');
+    s.stop();
   });
 
   it("does not reconnect after stop", async () => {
