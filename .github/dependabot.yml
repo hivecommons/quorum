@@ -26,8 +26,8 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # requirements.txt pins an onnxruntime with no wheel for Python 3.13+,
-      # and no CI builds this image to catch a bad bump.
+      # requirements.txt pins an onnxruntime with no wheel for Python 3.13+. CI builds
+      # and smoke-tests this image (#253), but a 3.13 base still cannot install it.
       - dependency-name: python
         update-types:
           - "version-update:semver-major"

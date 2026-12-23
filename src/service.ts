@@ -1,6 +1,13 @@
 import type { ChatOutcome, PlatformAdapter } from "./adapter.js";
 import type { Config } from "./config.js";
-import { QuorumError, success, toFailure, type ToolResult } from "./errors.js";
+import {
+  BLOCKED_MESSAGE,
+  LOBBY_TIMEOUT_MESSAGE,
+  QuorumError,
+  success,
+  toFailure,
+  type ToolResult,
+} from "./errors.js";
 import type { Logger } from "./log.js";
 import {
   Meeting,
@@ -9,6 +16,7 @@ import {
   type Platform,
   type Registry,
   type Segment,
+  transcriptEvictLogger,
 } from "./meeting.js";
 import { parseScheduleAt, type ScheduledJoin, type Scheduler } from "./schedule.js";
 import { parseMeetingUrl } from "./urls.js";
@@ -134,10 +142,10 @@ export class Quorum {
       return;
     }
     if (m.state === "blocked") {
-      throw new QuorumError("blocked", "the meeting refused the bot");
+      throw new QuorumError("blocked", BLOCKED_MESSAGE);
     }
     if (m.state === "failed" && m.reason === "lobby_timeout") {
-      throw new QuorumError("lobby_timeout", "nobody admitted the bot from the lobby in time");
+      throw new QuorumError("lobby_timeout", LOBBY_TIMEOUT_MESSAGE);
     }
     throw new QuorumError("not_live", `the meeting is ${m.state}, not live`);
   }
@@ -192,6 +200,13 @@ export class Quorum {
           m.meeting.scheduleId = scheduleId;
         }
         return { meeting_id: m.meeting.id, platform: m.meeting.platform, state: m.meeting.state };
+      }
+      const active = this.opts.registry.all().filter((x) => !x.terminal).length;
+      if (active >= this.opts.config.maxMeetings) {
+        throw new QuorumError(
+          "rate_limited",
+          `at most ${this.opts.config.maxMeetings} meetings may be active at once (QUORUM_MAX_MEETINGS)`,
+        );
       }
       const meeting = m.meeting;
       if (scheduleId) {
@@ -263,6 +278,25 @@ export class Quorum {
     });
   }
 
+  /**
+   * A new Meeting with its transcript buffer's overflow wired to the log (#259) through the
+   * shared transcriptEvictLogger, so a consumer that stopped tracking the discussion is
+   * distinguishable from a quiet meeting.
+   */
+  private newMeeting(platform: Platform, displayName: string): Meeting {
+    const meeting: Meeting = new Meeting({
+      platform,
+      displayName,
+      bufferSize: this.opts.config.transcriptBuffer,
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
+    });
+    return meeting;
+  }
+
   private urlMeeting(
     args: Args,
     platformArg: string | undefined,
@@ -288,11 +322,7 @@ export class Quorum {
     if (existing) {
       return { meeting: existing, created: false, extra: {} };
     }
-    const meeting = new Meeting({
-      platform: parsed.platform,
-      bufferSize: this.opts.config.transcriptBuffer,
-      displayName,
-    });
+    const meeting = this.newMeeting(parsed.platform, displayName);
     meeting.nativeId = parsed.nativeId;
     const extra: Record<string, string> = {};
     if (parsed.passcode) extra.passcode = parsed.passcode;
@@ -314,11 +344,7 @@ export class Quorum {
       );
     }
     this.adapter("companion");
-    const meeting = new Meeting({
-      platform: "companion",
-      bufferSize: this.opts.config.transcriptBuffer,
-      displayName,
-    });
+    const meeting = this.newMeeting("companion", displayName);
     return { meeting, created: true, extra: hostName ? { hostName } : {} };
   }
 
@@ -342,13 +368,7 @@ export class Quorum {
       return { meeting: existing, created: false, extra: {} };
     }
     // A pending /hive join request for this channel: approving it keeps its meeting_id.
-    const meeting =
-      existing ??
-      new Meeting({
-        platform: "discord",
-        bufferSize: this.opts.config.transcriptBuffer,
-        displayName,
-      });
+    const meeting = existing ?? this.newMeeting("discord", displayName);
     meeting.guildId = guildId;
     meeting.channelId = channelId;
     return { meeting, created: true, extra: {} };
@@ -380,7 +400,9 @@ export class Quorum {
     });
   }
 
-  readTranscript(raw: unknown): Promise<ToolResult<{ segments: Segment[]; next_seq: number }>> {
+  readTranscript(
+    raw: unknown,
+  ): Promise<ToolResult<{ segments: Segment[]; next_seq: number; truncated?: true }>> {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);

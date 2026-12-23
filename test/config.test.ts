@@ -45,6 +45,13 @@ describe("loadConfig", () => {
     expect(c.discordCommands).toBe("guild");
     expect(c.vexaVoiceDefault).toBe(false);
     expect(c.vexaUrl).toBeUndefined();
+    expect(c.maxMeetings).toBe(20);
+  });
+
+  it("reads QUORUM_MAX_MEETINGS and refuses a non-positive cap", () => {
+    expect(loadConfig({ QUORUM_MAX_MEETINGS: "3" }).maxMeetings).toBe(3);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "0" })).toThrow(/QUORUM_MAX_MEETINGS/);
+    expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "many" })).toThrow(/QUORUM_MAX_MEETINGS/);
   });
 
   it("defaults Discord noise suppression to RNNoise, with the gate settings kept", () => {
@@ -93,6 +100,7 @@ describe("loadConfig", () => {
       companionConnectedMs: 5000,
       companionToneTtlMs: 4000,
       discordAudioWatchdogS: 90,
+      discordGatewayGraceS: 30,
     });
   });
 
@@ -104,6 +112,14 @@ describe("loadConfig", () => {
     );
     expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1.5" })).toThrow(
       /QUORUM_DISCORD_AUDIO_WATCHDOG_S/,
+    );
+  });
+
+  it("reads the gateway grace override, and 0 turns it off", () => {
+    expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "5" }).discordGatewayGraceS).toBe(5);
+    expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" }).discordGatewayGraceS).toBe(0);
+    expect(() => loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "-1" })).toThrow(
+      /QUORUM_DISCORD_GATEWAY_GRACE_S must be a non-negative integer/,
     );
   });
 
@@ -160,6 +176,7 @@ describe("loadConfig", () => {
       QUORUM_TRANSCRIBE_URL: "http://stt/",
       QUORUM_CHAT_MAX_CHARS: "50",
       QUORUM_DISCORD_COMMANDS: "global",
+      QUORUM_DISCORD_COMMAND_NAME: "notes",
       QUORUM_VEXA_VOICE: "yes",
       QUORUM_LOG_LEVEL: "debug",
       QUORUM_TOKEN_FILE: " /t ",
@@ -171,17 +188,22 @@ describe("loadConfig", () => {
       transcribeUrl: "http://stt",
       chatMaxChars: 50,
       discordCommands: "global",
+      discordCommandName: "notes",
       vexaVoiceDefault: true,
       logLevel: "debug",
       tokenFile: "/t",
     });
     expect(loadConfig({ QUORUM_VEXA_VOICE: "off" }).vexaVoiceDefault).toBe(false);
+    expect(loadConfig({}).discordCommandName).toBe("hive");
   });
 
   it.each([
     [{ QUORUM_CHAT_MAX_CHARS: "0" }, /positive integer/],
     [{ QUORUM_CHAT_MAX_CHARS: "1.5" }, /positive integer/],
     [{ QUORUM_DISCORD_COMMANDS: "some" }, /guild, global or off/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "Notes" }, /QUORUM_DISCORD_COMMAND_NAME must be/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "take notes" }, /lowercase letters/],
+    [{ QUORUM_DISCORD_COMMAND_NAME: "x".repeat(33) }, /1-32/],
     [{ QUORUM_VEXA_VOICE: "maybe" }, /true or false/],
     [{ QUORUM_LISTEN: "nope" }, /host:port/],
     [

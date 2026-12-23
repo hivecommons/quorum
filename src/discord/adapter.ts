@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Metrics } from "../metrics.js";
-import { Meeting, type Person, type Registry } from "../meeting.js";
+import { Meeting, type Person, type Registry, transcriptEvictLogger } from "../meeting.js";
 import { waitUpTo } from "../sleep.js";
 import { Readable } from "node:stream";
 import {
@@ -48,6 +48,11 @@ import type {
  * is healthy however quiet the room, while a connection not Ready for the whole window is dead -
  * it warns, rejoins the channel once, and fails the meeting as audio_connection_lost when that
  * does not bring it back, so hive can surface it and re-invite.
+ *
+ * The gateway connection itself is watched too: every shard disconnect, reconnect, resume and
+ * client error is logged, and a loss that outlives discord.js's own reconnect past
+ * QUORUM_DISCORD_GATEWAY_GRACE_S drops `connected()` (so quorum_adapter_connected stops
+ * reporting 1 while the bot is deaf and mute in every guild) until the gateway comes back.
  */
 
 const MS_PER_S = 1000;
@@ -71,14 +76,32 @@ const VOICE_PERMISSIONS: ReadonlyArray<readonly [bigint, string]> = [
 ];
 const SPEAK_PERMISSION: readonly [bigint, string] = [1n << 21n, "Speak"];
 
-export const HIVE_COMMAND = {
-  name: "hive",
-  description: "Ask hive to take notes in your voice channel",
-  options: [
-    { type: 1, name: "join", description: "Ask hive to join your current voice channel" },
-    { type: 1, name: "leave", description: "Make hive leave the voice channel" },
-  ],
-};
+/**
+ * The slash command members use to ask for the bot, named by QUORUM_DISCORD_COMMAND_NAME
+ * (default `hive`) so a deployment other than hive's registers its own name.
+ */
+export function discordCommand(name: string): {
+  name: string;
+  description: string;
+  options: Array<{ type: number; name: string; description: string }>;
+} {
+  return {
+    name,
+    description: `Ask ${name} to take notes in your voice channel`,
+    options: [
+      { type: 1, name: "join", description: `Ask ${name} to join your current voice channel` },
+      { type: 1, name: "leave", description: `Make ${name} leave the voice channel` },
+    ],
+  };
+}
+
+/** The command as hive's deployments register it (the default name). */
+export const HIVE_COMMAND = discordCommand("hive");
+
+/** "hive" -> "Hive", for a reply that starts with the bot's command name. */
+function capitalized(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 interface Live {
   connection: VoiceConnectionLike;
@@ -175,6 +198,10 @@ export class DiscordAdapter implements PlatformAdapter {
   private readonly joining = new Set<Meeting>();
   private readonly requestTimers = new Map<string, NodeJS.Timeout>();
   private ready = false;
+  /** Set when the grace timer flipped `ready` off; a gateway that comes back flips it on. */
+  private gatewayDropped = false;
+  /** Fires when the gateway has been lost longer than QUORUM_DISCORD_GATEWAY_GRACE_S. */
+  private gatewayTimer?: NodeJS.Timeout;
   private readonly now: () => number;
   /** Synthesis with the clip cache, shared by every meeting; undefined without QUORUM_TTS_URL. */
   private readonly synth: SpeechSynth | undefined;
@@ -184,8 +211,11 @@ export class DiscordAdapter implements PlatformAdapter {
   private rnnoise: DenoiseFactory | undefined;
   /** Distinguishes each voice connection this adapter opens; see nextVoiceGroup. */
   private joinSeq = 0;
+  /** The registered slash command (QUORUM_DISCORD_COMMAND_NAME). */
+  private readonly command: ReturnType<typeof discordCommand>;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
+    this.command = discordCommand(opts.config.discordCommandName);
     this.client = opts.runtime.createClient({ messageContent: true });
     this.now = opts.now ?? Date.now;
     this.synth = opts.tts ? new SpeechSynth(opts.tts, opts.config.ttsCacheMaxBytes) : undefined;
@@ -195,15 +225,19 @@ export class DiscordAdapter implements PlatformAdapter {
     return this.ready;
   }
 
-  /** For quorum_adapter_connected: the gateway login finished. */
+  /**
+   * For quorum_adapter_connected: the gateway login finished and the gateway has not been lost
+   * past the grace period (a loss within it, or one that recovered, keeps the gauge up).
+   */
   connected(): boolean {
     return this.ready;
   }
 
   /**
-   * Logs in and registers the /hive command. Resolves once the client is ready. Typed chat needs
-   * the privileged MessageContent intent; when Discord refuses it, quorum logs that once and logs
-   * in again without it, so voice keeps working and only typed chat is lost.
+   * Logs in and registers the slash command (QUORUM_DISCORD_COMMAND_NAME, default /hive).
+   * Resolves once the client is ready. Typed chat needs the privileged MessageContent intent;
+   * when Discord refuses it, quorum logs that once and logs in again without it, so voice keeps
+   * working and only typed chat is lost.
    */
   async start(token: string): Promise<void> {
     try {
@@ -240,6 +274,28 @@ export class DiscordAdapter implements PlatformAdapter {
     );
     client.on("guildCreate", (g: GuildLike) => void this.registerGuild(g));
     client.on("messageCreate", (m: MessageLike) => this.onMessage(m));
+    // The gateway connection is a long-lived socket like the Vexa ws and the voice connections:
+    // its loss is logged, and past the grace period it is reported through connected().
+    client.on("shardDisconnect", (ev: { code?: number } | undefined, shardId: number) =>
+      this.onGatewayDown(ev, shardId),
+    );
+    client.on("shardReconnecting", (shardId: number) =>
+      this.opts.log.info("discord: gateway reconnecting", { shard: shardId }),
+    );
+    client.on("shardResume", (replayed: unknown, shardId: number) => {
+      this.opts.log.info("discord: gateway connection resumed", {
+        shard: shardId,
+        replayed_events: replayed,
+      });
+      this.onGatewayBack(shardId);
+    });
+    // A session invalidated while disconnected is re-identified, not resumed: the gateway comes
+    // back as a fresh ready. The login promise's own `once` resolves the first of these.
+    client.on("clientReady", () => this.onGatewayBack(undefined));
+    // Without this, an `error` event on the client's EventEmitter would be unhandled.
+    client.on("error", (err: Error) =>
+      this.opts.log.warn("discord: gateway error", { error: String(err) }),
+    );
     return new Promise<void>((resolve, reject) => {
       client.once("clientReady", () => resolve());
       client.once("shardDisconnect", (ev: { code?: number } | undefined) => {
@@ -251,16 +307,63 @@ export class DiscordAdapter implements PlatformAdapter {
     });
   }
 
+  /**
+   * The gateway connection was lost. Warns at once (discord.js reconnects on its own), and when it
+   * stays lost past QUORUM_DISCORD_GATEWAY_GRACE_S (0 off) flips `ready` off, so
+   * quorum_adapter_connected{adapter="discord"} stops reporting 1 - and meeting.join answers
+   * platform_unavailable - while the bot can serve nothing. Before the first login finishes the
+   * failure belongs to the login path (the 4014 intent fallback), and each later disconnect
+   * during an already-reported outage only repeats the warn.
+   */
+  private onGatewayDown(ev: { code?: number } | undefined, shardId: number): void {
+    // Before the first login finishes, a close belongs to the login path (the 4014 intent
+    // fallback), not to the gauge; after a drop past the grace, the loss is already reported.
+    if (!this.ready && !this.gatewayDropped) return;
+    this.opts.log.warn("discord: gateway connection lost", { shard: shardId, code: ev?.code });
+    if (!this.ready) return;
+    clearTimeout(this.gatewayTimer);
+    const graceS = this.opts.config.discordGatewayGraceS;
+    if (graceS <= 0) return;
+    const timer = setTimeout(() => {
+      this.gatewayTimer = undefined;
+      if (!this.ready) return;
+      this.ready = false;
+      this.gatewayDropped = true;
+      this.opts.log.warn("discord: gateway down past the grace period; reporting disconnected", {
+        grace_s: graceS,
+      });
+    }, graceS * MS_PER_S);
+    timer.unref();
+    this.gatewayTimer = timer;
+  }
+
+  /**
+   * The gateway is back: a resumed session or a fresh ready after re-identifying. A pending grace
+   * timer is cleared, and when the loss had already dropped `ready` (and with it the connected
+   * gauge) it is flipped back on.
+   */
+  private onGatewayBack(shardId: number | undefined): void {
+    const lost = this.gatewayDropped || this.gatewayTimer !== undefined;
+    clearTimeout(this.gatewayTimer);
+    this.gatewayTimer = undefined;
+    this.gatewayDropped = false;
+    if (!lost) return;
+    this.ready = true;
+    this.opts.log.info("discord: gateway connection re-established", { shard: shardId });
+  }
+
   private async registerCommands(): Promise<void> {
     const scope = this.opts.config.discordCommands;
     try {
       if (scope === "global") {
-        await this.client.application?.commands.set([HIVE_COMMAND]);
+        await this.client.application?.commands.set([this.command]);
       } else if (scope === "guild") {
         await Promise.all([...this.client.guilds.cache.values()].map((g) => this.registerGuild(g)));
       }
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive", { error: String(err) });
+      this.opts.log.warn(`discord: could not register /${this.command.name}`, {
+        error: String(err),
+      });
     }
   }
 
@@ -269,9 +372,9 @@ export class DiscordAdapter implements PlatformAdapter {
       return;
     }
     try {
-      await g.commands.set([HIVE_COMMAND]);
+      await g.commands.set([this.command]);
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive in a guild", {
+      this.opts.log.warn(`discord: could not register /${this.command.name} in a guild`, {
         guild: g.id,
         error: String(err),
       });
@@ -279,6 +382,8 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   async close(): Promise<void> {
+    clearTimeout(this.gatewayTimer);
+    this.gatewayTimer = undefined;
     for (const t of this.requestTimers.values()) clearTimeout(t);
     this.requestTimers.clear();
     for (const [id, l] of this.live) {
@@ -292,6 +397,9 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private requireReady(): void {
+    if (this.gatewayDropped) {
+      throw new QuorumError("platform_unavailable", "the Discord gateway connection is down");
+    }
     if (!this.ready) {
       throw new QuorumError("platform_unavailable", "discord is still connecting");
     }
@@ -449,9 +557,12 @@ export class DiscordAdapter implements PlatformAdapter {
     };
     if (this.opts.tts) {
       const player = voice.createAudioPlayer();
-      player.on("error", (err: Error) =>
-        this.opts.log.warn("discord: speech playback failed", { error: err.message }),
-      );
+      player.on("error", (err: Error) => {
+        // Log-only by design: the player emits this off the tool-call path, so the metric is the
+        // only signal that a line was cut short (the say call already answered ok).
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
+        this.opts.log.warn("discord: speech playback failed", { error: err.message });
+      });
       live.player = player;
     }
     this.live.set(meeting.id, live);
@@ -907,14 +1018,15 @@ export class DiscordAdapter implements PlatformAdapter {
 
   /**
    * Leaves once the speech already queued has played (a last "Leaving now." is heard), waiting at
-   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The /hive leave command and a delete stop at once.
+   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The leave slash command (/hive leave by default) and a
+   * delete stop at once.
    */
   async leave(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     const waitMs = this.opts.config.leaveDrainTimeoutMs;
     if (live?.drained && waitMs > 0) {
       await waitUpTo(live.drained, waitMs);
-      // The meeting may have ended while this waited (/hive leave, a delete, a lost connection):
+      // The meeting may have ended while this waited (leave command, a delete, a lost connection):
       // its state and reason stand.
       if (meeting.terminal) {
         return;
@@ -1032,7 +1144,11 @@ export class DiscordAdapter implements PlatformAdapter {
           if (i === 0) {
             // Set here, ahead of the next sentence's turn, so nothing more of the line is asked for.
             failed = true;
+            // A streaming say (confirm: false) never hears this failure back: count it here so a
+            // line dropped before its first sentence is not indistinguishable from one spoken.
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
           } else if (!failed) {
+            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
             this.opts.log.warn("discord: a sentence could not be synthesized; skipped", {
               error: String(err),
             });
@@ -1223,6 +1339,7 @@ export class DiscordAdapter implements PlatformAdapter {
       try {
         player.play(runtime.voice.createOpusResource(stream));
       } catch (err) {
+        this.opts.metrics?.sayDeliveryFailed("playback_error");
         this.opts.log.warn("discord: speech playback failed", { error: String(err) });
         done();
       }
@@ -1270,13 +1387,13 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private async onInteraction(i: InteractionLike): Promise<void> {
-    if (!i.isChatInputCommand() || i.commandName !== HIVE_COMMAND.name) {
+    if (!i.isChatInputCommand() || i.commandName !== this.command.name) {
       return;
     }
     const sub = i.options.getSubcommand();
     const guildId = i.guildId;
     if (!guildId) {
-      await i.reply({ content: "Use /hive in a server.", flags: EPHEMERAL });
+      await i.reply({ content: `Use /${this.command.name} in a server.`, flags: EPHEMERAL });
       return;
     }
     if (sub === "join") {
@@ -1290,7 +1407,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const channelId = i.member?.voice?.channelId ?? null;
     if (!channelId) {
       await i.reply({
-        content: "Join a voice channel first, then run /hive join.",
+        content: `Join a voice channel first, then run /${this.command.name} join.`,
         flags: EPHEMERAL,
       });
       return;
@@ -1301,12 +1418,19 @@ export class DiscordAdapter implements PlatformAdapter {
     if (existing) {
       const what =
         existing.state === "requested" ? "is already waiting for approval" : "is already here";
-      await i.reply({ content: `Hive ${what}.`, flags: EPHEMERAL });
+      await i.reply({ content: `${capitalized(this.command.name)} ${what}.`, flags: EPHEMERAL });
       return;
     }
-    const meeting = new Meeting({
+    const meeting: Meeting = new Meeting({
       platform: "discord",
       bufferSize: this.opts.config.transcriptBuffer,
+      // The service reuses this exact meeting once the request is approved, so its overflow must
+      // log like any other meeting's (#259): the shared logger keeps the line identical.
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
     });
     meeting.guildId = guildId;
     meeting.channelId = channelId;
@@ -1329,7 +1453,7 @@ export class DiscordAdapter implements PlatformAdapter {
     timer.unref();
     this.requestTimers.set(meeting.id, timer);
     await i.reply({
-      content: "Asked hive to join this voice channel. It joins once hive approves.",
+      content: `Asked ${this.command.name} to join this voice channel. It joins once approved.`,
       flags: EPHEMERAL,
     });
   }
@@ -1341,10 +1465,13 @@ export class DiscordAdapter implements PlatformAdapter {
       this.opts.registry.findActive((m) => inGuild(m) && m.channelId === channelId) ??
       this.opts.registry.findActive(inGuild);
     if (!meeting) {
-      await i.reply({ content: "Hive is not in a voice channel here.", flags: EPHEMERAL });
+      await i.reply({
+        content: `${capitalized(this.command.name)} is not in a voice channel here.`,
+        flags: EPHEMERAL,
+      });
       return;
     }
     this.leaveWith(meeting, "leave_command");
-    await i.reply({ content: "Hive left the voice channel." });
+    await i.reply({ content: `${capitalized(this.command.name)} left the voice channel.` });
   }
 }

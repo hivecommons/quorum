@@ -10,6 +10,7 @@ import { loadConfig } from "../src/config.js";
 import type { TtsClient } from "../src/tts.js";
 import type { Transcriber, TranscribeOptions } from "../src/transcribe.js";
 import { silentLogger, type Logger } from "../src/log.js";
+import { Metrics } from "../src/metrics.js";
 import { Meeting, type QuorumEvent } from "../src/meeting.js";
 import { FakeStt, FakeTts } from "./helpers/fakeDiscord.js";
 import {
@@ -168,7 +169,12 @@ describe("companion listening tone", () => {
     const r = await rig();
     // No fetch yet: nobody would hear it.
     expect(await r.adapter.tone(r.meeting)).toBe(false);
-    expect(r.adapter.outbox(r.meeting, 0)).toEqual({ lines: [], next_seq: 0, tone: false });
+    expect(r.adapter.outbox(r.meeting, 0)).toEqual({
+      lines: [],
+      next_seq: 0,
+      first_seq: 1,
+      tone: false,
+    });
     r.clock.ms += 1000;
     expect(await r.adapter.tone(r.meeting)).toBe(true);
     // A second tone while the first waits to be fetched is dropped: one chime.
@@ -203,6 +209,100 @@ describe("companion listening tone", () => {
     expect(await r.adapter.tone(r.meeting)).toBe(false);
     const other = new Meeting({ platform: "companion", bufferSize: 10 });
     expect(await r.adapter.tone(other)).toBe(false);
+  });
+});
+
+describe("companion chat outbox", () => {
+  const T0 = 50_000;
+  const MAX = 2;
+
+  async function rig() {
+    const clock = { ms: T0 };
+    const warns: Record<string, unknown>[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }),
+    };
+    const metrics = new Metrics();
+    const adapter = new CompanionAdapter({
+      config: loadConfig({ QUORUM_COMPANION_OUTBOX_MAX: String(MAX) }),
+      log,
+      metrics,
+      transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
+      now: () => clock.ms,
+    });
+    const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
+    await adapter.join(meeting, { displayName: "Betty", voice: false });
+    return { adapter, meeting, clock, warns, metrics };
+  }
+
+  it("warns once per burst, counts every evicted line, and shows the gap to an old cursor", async () => {
+    const r = await rig();
+    // Up to the limit nothing is evicted: no warn, no counter, the oldest seq is the first.
+    await r.adapter.chat(r.meeting, "one");
+    await r.adapter.chat(r.meeting, "two");
+    expect(r.warns).toEqual([]);
+    expect(r.adapter.outbox(r.meeting, 0)).toMatchObject({ first_seq: 1, next_seq: 2 });
+    expect(r.metrics.render()).not.toMatch(/^quorum_companion_outbox_lines_evicted_total /m);
+    // Line 3 evicts line 1: one warn for the burst, the counter sees the line.
+    await r.adapter.chat(r.meeting, "three");
+    expect(r.warns).toEqual([
+      {
+        msg: "companion: chat outbox full; evicting oldest lines",
+        evicted_from_seq: 1,
+        evicted_to_seq: 1,
+        evicted: 1,
+        kept: MAX,
+      },
+    ]);
+    // A window holding cursor 0 sees lines 2 and 3 and can tell line 1 is gone: first_seq is 2.
+    expect(r.adapter.outbox(r.meeting, 0)).toMatchObject({
+      lines: [{ seq: 2 }, { seq: 3 }],
+      first_seq: 2,
+      next_seq: 3,
+    });
+    // Line 4 evicts line 2 within the warn window: counted, but the burst stays one warn.
+    await r.adapter.chat(r.meeting, "four");
+    expect(r.warns).toHaveLength(1);
+    // Past the warn window the next eviction warns again, naming what was evicted since.
+    r.clock.ms += 60_001;
+    await r.adapter.chat(r.meeting, "five");
+    expect(r.warns).toHaveLength(2);
+    expect(r.warns[1]).toEqual({
+      msg: "companion: chat outbox full; evicting oldest lines",
+      evicted_from_seq: 2,
+      evicted_to_seq: 3,
+      evicted: 2,
+      kept: MAX,
+    });
+    expect(r.metrics.render()).toContain("quorum_companion_outbox_lines_evicted_total 3");
+    // A window that stopped polling at cursor 0 resumes: the gap names the three lost lines.
+    expect(r.adapter.outbox(r.meeting, 0)).toMatchObject({
+      lines: [{ seq: 4 }, { seq: 5 }],
+      first_seq: 4,
+      next_seq: 5,
+    });
+  });
+
+  it("counts a run of evictions in one warn once the window passes", async () => {
+    const r = await rig();
+    for (let i = 0; i < 5; i++) {
+      await r.adapter.chat(r.meeting, `line ${i + 1}`);
+    }
+    expect(r.warns).toHaveLength(1);
+    expect(r.warns[0]).toEqual({
+      msg: "companion: chat outbox full; evicting oldest lines",
+      evicted_from_seq: 1,
+      evicted_to_seq: 1,
+      evicted: 1,
+      kept: MAX,
+    });
+    expect(r.metrics.render()).toContain("quorum_companion_outbox_lines_evicted_total 3");
+    r.clock.ms += 60_001;
+    await r.adapter.chat(r.meeting, "line 6");
+    expect(r.warns).toHaveLength(2);
+    expect(r.warns[1]).toMatchObject({ evicted_from_seq: 2, evicted_to_seq: 4, evicted: 3 });
+    expect(r.metrics.render()).toContain("quorum_companion_outbox_lines_evicted_total 4");
   });
 });
 
@@ -274,7 +374,12 @@ describe("companion spoken replies", () => {
       code: "platform_unavailable",
     });
     expect(r.synthesized).toEqual([]);
-    expect(r.adapter.outbox(r.meeting, 0)).toEqual({ lines: [], next_seq: 0, tone: false });
+    expect(r.adapter.outbox(r.meeting, 0)).toEqual({
+      lines: [],
+      next_seq: 0,
+      first_seq: 1,
+      tone: false,
+    });
     const noTts = await rig({ tts: false });
     noTts.adapter.outbox(noTts.meeting, 0);
     await expect(noTts.adapter.say(noTts.meeting, "hi")).rejects.toMatchObject({
@@ -401,6 +506,7 @@ describe("companion spoken replies", () => {
     expect(r.adapter.outbox(r.meeting, 0)).toEqual({
       lines: [],
       next_seq: 0,
+      first_seq: 1,
       tone: false,
       cancel_speech: clip.id,
     });
@@ -907,7 +1013,7 @@ describe("companion platform end to end", () => {
     expect(body.next_seq).toBe(2);
     expect(await confirming).toMatchObject({ ok: true, delivery: "confirmed" });
     const later = (await (await outbox(id, "2")).json()) as { lines: unknown[]; next_seq: number };
-    expect(later).toEqual({ lines: [], next_seq: 2, tone: false });
+    expect(later).toEqual({ lines: [], next_seq: 2, first_seq: 1, tone: false });
     const unread = await harness().call("chat.post", {
       meeting_id: id,
       text: "nobody reads",
@@ -919,6 +1025,57 @@ describe("companion platform end to end", () => {
     expect((await outbox("m_missing")).status).toBe(404);
   });
 
+  it("counts and warns when the outbox overflows, and tells the window what it lost", async () => {
+    const warns: Record<string, unknown>[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }),
+    };
+    const overflow = await startHarness(
+      { QUORUM_TRANSCRIBE_URL: stt.url, QUORUM_COMPANION_OUTBOX_MAX: "2" },
+      undefined,
+      log,
+    );
+    try {
+      const joined = await overflow.call("meeting.join", {
+        platform: "companion",
+        display_name: "Betty Bee",
+      });
+      const id = joined.meeting_id as string;
+      await overflow.call("chat.post", { meeting_id: id, text: "one" });
+      await overflow.call("chat.post", { meeting_id: id, text: "two" });
+      await overflow.call("chat.post", { meeting_id: id, text: "three" });
+      const res = await fetch(`${overflow.q.url}/companion/outbox?meeting_id=${id}`, {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      });
+      const body = (await res.json()) as {
+        lines: { seq: number }[];
+        first_seq: number;
+        next_seq: number;
+      };
+      // Line 1 was evicted: a window polling from cursor 0 can see the gap from first_seq.
+      expect(body.lines.map((l) => l.seq)).toEqual([2, 3]);
+      expect(body).toMatchObject({ first_seq: 2, next_seq: 3 });
+      expect(
+        warns.filter((w) => w.msg === "companion: chat outbox full; evicting oldest lines"),
+      ).toEqual([
+        {
+          msg: "companion: chat outbox full; evicting oldest lines",
+          evicted_from_seq: 1,
+          evicted_to_seq: 1,
+          evicted: 1,
+          kept: 2,
+        },
+      ]);
+      const metrics = await (
+        await fetch(`${overflow.q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
+      expect(metrics).toContain("quorum_companion_outbox_lines_evicted_total 1");
+    } finally {
+      await overflow.close();
+    }
+  });
+
   it("hands the listening tone to the companion through its outbox once it is connected", async () => {
     const id = await join();
     const chime = () => harness().call("say.tone", { meeting_id: id });
@@ -927,7 +1084,12 @@ describe("companion platform end to end", () => {
     expect(await (await outbox(id)).json()).toMatchObject({ tone: false });
     expect(await chime()).toEqual({ ok: true, played: true });
     expect(await chime()).toEqual({ ok: true, played: false });
-    expect(await (await outbox(id)).json()).toEqual({ lines: [], next_seq: 0, tone: true });
+    expect(await (await outbox(id)).json()).toEqual({
+      lines: [],
+      next_seq: 0,
+      first_seq: 1,
+      tone: true,
+    });
     expect(await (await outbox(id)).json()).toMatchObject({ tone: false });
   });
 

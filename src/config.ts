@@ -50,6 +50,7 @@ export const DEFAULTS = {
   discordJoinTimeoutS: 20,
   discordRequestTtlS: 300,
   discordAudioWatchdogS: 90,
+  discordGatewayGraceS: 30,
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
   transcribeBackoffBaseMs: 250,
@@ -75,6 +76,7 @@ export const DEFAULTS = {
   bargeIn: false,
   companionTextSegments: false,
   scheduleMaxPending: 100,
+  maxMeetings: 20,
 } as const;
 
 export type DiscordCommandScope = "guild" | "global" | "off";
@@ -87,6 +89,8 @@ export interface Config {
   vexaApiKeyFile: string | undefined;
   discordTokenFile: string | undefined;
   discordCommands: DiscordCommandScope;
+  /** Name of the Discord slash command (QUORUM_DISCORD_COMMAND_NAME, default `hive`). */
+  discordCommandName: string;
   vexaVoiceDefault: boolean;
   transcribeUrl: string | undefined;
   transcribeTokenFile: string | undefined;
@@ -154,6 +158,12 @@ export interface Config {
    * once, then fails the meeting as audio_connection_lost (QUORUM_DISCORD_AUDIO_WATCHDOG_S; 0 off).
    */
   discordAudioWatchdogS: number;
+  /**
+   * How long the Discord gateway may stay lost before quorum reports Discord as disconnected
+   * (QUORUM_DISCORD_GATEWAY_GRACE_S; 0 never drops the gauge). discord.js reconnects on its own;
+   * the grace keeps a brief reconnect from flapping quorum_adapter_connected.
+   */
+  discordGatewayGraceS: number;
   transcribeTimeoutMs: number;
   transcribeMaxAttempts: number;
   transcribeBackoffBaseMs: number;
@@ -187,6 +197,13 @@ export interface Config {
   companionTextSegments: boolean;
   /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
   scheduleMaxPending: number;
+  /**
+   * Most meetings one process holds at once, counting every meeting not yet ended, failed or
+   * blocked (QUORUM_MAX_MEETINGS). A join past it answers rate_limited instead of degrading
+   * silently; a scheduled join that fires at the cap fails the same way. A starting envelope,
+   * not a measured one: raise it once headroom numbers exist (#247).
+   */
+  maxMeetings: number;
   logLevel: string | undefined;
 }
 
@@ -287,6 +304,20 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/** Discord's rule for a slash command name: 1-32 lowercase letters, digits, `-` or `_`. */
+const DISCORD_COMMAND_NAME = /^[-_a-z0-9]{1,32}$/;
+
+function commandName(env: Env): string {
+  const v = optional(env, "QUORUM_DISCORD_COMMAND_NAME") ?? "hive";
+  if (DISCORD_COMMAND_NAME.test(v)) {
+    return v;
+  }
+  throw new Error(
+    "QUORUM_DISCORD_COMMAND_NAME must be 1-32 lowercase letters, digits, - or _, got " +
+      JSON.stringify(v),
+  );
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const { host, port } = parseListen(optional(env, "QUORUM_LISTEN") ?? DEFAULTS.listen);
   return {
@@ -297,6 +328,7 @@ export function loadConfig(env: Env = process.env): Config {
     vexaApiKeyFile: optional(env, "QUORUM_VEXA_API_KEY_FILE"),
     discordTokenFile: optional(env, "QUORUM_DISCORD_TOKEN_FILE"),
     discordCommands: commandScope(env),
+    discordCommandName: commandName(env),
     vexaVoiceDefault: bool(env, "QUORUM_VEXA_VOICE"),
     transcribeUrl: optional(env, "QUORUM_TRANSCRIBE_URL")?.replace(/\/+$/, ""),
     transcribeTokenFile: optional(env, "QUORUM_TRANSCRIBE_TOKEN_FILE"),
@@ -390,6 +422,11 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_DISCORD_AUDIO_WATCHDOG_S",
       DEFAULTS.discordAudioWatchdogS,
     ),
+    discordGatewayGraceS: nonNegativeInt(
+      env,
+      "QUORUM_DISCORD_GATEWAY_GRACE_S",
+      DEFAULTS.discordGatewayGraceS,
+    ),
     transcribeTimeoutMs: positiveInt(
       env,
       "QUORUM_TRANSCRIBE_TIMEOUT_MS",
@@ -458,6 +495,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SCHEDULE_MAX_PENDING",
       DEFAULTS.scheduleMaxPending,
     ),
+    maxMeetings: positiveInt(env, "QUORUM_MAX_MEETINGS", DEFAULTS.maxMeetings),
     logLevel: optional(env, "QUORUM_LOG_LEVEL"),
   };
 }

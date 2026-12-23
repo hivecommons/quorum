@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
+import { DiscordAdapter, HIVE_COMMAND, discordCommand } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
@@ -1025,6 +1025,42 @@ describe("Discord speech", () => {
     player().finish();
   });
 
+  it("counts a streaming say whose first sentence fails as a delivery failure", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 503, body: "kokoro is down" });
+    // Streaming: the caller is told ok before the first sentence is even synthesized, so the
+    // failure never reaches it — the counter is the only trace of the line that was not spoken.
+    expect(await H().call("say", { meeting_id: id, text: S1, confirm: false })).toEqual({
+      ok: true,
+      queued: true,
+    });
+    await until(() => tts.requests.length === 1);
+    await new Promise((r) => setTimeout(r, 50));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 1');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
+  });
+
+  it("counts playback failures that cut a line short after say answered ok", async () => {
+    await boot(ttsEnv());
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 200, body: clip(1) });
+    // The player refusing the resource drops the line after the say call already answered ok.
+    player().playError = new Error("the player refused the resource");
+    expect(await H().call("say", { meeting_id: id, text: S1 })).toMatchObject({ ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    // An error the player emits on its own drops the rest of the line the same way.
+    player().emit("error", new Error("the opus stream broke"));
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 2');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
+  });
+
   it("barge-in stops the line playing, drops queued lines unsynthesized, and speaks again after", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord();
@@ -1159,6 +1195,12 @@ describe("Discord speech", () => {
     player().finish();
     await new Promise((r) => setTimeout(r, 30));
     expect(player().played).toHaveLength(2);
+    // The skipped sentence is counted even though the say call itself answered ok.
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="synthesize_skip"} 1');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
   });
 
   it("prewarms fixed lines so a later say needs no synthesis, and validates say.prewarm", async () => {
@@ -1408,6 +1450,8 @@ describe("Discord typed chat", () => {
     ]);
     expect(r0.clients[0]?.destroyed).toBe(true);
     expect(lines.filter((l) => l.includes("MessageContent intent is not enabled"))).toHaveLength(1);
+    // The login-phase close (4014) belongs to the login path, not to the gateway gauge.
+    expect(lines.filter((l) => l.includes("gateway connection lost"))).toHaveLength(0);
     await a.close();
     expect(r0.clients[1]?.destroyed).toBe(true);
 
@@ -1460,7 +1504,7 @@ describe("/hive slash commands", () => {
     });
     expect(i1.replies[0]).toMatchObject({
       flags: 64,
-      content: expect.stringContaining("once hive approves"),
+      content: expect.stringContaining("Asked hive to join"),
     });
 
     const again = interaction({ sub: "join" });
@@ -1486,6 +1530,61 @@ describe("/hive slash commands", () => {
     expect(H().q.quorum.registry.get(req?.meeting_id as string)?.reason).toBe("leave_command");
     expect(rt.connections[0]?.destroyed).toBe(true);
     all.close();
+  });
+
+  it("logs transcript buffer overflow on a meeting born from /hive join (#259)", async () => {
+    const lines: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      debug: () => undefined,
+      info: (msg, fields) => lines.push({ msg, fields }),
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    await boot({ QUORUM_TRANSCRIPT_BUFFER: "2" }, log);
+    // The slash command creates the Meeting; approving it reuses that exact instance, so the
+    // eviction wiring has to live on the adapter's construction too, not only the service's.
+    rt.client.emit("interactionCreate", interaction({ sub: "join" }));
+    await until(() =>
+      H()
+        .q.quorum.registry.all()
+        .some((m) => m.state === "requested"),
+    );
+    const requested = H()
+      .q.quorum.registry.all()
+      .find((m) => m.state === "requested");
+    const approved = await H().call("meeting.join", {
+      platform: "discord",
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+    });
+    expect(approved).toMatchObject({ ok: true, meeting_id: requested?.id, state: "live" });
+
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    const speakers = ["500010", "500011", "500012"];
+    for (const userId of speakers) {
+      channel.members.set(userId, member(userId, `Sim ${userId.slice(-1)}`, true));
+      conn.speaking.emit("start", userId);
+      const stream = conn.streams.get(userId);
+      for (let i = 0; i < 25; i++) stream?.emit("data", pcm48(20));
+      stream?.emit("end");
+    }
+    await until(() => H().q.quorum.registry.get(requested?.id as string)?.lastSeq === 3);
+
+    // Seq 1 was evicted from both bounded buffers (QUORUM_TRANSCRIPT_BUFFER=2).
+    const tr = await H().call("transcript.read", { meeting_id: requested?.id as string });
+    expect(tr).toMatchObject({ ok: true, next_seq: 3, truncated: true });
+    const overflows = lines.filter(
+      (l) => l.msg === "transcript buffer overflow: oldest history dropped",
+    );
+    expect(overflows.map((l) => l.fields?.buffer).sort()).toEqual(["replay", "segments"]);
+    for (const line of overflows) {
+      expect(line.fields).toMatchObject({
+        meeting_id: requested?.id,
+        from_seq: 1,
+        buffer_size: 2,
+      });
+    }
   });
 
   it("lets hive decline a request, expires stale ones, and answers misuse", async () => {
@@ -1586,6 +1685,41 @@ describe("DiscordAdapter lifecycle", () => {
     const { a: g4, lines: l4 } = adapter(r4, { QUORUM_DISCORD_COMMANDS: "global" });
     await g4.start("t");
     expect(l4.some((l) => l.includes("global refused"))).toBe(true);
+  });
+
+  it("registers and answers the command under QUORUM_DISCORD_COMMAND_NAME", async () => {
+    const r = fakeRuntime();
+    const g = new FakeGuild("777777");
+    r.client.guildMap.set(g.id, g);
+    const { a } = adapter(r, { QUORUM_DISCORD_COMMAND_NAME: "notes" });
+    await a.start("t");
+    expect(g.commandSets).toEqual([[discordCommand("notes")]]);
+    expect(discordCommand("notes").description).toBe(
+      "Ask notes to take notes in your voice channel",
+    );
+
+    const old = interaction({ sub: "join", command: "hive" });
+    r.client.emit("interactionCreate", old);
+    const cases = [
+      [interaction({ sub: "join", command: "notes", guildId: null }), "Use /notes in a server."],
+      [
+        interaction({ sub: "join", command: "notes", channelId: null }),
+        "Join a voice channel first, then run /notes join.",
+      ],
+      [interaction({ sub: "leave", command: "notes" }), "Notes is not in a voice channel here."],
+      [
+        interaction({ sub: "join", command: "notes" }),
+        "Asked notes to join this voice channel. It joins once approved.",
+      ],
+      [interaction({ sub: "join", command: "notes" }), "Notes is already waiting for approval."],
+    ] as const;
+    for (const [i, msg] of cases) {
+      r.client.emit("interactionCreate", i);
+      await until(() => i.replies.length === 1);
+      expect(i.replies[0]?.content).toBe(msg);
+    }
+    expect(old.replies).toEqual([]);
+    await a.close();
   });
 
   it("answers platform_unavailable before login completes and ends live meetings on close", async () => {
@@ -1884,6 +2018,100 @@ describe("Discord voice watchdog", () => {
     await until(() => fourth.state === "failed", 5000);
     expect(fourth.reason).toBe("audio_connection_lost");
     await adapter.close();
+  });
+});
+
+describe("Discord gateway observability", () => {
+  /** The discord gauge from /metrics: the meeting-degraded runbook's health signal. */
+  async function gauge(): Promise<number> {
+    const text = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    return Number(/quorum_adapter_connected\{adapter="discord"\} (\d)/.exec(text)?.[1]);
+  }
+
+  async function untilGauge(want: number, timeoutMs = 4000): Promise<void> {
+    const start = Date.now();
+    while ((await gauge()) !== want) {
+      if (Date.now() - start > timeoutMs) throw new Error(`gauge did not reach ${want}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  it("logs the loss, drops the gauge past the grace and restores it on resume", async () => {
+    const out: string[] = [];
+    await boot(
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      createLogger("info", (l) => out.push(l)),
+    );
+    const warns = () => out.filter((l) => l.includes('"warn"'));
+    expect(await gauge()).toBe(1);
+
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    expect(warns().some((l) => l.includes("gateway connection lost"))).toBe(true);
+    expect(warns().some((l) => l.includes('"code":1006'))).toBe(true);
+    // Within the grace the gauge stays up: discord.js reconnects on its own.
+    rt.client.emit("shardReconnecting", 0);
+    expect(out.some((l) => l.includes("gateway reconnecting"))).toBe(true);
+    expect(await gauge()).toBe(1);
+
+    await untilGauge(0);
+    expect(warns().some((l) => l.includes("reporting disconnected"))).toBe(true);
+    // A disconnect during an already-reported outage repeats the warn and changes nothing.
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    expect(warns().filter((l) => l.includes("gateway connection lost"))).toHaveLength(2);
+    expect(await gauge()).toBe(0);
+    // What the runbook promises for a 0 gauge: Discord tools answer platform_unavailable.
+    expect(
+      await H().call("meeting.join", { platform: "discord", guild_id: GUILD, channel_id: CHANNEL }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "platform_unavailable", message: expect.stringContaining("gateway") },
+    });
+
+    // A client error is logged, not an unhandled event on the client's emitter.
+    rt.client.emit("error", new Error("read ECONNRESET"));
+    expect(warns().some((l) => l.includes("gateway error"))).toBe(true);
+
+    rt.client.emit("shardResume", 12, 0);
+    expect(out.some((l) => l.includes("gateway connection resumed"))).toBe(true);
+    expect(out.some((l) => l.includes("gateway connection re-established"))).toBe(true);
+    expect(await gauge()).toBe(1);
+    // The bot serves meetings again.
+    await joinDiscord();
+  });
+
+  it("keeps the gauge up when the gateway resumes within the grace", async () => {
+    const out: string[] = [];
+    await boot(
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      createLogger("info", (l) => out.push(l)),
+    );
+    rt.client.emit("shardDisconnect", { code: 1000 }, 0);
+    rt.client.emit("shardReconnecting", 0);
+    rt.client.emit("shardResume", 3, 0);
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(await gauge()).toBe(1);
+    expect(out.some((l) => l.includes("reporting disconnected"))).toBe(false);
+    await joinDiscord();
+  });
+
+  it("restores the gauge on a fresh ready after the session was invalidated", async () => {
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" });
+    // 4009: authentication timeout - discord.js re-identifies instead of resuming.
+    rt.client.emit("shardDisconnect", { code: 4009 }, 0);
+    await untilGauge(0);
+    rt.client.emit("clientReady");
+    expect(await gauge()).toBe(1);
+    await joinDiscord();
+  });
+
+  it("never drops the gauge when the grace is turned off", async () => {
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" });
+    rt.client.emit("shardDisconnect", { code: 1006 }, 0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await gauge()).toBe(1);
+    await joinDiscord();
   });
 });
 

@@ -29,11 +29,18 @@ body: raw mono 16 kHz s16le PCM, the turn audio so far (the last 8 s are scored)
 
 200 {"complete": true, "probability": 0.93, "latency_ms": 42.1, "model": "smart-turn-v3.2-cpu"}
 400 empty body, odd byte count, missing Content-Length
+401 missing or wrong X-API-Key (when a token is set)
 413 body over 32 s
 415 Content-Type other than application/octet-stream
 
 GET /healthz -> {"ok": true, "model": "smart-turn-v3.2-cpu"}
 ```
+
+Both routes require an `X-API-Key` header matching `--token` / `SMART_TURN_TOKEN` when one
+is set (compared in constant time, like the transcription service's service token). The
+server refuses to start with no token unless `--insecure` /
+`SMART_TURN_ALLOW_UNAUTHENTICATED=1` explicitly opts into unauthenticated access, so an
+unauthenticated sidecar is always a deliberate choice rather than a default.
 
 The model is `smart-turn-v3.2-cpu.onnx` (BSD-2-Clause, `pipecat-ai/smart-turn-v3`), 8,679,182
 bytes. It is fetched by `fetch-model.sh` with a pinned SHA-256 and is not committed.
@@ -44,8 +51,13 @@ bytes. It is fetched by `fetch-model.sh` with a pinned SHA-256 and is not commit
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ./fetch-model.sh .
-python server.py --model ./smart-turn-v3.2-cpu.onnx --port 8081
+token="$(openssl rand -hex 16)"
+python server.py --model ./smart-turn-v3.2-cpu.onnx --port 8081 --token "$token"
 ```
+
+Without `--token` the server refuses to start unless `--insecure`
+(`SMART_TURN_ALLOW_UNAUTHENTICATED=1`) is given; the token can also come from
+`SMART_TURN_TOKEN`. The bind defaults to `127.0.0.1`.
 
 Tests (the model shape test needs `SMART_TURN_MODEL`):
 
@@ -61,12 +73,19 @@ the recording session and `fixture/prepare.sh`:
 SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python score.py /path/to/fixture --json c1.json
 ```
 
-Docker:
+Docker (the image binds `127.0.0.1`, so `--network host` reaches it on loopback; a
+`-p` publish needs `-e SMART_TURN_HOST=0.0.0.0`, which is the deployment's explicit
+choice, and a token):
 
 ```
 docker build -t smart-turn-sidecar .
-docker run --rm -p 8081:8081 smart-turn-sidecar
+token="$(openssl rand -hex 16)"
+docker run --rm --network host -e SMART_TURN_TOKEN="$token" smart-turn-sidecar
 ```
+
+CI builds this image and polls the running container's `/healthz` (#253), so a broken
+Dockerfile, a dependency bump that fails in the slim base, or a bad model URL or checksum
+in `fetch-model.sh` fails the build before it reaches a deploy-time `docker build`.
 
 ## Scorecard (synthetic fixture, 2026-12-04)
 
