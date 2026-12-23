@@ -15,6 +15,8 @@ export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+/** The two `/events` subscription modes: one meeting's stream, or every meeting's. */
+export type SseScope = "meeting" | "all";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -119,6 +121,41 @@ class HistogramFamily {
   }
 }
 
+class GaugeFamily {
+  private readonly series = new Map<string, { labels: Labels; value: number }>();
+
+  constructor(
+    private readonly name: string,
+    private readonly help: string,
+  ) {}
+
+  inc(labels: Labels): void {
+    this.add(labels, 1);
+  }
+
+  dec(labels: Labels): void {
+    this.add(labels, -1);
+  }
+
+  private add(labels: Labels, delta: number): void {
+    const k = keyOf(labels);
+    const s = this.series.get(k);
+    if (s) {
+      s.value += delta;
+    } else {
+      this.series.set(k, { labels, value: delta });
+    }
+  }
+
+  render(): string[] {
+    const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`];
+    for (const { labels, value } of this.series.values()) {
+      lines.push(`${this.name}${renderLabels(labels)} ${value}`);
+    }
+    return lines;
+  }
+}
+
 export class Metrics {
   private readonly toolCalls = new CounterFamily(
     "quorum_tool_calls_total",
@@ -167,6 +204,14 @@ export class Metrics {
   private readonly mcpRejections = new CounterFamily(
     "quorum_mcp_requests_rejected_total",
     "MCP requests rejected at the /mcp transport layer (wrong method, unparseable or oversized body), by status.",
+  );
+  private readonly sseClients = new GaugeFamily(
+    "quorum_sse_clients",
+    "SSE /events streams currently connected, by subscription scope.",
+  );
+  private readonly sseEventsSent = new CounterFamily(
+    "quorum_sse_events_sent_total",
+    "SSE events written to connected /events streams, snapshot and replay included.",
   );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
@@ -231,6 +276,21 @@ export class Metrics {
     this.mcpRejections.inc({ status: MCP_STATUSES.has(code) ? code : "other" });
   }
 
+  /** An SSE /events stream established; `scope` is its subscription mode. */
+  sseClientConnected(scope: SseScope): void {
+    this.sseClients.inc({ scope });
+  }
+
+  /** An SSE /events stream closed, by the consumer or by quorum ending it. */
+  sseClientDisconnected(scope: SseScope): void {
+    this.sseClients.dec({ scope });
+  }
+
+  /** One event written to a connected /events stream: snapshot, replay or live. */
+  sseEventSent(): void {
+    this.sseEventsSent.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -273,6 +333,8 @@ export class Metrics {
       ...this.sayDeliveryFailures.render(),
       ...this.outboxEvictions.render(),
       ...this.mcpRejections.render(),
+      ...this.sseClients.render(),
+      ...this.sseEventsSent.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -38,22 +38,23 @@ call names a meeting, so failures can be attributed to one meeting with
 several live. A `meeting.join` that fails carries no id in its tool result;
 its own `meeting.join failed` line logs the id quorum minted for it.
 
-| Signal                                                                            | What people see                                                          | Go to                           |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
-| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
-| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport) |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
-| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription) |
-| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription) |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
-| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                     |
-| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
-| `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy          | [Discord](#discord)             |
-| `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy       | [Discord](#discord)             |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
-| `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it              | the process supervisor's logs   |
+| Signal                                                                            | What people see                                                          | Go to                             |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------- |
+| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                     |
+| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport)   |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription)   |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                | [Transcription](#transcription)   |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript       | [Transcription](#transcription)   |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                       |
+| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                       |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)               |
+| `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy          | [Discord](#discord)               |
+| `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy       | [Discord](#discord)               |
+| `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing           | [Event delivery](#event-delivery) |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)       |
+| `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it              | the process supervisor's logs     |
 
 Every adapter series — `vexa`, `discord` and `companion` alike — exists only
 when that adapter is configured; a missing series is a configuration question,
@@ -312,6 +313,38 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    quieter capture (a headset, a closer mic). The same fallback for every
    stream at once is a load failure, which logs
    `discord: RNNoise failed to load` once at start and is not counted here.
+
+## Event delivery
+
+Logs: `sse client connected`, `sse client disconnected` (info, one line per
+consumer; a stream quorum ends itself because the meeting was removed logs no
+disconnect line).
+
+Hive consumes the meeting through `GET /events`. Every other signal in this
+runbook is about joining, transcribing and speaking; these two are about
+delivery to the consumer. A meeting that transcribes fine on quorum's side but
+that hive and Spektacular stop hearing is an event-delivery problem, and
+without them it is invisible: a stalled consumer is indistinguishable from no
+consumer, because quorum keeps writing events and heartbeats into a socket no
+one reads.
+
+1. `quorum_sse_clients{scope="meeting"}` counts streams for one meeting
+   (`?meeting_id=`), `{scope="all"}` the shared stream of every meeting. Hive
+   holds one `meeting` stream per meeting it follows. `0` while meetings are
+   live means no consumer is attached at all — a hive-side misconfiguration or
+   a hive that never subscribed, not a quorum outage; `quorum_tool_calls_total`
+   still moves in that state, because hive talks MCP over `/mcp`.
+2. `quorum_sse_events_sent_total` rising between two reads a minute apart
+   confirms the feed is actively delivering, not just attached. Flat while a
+   meeting transcribes (the transcript signals above are healthy) means the
+   consumer stopped reading: quorum cannot see through a half-dead connection,
+   it just fills the socket buffer. Restarting the consumer is safe — it
+   reconnects with `after_seq` and replays what it missed, as far back as the
+   bounded replay buffer holds (see `QUORUM_TRANSCRIPT_BUFFER`).
+3. A flapping consumer shows as repeated `sse client connected` /
+   `sse client disconnected` pairs in stderr. Fix the consumer side (its
+   supervision, its token, its reconnect loop); nothing in quorum keeps a
+   client connected.
 
 ## Tool errors
 

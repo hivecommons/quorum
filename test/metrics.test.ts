@@ -172,6 +172,34 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
     expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
     expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    expect(text).not.toContain("quorum_sse_clients{");
+    expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
+    expect(text).not.toContain("quorum_sse_events_sent_total{");
+  });
+
+  it("counts connected SSE clients by scope and the events written to them", () => {
+    const m = new Metrics();
+    m.sseClientConnected("all");
+    m.sseClientConnected("all");
+    m.sseClientConnected("meeting");
+    m.sseEventSent();
+    m.sseEventSent();
+    m.sseEventSent();
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    expect(text).toContain('quorum_sse_clients{scope="all"} 2');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+    expect(text).toContain("quorum_sse_events_sent_total 3");
+    // No labels on the events counter: delivery volume is one number, not one per scope.
+    expect(text).not.toContain("quorum_sse_events_sent_total{");
+    // A disconnect brings the gauge back down; the series stays so a scrape reads 0, not
+    // a missing series an operator could mistake for "never configured".
+    m.sseClientDisconnected("all");
+    m.sseClientDisconnected("all");
+    text = m.render();
+    expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

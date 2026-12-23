@@ -240,6 +240,54 @@ describe("HTTP surface", () => {
     sse.close();
   });
 
+  it("counts SSE clients and events sent, logging connect and consumer-side close", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      const scrape = (): Promise<Response> =>
+        fetch(h2.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } });
+      const scrapeUntil = async (pred: (text: string) => boolean): Promise<void> => {
+        for (let i = 0; i < 150; i++) {
+          if (pred(await (await scrape()).text())) {
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw new Error(`scrape never matched: ${await (await scrape()).text()}`);
+      };
+      const m = new Meeting({ platform: "zoom", bufferSize: 5, state: "live" });
+      h2.q.quorum.registry.add(m);
+      const all = await openSse(`${h2.q.url}/events`);
+      await all.waitFor((e) => e.length === 1);
+      const one = await openSse(`${h2.q.url}/events?meeting_id=${m.id}`);
+      await one.waitFor((e) => e.length === 1);
+      // Both streams are attached, each wrote its one snapshot event.
+      const text = await (await scrape()).text();
+      expect(text).toContain('quorum_sse_clients{scope="all"} 1');
+      expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+      expect(text).toContain("quorum_sse_events_sent_total 2");
+      // A consumer that goes away drops its own scope's gauge and logs the close quorum
+      // did not initiate itself.
+      all.close();
+      await scrapeUntil((t) => t.includes('quorum_sse_clients{scope="all"} 0'));
+      // A stream quorum ends itself, because the meeting was removed, brings the gauge down
+      // without a disconnect line: that close is the normal end of the stream.
+      h2.q.quorum.registry.remove(m.id);
+      await scrapeUntil((t) => t.includes('quorum_sse_clients{scope="meeting"} 0'));
+      const connects = lines.filter((l) => l.msg === "sse client connected");
+      expect(connects).toHaveLength(2);
+      expect(connects[0]).toMatchObject({ level: "info", scope: "all" });
+      expect(connects[1]).toMatchObject({ level: "info", scope: "meeting" });
+      const disconnects = lines.filter((l) => l.msg === "sse client disconnected");
+      expect(disconnects).toHaveLength(1);
+      expect(disconnects[0]).toMatchObject({ level: "info", scope: "all" });
+      one.close();
+    } finally {
+      await h2.close();
+    }
+  });
+
   it("answers platform_unavailable for Vexa platforms when QUORUM_VEXA_URL is unset", async () => {
     expect(
       await h.call("meeting.join", {
