@@ -39,9 +39,9 @@ describe("loadConfig", () => {
     expect(c.chatMaxChars).toBe(2000);
     expect(c.transcriptBuffer).toBe(DEFAULTS.transcriptBuffer);
     expect(c.transcribeHotwords).toContain("pull request");
-    expect(c.transcribeHotwords).toContain("Betty");
-    // "leave" right after the name: further down the list "Betty leave." is heard as "Betty Lee".
-    expect(c.transcribeHotwords.slice(0, 2)).toEqual(["Betty", "leave"]);
+    // "leave" first so it lands right after the name hint: further down the list
+    // "<name> leave." is heard as a surname ("Betty leave." as "Betty Lee").
+    expect(c.transcribeHotwords.slice(0, 2)).toEqual(["leave", "pull request"]);
     expect(c.discordSilenceMs).toBe(500);
     expect(c.discordCommands).toBe("guild");
     expect(c.vexaVoiceDefault).toBe(false);
@@ -146,23 +146,41 @@ describe("loadConfig", () => {
     ).toMatchObject({ companionConnectedMs: 9000, companionToneTtlMs: 1500 });
   });
 
-  it("sends the project's vocabulary as default hotwords, the name, leave and hive first", () => {
+  it("defaults to neutral hotwords: the removal phrase and general meeting vocabulary, not one consumer's jargon", () => {
     const words = loadConfig({}).transcribeHotwords;
     expect(words.join(", ")).toBe(DEFAULT_TRANSCRIBE_HOTWORDS);
-    expect(words.slice(0, 4)).toEqual(["Betty", "leave", "hive", "hive queue"]);
-    for (const w of [
-      "Kubernetes",
+    // "leave" first: it follows the always-sent name hint, so "<name> leave." is not heard
+    // as a surname. The rest is vocabulary any software meeting says, not hive's project
+    // vocabulary: no repo names, no attendant persona, no project jargon.
+    expect(words.slice(0, 2)).toEqual(["leave", "pull request"]);
+    for (const w of ["PR", "issue", "docs", "Kubernetes", "RFC"]) {
+      expect(words).toContain(w);
+    }
+    for (const hive of [
+      "Betty",
+      "hive",
+      "hive queue",
+      "board pressure",
+      "crux",
+      "dibs",
+      "homebrew-hive",
+      "hotshot",
+      "pluk",
+      "promptargs",
+      "rationguard",
+      "quorum",
+      "vexa",
+      "quorum-companion",
       "KubeCon",
       "CNCF",
       "Spektacular",
       "Spek",
       "Plaud",
-      "RFC",
       "inbox",
       "spoke",
       "hub",
     ]) {
-      expect(words).toContain(w);
+      expect(words).not.toContain(hive);
     }
     expect(loadConfig({ QUORUM_TRANSCRIBE_HOTWORDS: "alpha, beta" }).transcribeHotwords).toEqual([
       "alpha",

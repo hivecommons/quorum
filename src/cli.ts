@@ -3,11 +3,13 @@ import { createLogger, parseLevel, type Logger } from "./log.js";
 import { startQuorum, type AdapterFactory, type RunningQuorum } from "./app.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 import { discordAdapters } from "./discord/index.js";
+import { runProbe } from "./probe.js";
 
 const USAGE = `quorum ${VERSION} (${CONTRACT_VERSION})
 
 Usage:
   quorum serve      Run the MCP server (configuration from QUORUM_* env vars; see README)
+  quorum probe      Join disposable meetings and assert live transcript within bounds (see README)
   quorum version    Print the version
   quorum help       Show this help
 `;
@@ -30,6 +32,9 @@ export async function main(argv: string[], io: CliIo): Promise<number | RunningQ
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     io.out(USAGE);
     return 0;
+  }
+  if (cmd === "probe") {
+    return runProbe(argv.slice(1), io);
   }
   if (cmd !== "serve") {
     io.err(`unknown command: ${cmd}\n\n${USAGE}`);
