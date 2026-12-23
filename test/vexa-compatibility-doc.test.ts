@@ -57,6 +57,7 @@ describe("docs/vexa-compatibility.md", () => {
       chatStatus: () => c.chatStatus(PLATFORM, NATIVE, REQUEST),
       speak: () => c.speak(PLATFORM, NATIVE, "line"),
       speakStatus: () => c.speakStatus(PLATFORM, NATIVE, REQUEST),
+      stopSpeaking: () => c.stopSpeaking(PLATFORM, NATIVE),
       deleteMeeting: () => c.deleteMeeting(PLATFORM, NATIVE),
       listBots: () => c.listBots(PLATFORM),
     };

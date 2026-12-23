@@ -59,6 +59,7 @@ either changes.
 | `POST /bots/{platform}/{native_id}/chat`              | `chat.post`                                  |
 | `GET /bots/{platform}/{native_id}/chat/{request_id}`  | `chat.post {confirm:true}` (delivery record) |
 | `POST /bots/{platform}/{native_id}/speak`             | `say`, `say.tone`                            |
+| `DELETE /bots/{platform}/{native_id}/speak`           | `say.cancel` of a line already sent          |
 | `GET /bots/{platform}/{native_id}/speak/{request_id}` | `say` confirm (playback record)              |
 | `DELETE /meetings/{platform}/{native_id}`             | `meeting.delete`                             |
 
@@ -120,7 +121,8 @@ Vexa-ai/vexa.
   `voiceAgentEnabled`) — what is missing is the route that triggers it and the record that
   reports it. The fork carries both (hivecommons/vexa#3, #13), which is why `say` and `say.tone`
   work on the shared deployment. Upstream's declared `DELETE …/speak` (stop) is waived the same
-  way; quorum does not call it (`say.cancel` on Vexa is always 0, by contract).
+  way, so on upstream `say.cancel` still drops lines queued at quorum but cannot stop a line
+  the bot already started (the adapter logs the failed stop).
 
 The required-patches list for full parity on upstream Vexa is therefore short: the speak route
 with its playback ledger, and the Teams chat sender (fork #2, #10, #12, #19). Both are
