@@ -20,6 +20,7 @@ import {
   Segmenter,
   type OpenUtterance,
   type Utterance,
+  type VadDrop,
 } from "./segmenter.js";
 
 /**
@@ -30,6 +31,10 @@ import {
  *
  * Each channel is segmented at silences (segmenter.ts) and every utterance is transcribed by the
  * shared Whisper service, one at a time per meeting so segments keep their spoken order.
+ * Utterances the energy gate discards as noise never reach transcription, so they are counted in
+ * quorum_companion_vad_dropped_total and logged (one debug line per drop, one warn per window
+ * with many), else a QUORUM_COMPANION_VAD_THRESHOLD tuned above the speaker's level would empty
+ * the transcript with every other signal green.
  *
  * Text segments (QUORUM_COMPANION_TEXT_SEGMENTS, off by default, spike B on
  * hivecommons/hive#21410): a companion that transcribes on the person's own computer POSTs the
@@ -80,6 +85,15 @@ const MS_PER_S = 1000;
  * by waiting for it to end. Each warn names every seq evicted since the previous one.
  */
 const OUTBOX_WARN_INTERVAL_MS = 60_000;
+/**
+ * The VAD drop window: a channel whose gate is tuned above the speaker's level drops every
+ * utterance, so bursts are summarized by rate, not by waiting for them to end. A window with
+ * fewer drops than VAD_WARN_DROPS is the gate doing its job on noise and stays at debug level;
+ * drops scattered across windows never add up to the threshold.
+ */
+const VAD_WARN_INTERVAL_MS = 60_000;
+/** Utterances dropped in one window before the summary is written at warn level. */
+const VAD_WARN_DROPS = 10;
 /** The speaker every `call` segment is attributed to: the meeting client mixes everyone else. */
 export const CALL_SPEAKER: Person = { id: "call", name: "Call" };
 export const DEFAULT_HOST_NAME = "Host";
@@ -218,6 +232,13 @@ interface ChannelState {
   early: Early | undefined;
   /** The clip this channel's speech already stopped, so a clip is cancelled at most once. */
   bargedClipId: number | undefined;
+  /** VAD drops counted in the current window, and their speech ms. */
+  vadDrops: number;
+  vadDroppedSpeechMs: number;
+  /** When the current VAD drop window started (undefined: no drops counted yet). */
+  vadWindowAt: number | undefined;
+  /** When the last VAD drop summary was written (undefined: never). */
+  vadSummaryAt: number | undefined;
 }
 
 /**
@@ -314,27 +335,9 @@ export class CompanionAdapter implements PlatformAdapter {
       );
     }
     const { config } = this.opts;
-    const channels = new Map<CompanionChannel, ChannelState>();
-    for (const c of COMPANION_CHANNELS) {
-      channels.set(c, {
-        segmenter: new Segmenter({
-          silenceMs: config.companionSilenceMs,
-          minSpeechMs: config.companionMinSpeechMs,
-          maxSegmentMs: config.companionMaxSegmentS * MS_PER_S,
-          threshold: config.companionVadThreshold,
-        }),
-        nextSeq: 0,
-        textNextSeq: 0,
-        clockOffsetMs: Number.POSITIVE_INFINITY,
-        speechEndMs: 0,
-        speechEndReceivedAt: 0,
-        early: undefined,
-        bargedClipId: undefined,
-      });
-    }
-    this.live.set(meeting.id, {
+    const live: Live = {
       hostName: args.hostName?.trim() || DEFAULT_HOST_NAME,
-      channels,
+      channels: new Map<CompanionChannel, ChannelState>(),
       outbox: [],
       outboxSeq: 0,
       outboxEvictedFirst: undefined,
@@ -351,7 +354,31 @@ export class CompanionAdapter implements PlatformAdapter {
       sayChain: Promise.resolve(),
       saysInFlight: 0,
       sayGeneration: 0,
-    });
+    };
+    for (const c of COMPANION_CHANNELS) {
+      const state: ChannelState = {
+        segmenter: new Segmenter({
+          silenceMs: config.companionSilenceMs,
+          minSpeechMs: config.companionMinSpeechMs,
+          maxSegmentMs: config.companionMaxSegmentS * MS_PER_S,
+          threshold: config.companionVadThreshold,
+          onDrop: (drop) => this.vadDropped(meeting, c, state, drop),
+        }),
+        nextSeq: 0,
+        textNextSeq: 0,
+        clockOffsetMs: Number.POSITIVE_INFINITY,
+        speechEndMs: 0,
+        speechEndReceivedAt: 0,
+        early: undefined,
+        bargedClipId: undefined,
+        vadDrops: 0,
+        vadDroppedSpeechMs: 0,
+        vadWindowAt: undefined,
+        vadSummaryAt: undefined,
+      };
+      live.channels.set(c, state);
+    }
+    this.live.set(meeting.id, live);
     meeting.setState("live");
   }
 
@@ -468,6 +495,58 @@ export class CompanionAdapter implements PlatformAdapter {
       speech_ms: open.speechMs,
     });
     speech.settle("cancelled");
+  }
+
+  /**
+   * One utterance the energy VAD discarded as noise (its speech never reached
+   * QUORUM_COMPANION_MIN_SPEECH_MS), through the callback the segmenter was built with. The audio
+   * is gone before transcription, so no other signal moves: each drop is counted in
+   * `quorum_companion_vad_dropped_total` and logged at debug, and a window with many drops is
+   * summarized once at warn, so a QUORUM_COMPANION_VAD_THRESHOLD tuned above the speaker's level
+   * is visible at the default log level without one line per utterance.
+   */
+  private vadDropped(
+    meeting: Meeting,
+    channel: CompanionChannel,
+    state: ChannelState,
+    drop: VadDrop,
+  ): void {
+    this.opts.metrics?.companionVadDropped(channel);
+    this.opts.log.debug("companion: utterance dropped by the VAD noise gate", {
+      meeting_id: meeting.id,
+      channel,
+      speech_ms: drop.speechMs,
+      duration_ms: drop.durationMs,
+    });
+    const now = this.now();
+    // A window that has gone stale starts over, so drops scattered across windows never add up
+    // to the threshold: only a rate does.
+    if (state.vadWindowAt === undefined || now - state.vadWindowAt >= VAD_WARN_INTERVAL_MS) {
+      state.vadWindowAt = now;
+      state.vadDrops = 0;
+      state.vadDroppedSpeechMs = 0;
+    }
+    state.vadDrops += 1;
+    state.vadDroppedSpeechMs += drop.speechMs;
+    const canWarn =
+      state.vadSummaryAt === undefined || now - state.vadSummaryAt >= VAD_WARN_INTERVAL_MS;
+    if (state.vadDrops < VAD_WARN_DROPS || !canWarn) {
+      return;
+    }
+    state.vadSummaryAt = now;
+    this.opts.log.warn(
+      "companion: VAD noise gate dropped many utterances; speech may be missing from the transcript",
+      {
+        meeting_id: meeting.id,
+        channel,
+        drops: state.vadDrops,
+        speech_ms: Math.round(state.vadDroppedSpeechMs),
+        min_speech_ms: this.opts.config.companionMinSpeechMs,
+        vad_threshold: this.opts.config.companionVadThreshold,
+      },
+    );
+    state.vadDrops = 0;
+    state.vadDroppedSpeechMs = 0;
   }
 
   private speaker(live: Live, channel: CompanionChannel): Person {

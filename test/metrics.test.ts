@@ -107,6 +107,8 @@ describe("Metrics", () => {
     expect(text).toContain("quorum_companion_outbox_lines_evicted_total 2");
     // No meeting or route label: an outbox overflow is one number, not one per meeting.
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+    expect(text).toContain("# TYPE quorum_companion_vad_dropped_total counter");
+    expect(text).not.toContain("quorum_companion_vad_dropped_total{");
   });
 
   it("renders the process start time and build info as constant series", () => {
@@ -173,6 +175,17 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_vexa_ws_events_total{event="dropped_frame"} 1');
     expect(text).toContain('quorum_vexa_ws_events_total{event="pong_timeout"} 1');
     expect(text).toContain('quorum_vexa_ws_events_total{event="error"} 1');
+  });
+
+  it("counts VAD-dropped companion utterances by channel", () => {
+    const m = new Metrics();
+    m.companionVadDropped("call");
+    m.companionVadDropped("mic");
+    m.companionVadDropped("mic");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_vad_dropped_total counter");
+    expect(text).toContain('quorum_companion_vad_dropped_total{channel="call"} 1');
+    expect(text).toContain('quorum_companion_vad_dropped_total{channel="mic"} 2');
   });
 
   it("renders a family header even with no series yet", () => {

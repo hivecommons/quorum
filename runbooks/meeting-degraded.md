@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -51,6 +51,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                                            | [Transcription](#transcription)   |
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                                        | [Transcription](#transcription)   |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript                               | [Transcription](#transcription)   |
+| `quorum_companion_vad_dropped_total` rising                                       | Companion: transcript empty or missing speech while every other signal is green                  | [Transcription](#transcription)   |
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent                         | [TTS](#tts)                       |
 | `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy                          | [TTS](#tts)                       |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                      | [Discord](#discord)               |
@@ -86,6 +87,7 @@ time() - quorum_process_start_time_seconds < 120
 increase(quorum_audio_packets_dropped_total[5m]) > 0
 sum(quorum_meetings{state="failed"}) > 0
 sum by (event) (increase(quorum_vexa_ws_events_total[5m])) > 0
+sum by (channel) (increase(quorum_companion_vad_dropped_total[1m])) > 10
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
@@ -103,6 +105,9 @@ deploy trips it too; check stderr around the
 `quorum listening` line and whatever the host's process supervisor recorded
 for the exit that preceded it — the crash-restarting class in issue #145
 looks, from the counters alone, like a quiet minute.
+The VAD-drop threshold mirrors the warn quorum
+itself logs (10 utterances a minute on one channel): noise bursts stay under it,
+a gate tuned above the speaker's level does not.
 
 ## Meetings
 
@@ -223,6 +228,7 @@ Vexa `native_id` they could be routed to.
 
 Logs: `discord: transcription failed; segment dropped`,
 `companion: transcription failed; segment dropped`,
+`companion: VAD noise gate dropped many utterances`,
 `transcript buffer overflow: oldest history dropped`. All carry `meeting_id`.
 
 Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
@@ -261,7 +267,26 @@ replayed later.
    transcript while the gauge reads 1. That audio only drives barge-in, and
    quorum logs it once, at debug level:
    `companion: no transcriber; audio utterances are not transcribed`.
-5. A meeting longer than `QUORUM_TRANSCRIPT_BUFFER` (2000) final segments
+5. A companion transcript that is empty or missing speech while
+   `quorum_adapter_connected{adapter="companion"}` is 1, chunks answer 200 and
+   `quorum_upstream_requests_total{service="transcribe"}` stays healthy is the
+   energy VAD eating the speech, not the service: each utterance whose speech
+   never reaches `QUORUM_COMPANION_MIN_SPEECH_MS` is discarded as noise before
+   transcription, counted per channel in `quorum_companion_vad_dropped_total`
+   and logged at debug (`companion: utterance dropped by the VAD noise gate`,
+   with its speech and duration ms). Noise bursts are normal — the gate is doing
+   its job on them — so only a rate means missing speech: quorum summarizes one
+   warn a minute at most (`companion: VAD noise gate dropped many utterances`)
+   once a channel drops 10 utterances in a window. A sustained rise with healthy
+   transcription means the gate, not the service, is eating speech: lower
+   `QUORUM_COMPANION_VAD_THRESHOLD` (500 by default, on the int16 RMS scale) or
+   look at the person's mic setup — a quiet speaker, low mic gain or an
+   aggressive host-side noise gate on their computer drops whole utterances,
+   potentially a whole meeting's speech, while every exported signal stays
+   green. This is pre-transcription loss, upstream of both the retries above
+   and the buffer eviction below: nothing is counted in
+   `quorum_transcript_segments_dropped_total`.
+6. A meeting longer than `QUORUM_TRANSCRIPT_BUFFER` (2000) final segments
    evicts the oldest segments from its bounded buffer: the speech was
    transcribed, but a consumer that reads late, reconnects with an old
    `after_seq` cursor, or reads a long meeting from the start sees a

@@ -5,7 +5,7 @@ import {
   DEFAULT_HOST_NAME,
   isCompanionChannel,
 } from "../src/companion/adapter.js";
-import { FRAME_SAMPLES, rms, Segmenter } from "../src/companion/segmenter.js";
+import { FRAME_SAMPLES, rms, Segmenter, type VadDrop } from "../src/companion/segmenter.js";
 import { loadConfig } from "../src/config.js";
 import type { TtsClient } from "../src/tts.js";
 import type { Transcriber, TranscribeOptions } from "../src/transcribe.js";
@@ -89,6 +89,25 @@ describe("Segmenter", () => {
     expect(seg.push(concat(tone(40), silence(120)))).toEqual([]);
   });
 
+  it("reports each utterance dropped as noise, with its speech and duration", () => {
+    const drops: VadDrop[] = [];
+    const seg = new Segmenter({ ...opts, onDrop: (d) => drops.push(d) });
+    // Real speech closes as an utterance and reports nothing.
+    expect(seg.push(concat(tone(300), silence(120)))).toHaveLength(1);
+    expect(drops).toEqual([]);
+    // A noise burst (40 ms of speech, under the 60 ms minimum) is dropped and reported.
+    expect(seg.push(concat(tone(40), silence(120)))).toEqual([]);
+    // The utterance held 2 speech frames and closed at the 100 ms silence: 7 frames in all.
+    expect(drops).toEqual([{ durationMs: 140, speechMs: 40 }]);
+    // An open burst the channel never finished is dropped by flush, and reported too.
+    seg.push(tone(40));
+    expect(seg.flush()).toBeUndefined();
+    expect(drops).toEqual([
+      { durationMs: 140, speechMs: 40 },
+      { durationMs: 40, speechMs: 40 },
+    ]);
+  });
+
   it("shows the open utterance without closing it, and where its speech ended", () => {
     const seg = new Segmenter(opts);
     expect(seg.peek()).toBeUndefined();
@@ -141,6 +160,102 @@ describe("companion adapter without the platform plumbing", () => {
     });
     await expect(a.refresh()).resolves.toBeUndefined();
     await a.close();
+  });
+});
+
+describe("companion VAD drops", () => {
+  const T0 = 50_000;
+  /** The harness's segmenter settings: 100 ms silence, 60 ms minimum speech. */
+  const NOISE_MS = 40;
+
+  async function rig() {
+    const clock = { ms: T0 };
+    const lines: { level: "debug" | "warn"; msg: string; fields: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      debug: (msg, fields) => lines.push({ level: "debug", msg, fields: { ...(fields ?? {}) } }),
+      warn: (msg, fields) => lines.push({ level: "warn", msg, fields: { ...(fields ?? {}) } }),
+    };
+    const metrics = new Metrics();
+    const adapter = new CompanionAdapter({
+      config: loadConfig({
+        QUORUM_COMPANION_SILENCE_MS: "100",
+        QUORUM_COMPANION_MIN_SPEECH_MS: "60",
+      }),
+      log,
+      metrics,
+      transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
+      now: () => clock.ms,
+    });
+    const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
+    await adapter.join(meeting, { displayName: "Betty", voice: false });
+    return { adapter, meeting, clock, lines, metrics };
+  }
+
+  /** One noise burst per chunk: enough speech to open the gate, not enough to keep it. */
+  function burst(seq: number): { seq: number; body: Buffer } {
+    return { seq, body: bytes(concat(tone(NOISE_MS), silence(120))) };
+  }
+
+  it("counts each dropped utterance per channel and logs it at debug", async () => {
+    const r = await rig();
+    const b = burst(0);
+    r.adapter.audio(r.meeting, "call", b.seq, b.body);
+    expect(r.lines).toEqual([
+      {
+        level: "debug",
+        msg: "companion: utterance dropped by the VAD noise gate",
+        fields: { meeting_id: r.meeting.id, channel: "call", speech_ms: 40, duration_ms: 140 },
+      },
+    ]);
+    expect(r.metrics.render()).toContain('quorum_companion_vad_dropped_total{channel="call"} 1');
+    // Real speech on the other channel closes as an utterance: no drop, no line, no series.
+    r.adapter.audio(r.meeting, "mic", 0, bytes(concat(tone(300), silence(120))));
+    expect(r.lines).toHaveLength(1);
+    expect(r.metrics.render()).not.toContain('quorum_companion_vad_dropped_total{channel="mic"');
+  });
+
+  it("summarizes a burst once per window, and only a rate reaches it", async () => {
+    const r = await rig();
+    // Nine drops in a window is the gate doing its job on noise: debug lines, no warn.
+    for (let seq = 0; seq < 9; seq++) {
+      const b = burst(seq);
+      r.adapter.audio(r.meeting, "mic", b.seq, b.body);
+    }
+    expect(r.lines.filter((l) => l.level === "warn")).toEqual([]);
+    const tenth = burst(9);
+    r.adapter.audio(r.meeting, "mic", tenth.seq, tenth.body);
+    expect(r.lines.filter((l) => l.level === "warn")).toEqual([
+      {
+        level: "warn",
+        msg: "companion: VAD noise gate dropped many utterances; speech may be missing from the transcript",
+        fields: {
+          meeting_id: r.meeting.id,
+          channel: "mic",
+          drops: 10,
+          speech_ms: 400,
+          min_speech_ms: 60,
+          vad_threshold: 500,
+        },
+      },
+    ]);
+    // The burst keeps going within the window: counted, but the summary is not repeated.
+    const more = burst(10);
+    r.adapter.audio(r.meeting, "mic", more.seq, more.body);
+    expect(r.lines.filter((l) => l.level === "warn")).toHaveLength(1);
+    // A window later, the drops that remain do not add up to the threshold any more.
+    r.clock.ms += 60_001;
+    const late = burst(11);
+    r.adapter.audio(r.meeting, "mic", late.seq, late.body);
+    expect(r.lines.filter((l) => l.level === "warn")).toHaveLength(1);
+    expect(r.metrics.render()).toContain('quorum_companion_vad_dropped_total{channel="mic"} 12');
+  });
+
+  it("counts the utterance a flush discards when the meeting ends", async () => {
+    const r = await rig();
+    r.adapter.audio(r.meeting, "mic", 0, bytes(tone(NOISE_MS)));
+    await r.adapter.leave(r.meeting);
+    expect(r.metrics.render()).toContain('quorum_companion_vad_dropped_total{channel="mic"} 1');
   });
 });
 
@@ -994,6 +1109,18 @@ describe("companion platform end to end", () => {
     ).text();
     expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 1');
     sse.close();
+  });
+
+  it("counts a noise burst the VAD drops, without sending it to transcription", async () => {
+    const id = await join();
+    // 40 ms of speech under the 60 ms minimum: the gate eats the utterance before transcription.
+    const noise = bytes(concat(tone(40), silence(120)));
+    expect((await audio(id, "call", 0, noise)).status).toBe(200);
+    const metrics = await (
+      await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_companion_vad_dropped_total{channel="call"} 1');
+    expect(stt.bodies).toEqual([]);
   });
 
   it("queues chat lines for the companion window and confirms once they are fetched", async () => {

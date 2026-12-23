@@ -234,6 +234,10 @@ export class Metrics {
     "quorum_vexa_ws_events_total",
     "Vexa gateway websocket lifecycle events by event.",
   );
+  private readonly companionVadDrops = new CounterFamily(
+    "quorum_companion_vad_dropped_total",
+    "Companion utterances the energy VAD discarded as noise (speech under QUORUM_COMPANION_MIN_SPEECH_MS), by channel: audio never sent to transcription.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   private meetingsProvider: (() => readonly Meeting[]) | undefined;
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
@@ -300,6 +304,15 @@ export class Metrics {
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
   companionOutboxEvicted(): void {
     this.outboxEvictions.inc({});
+  }
+
+  /**
+   * A companion utterance the energy VAD discarded as noise (its speech never reached
+   * QUORUM_COMPANION_MIN_SPEECH_MS), by channel; the audio never reached transcription, so no
+   * other counter moves.
+   */
+  companionVadDropped(channel: "call" | "mic"): void {
+    this.companionVadDrops.inc({ channel });
   }
 
   /**
@@ -388,6 +401,7 @@ export class Metrics {
       ...this.discordVoiceRejoins.render(),
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
+      ...this.companionVadDrops.render(),
       ...this.mcpRejections.render(),
       ...this.sseClients.render(),
       ...this.sseEventsSent.render(),

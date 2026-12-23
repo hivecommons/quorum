@@ -7,7 +7,9 @@
  * starts at the first speech frame, ends once `silenceMs` of non-speech frames follow it (the
  * trailing silence is kept, it helps Whisper end the sentence), and is cut at `maxSegmentMs` so a
  * monologue still produces segments while it goes on. Utterances with less than `minSpeechMs` of
- * speech frames are dropped as noise.
+ * speech frames are dropped as noise: the drop is reported through `onDrop`, so it stays visible
+ * (a gate tuned above the speaker's level otherwise eats whole utterances with no other signal
+ * moving).
  *
  * `peek` shows the utterance still open, so the adapter can start transcribing it as soon as a
  * short silence follows the last speech and reuse that answer if the silence then runs to
@@ -24,6 +26,16 @@ export interface SegmenterOptions {
   minSpeechMs: number;
   maxSegmentMs: number;
   threshold: number;
+  /** Called once for every utterance dropped as noise (speech below `minSpeechMs`). */
+  onDrop?: (drop: VadDrop) => void;
+}
+
+/** An utterance the energy gate discarded as noise, and how much of it was speech. */
+export interface VadDrop {
+  /** Milliseconds of audio the utterance spanned, trailing silence included. */
+  durationMs: number;
+  /** Milliseconds of speech frames it held. */
+  speechMs: number;
 }
 
 export interface Utterance {
@@ -150,10 +162,15 @@ export class Segmenter {
 
   private close(): Utterance | undefined {
     const speechMs = this.speechMs;
+    const durationMs = this.frames.length * FRAME_MS;
     const u = this.build(this.frames);
     this.frames = [];
     this.speechMs = 0;
     this.silentMs = 0;
-    return speechMs < this.opts.minSpeechMs ? undefined : u;
+    if (speechMs < this.opts.minSpeechMs) {
+      this.opts.onDrop?.({ durationMs, speechMs });
+      return undefined;
+    }
+    return u;
   }
 }
