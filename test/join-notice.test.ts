@@ -151,6 +151,7 @@ describe("join notice", () => {
   });
 
   it("never fails the meeting when the chat refuses the notice, and says so in the log", async () => {
+    await restart({ QUORUM_JOIN_NOTICE: undefined }); // the notice on: the harness default is off
     fake.on("POST", /\/chat$/, { status: 409, body: { detail: "bot not admitted" } });
     const id = await joinMeet();
     goActive();
@@ -163,6 +164,7 @@ describe("join notice", () => {
   });
 
   it("warns when the platform never confirms the notice, and does not repost", async () => {
+    await restart({ QUORUM_JOIN_NOTICE: undefined }); // the notice on: the harness default is off
     fake.on("GET", /\/chat\/req1$/, { status: 200, body: { status: "queued" } });
     const id = await joinMeet();
     goActive();
