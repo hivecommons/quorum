@@ -103,10 +103,61 @@ export interface SayResult {
 }
 
 export class Quorum {
-  constructor(private readonly opts: QuorumOptions) {}
+  /**
+   * Meetings whose join notice was already posted (or attempted): one notice per meeting,
+   * however often the meeting re-reaches live or a consumer re-joins it.
+   */
+  private readonly noticed = new WeakSet<Meeting>();
+
+  constructor(private readonly opts: QuorumOptions) {
+    // The join notice (#240): the moment a meeting first goes live is the earliest a chat line
+    // can reach it, and it is the same moment on every platform, so one hook covers them all.
+    this.opts.registry.onEvent((e) => {
+      if (e.type === "state" && e.state === "live") {
+        void this.postJoinNotice(e.meeting_id);
+      }
+    });
+  }
 
   get registry(): Registry {
     return this.opts.registry;
+  }
+
+  /**
+   * Posts the join notice (QUORUM_JOIN_NOTICE, default DEFAULT_JOIN_NOTICE) in the meeting chat
+   * the first time a meeting goes live: the notice floor any consumer inherits, so a standalone
+   * operator's participants are told an agent transcribes even when no hive exists to say it.
+   * Never part of a tool result: best effort, logged either way, and never re-posted. The
+   * companion is exempt — no bot joins anything, and the desktop app's own consent prompt is the
+   * meeting's consent gate (docs/contract.md, "Companion audio").
+   */
+  private async postJoinNotice(meetingId: string): Promise<void> {
+    const text = this.opts.config.joinNotice;
+    if (!text) {
+      return;
+    }
+    const m = this.opts.registry.get(meetingId);
+    if (!m || m.platform === "companion" || this.noticed.has(m)) {
+      return;
+    }
+    this.noticed.add(m);
+    try {
+      const out = await this.adapter(m.platform).chat(m, text, { confirm: true });
+      if (out.delivery === "confirmed") {
+        this.opts.log.info("join notice posted", { meeting_id: m.id, platform: m.platform });
+      } else {
+        this.opts.log.warn("join notice not confirmed by the platform", {
+          meeting_id: m.id,
+          platform: m.platform,
+        });
+      }
+    } catch (err) {
+      this.opts.log.warn("join notice not posted", {
+        meeting_id: m.id,
+        platform: m.platform,
+        error: err instanceof QuorumError ? err.code : String(err),
+      });
+    }
   }
 
   private async run<T extends object>(fn: () => Promise<T>): Promise<ToolResult<T>> {

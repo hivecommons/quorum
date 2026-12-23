@@ -23,6 +23,18 @@ export const DEFAULT_TRANSCRIBE_HOTWORDS =
   "homebrew-hive, hotshot, pluk, promptargs, rationguard, quorum, vexa, quorum-companion, " +
   "Kubernetes, KubeCon, CNCF, Spektacular, Spek, Plaud, RFC, inbox, spoke, hub";
 
+/**
+ * The join notice (#240): the participant-facing floor every consumer inherits. Posted in the
+ * meeting chat when a meeting first goes live, so a person who never saw a consent prompt still
+ * learns that an agent joined and transcribes. QUORUM_JOIN_NOTICE replaces the text; set to an
+ * off word (off/none/false/no/0) or empty it is suppressed, which is what a consumer that posts
+ * its own notice (hive, meetings.consent_text) does.
+ */
+export const DEFAULT_JOIN_NOTICE =
+  "Note: an AI assistant has joined this meeting. It transcribes what is said and shares the " +
+  "transcript with its operator. Ask for it to leave, or for its transcript to be erased, at " +
+  "any time.";
+
 export const DEFAULTS = {
   listen: "127.0.0.1:8765",
   chatMaxChars: 2000,
@@ -204,6 +216,11 @@ export interface Config {
    * not a measured one: raise it once headroom numbers exist (#247).
    */
   maxMeetings: number;
+  /**
+   * The join notice text (QUORUM_JOIN_NOTICE, default DEFAULT_JOIN_NOTICE; #240). Undefined means
+   * no notice: the operator (or a consumer that posts its own, like hive) suppressed it.
+   */
+  joinNotice: string | undefined;
   logLevel: string | undefined;
 }
 
@@ -318,8 +335,32 @@ function commandName(env: Env): string {
   );
 }
 
+/** Set to one of these (or empty), QUORUM_JOIN_NOTICE posts no notice: the consumer's own stands. */
+const NOTICE_OFF = new Set(["", "off", "none", "false", "no", "0"]);
+
+/**
+ * The join notice text. Unset: the default floor. An off word or empty: suppressed — what a
+ * consumer that posts its own notice (hive, meetings.consent_text) configures. Any other value:
+ * that text, in place of the default.
+ */
+function joinNotice(env: Env): string | undefined {
+  const raw = env["QUORUM_JOIN_NOTICE"];
+  if (raw === undefined) {
+    return DEFAULT_JOIN_NOTICE;
+  }
+  const v = raw.trim();
+  return NOTICE_OFF.has(v.toLowerCase()) ? undefined : v;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const { host, port } = parseListen(optional(env, "QUORUM_LISTEN") ?? DEFAULTS.listen);
+  const chatMaxChars = positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars);
+  const notice = joinNotice(env);
+  if (notice !== undefined && notice.length > chatMaxChars) {
+    throw new Error(
+      `QUORUM_JOIN_NOTICE is ${notice.length} characters; the limit is QUORUM_CHAT_MAX_CHARS=${chatMaxChars}`,
+    );
+  }
   return {
     host,
     port,
@@ -353,7 +394,8 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SAY_PREWARM_MAX_LINES",
       DEFAULTS.sayPrewarmMaxLines,
     ),
-    chatMaxChars: positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars),
+    chatMaxChars,
+    joinNotice: notice,
     chatConfirmTimeoutMs: positiveInt(
       env,
       "QUORUM_CHAT_CONFIRM_TIMEOUT_MS",

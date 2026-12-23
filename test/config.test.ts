@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_JOIN_NOTICE,
   DEFAULT_TRANSCRIBE_HOTWORDS,
   DEFAULTS,
   loadConfig,
@@ -216,8 +217,33 @@ describe("loadConfig", () => {
     [{ QUORUM_TTS_CACHE_MAX_BYTES: "0" }, /positive integer/],
     [{ QUORUM_SAY_PREWARM_MAX_LINES: "0" }, /positive integer/],
     [{ QUORUM_SAY_POLL_MS: "0" }, /positive integer/],
+    [{ QUORUM_JOIN_NOTICE: "x".repeat(2001) }, /QUORUM_JOIN_NOTICE is 2001 characters/],
   ])("rejects %j", (env, msg) => {
     expect(() => loadConfig(env)).toThrow(msg);
+  });
+});
+
+describe("loadConfig: QUORUM_JOIN_NOTICE", () => {
+  it("defaults to the notice floor: on, with the default text", () => {
+    expect(loadConfig({}).joinNotice).toBe(DEFAULT_JOIN_NOTICE);
+  });
+
+  it("reads a replacement text, trimmed", () => {
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: "  This call is transcribed.  " }).joinNotice).toBe(
+      "This call is transcribed.",
+    );
+  });
+
+  it.each(["off", "none", "false", "no", "0", "OFF", ""])("suppresses the notice with %j", (v) => {
+    expect(loadConfig({ QUORUM_JOIN_NOTICE: v }).joinNotice).toBeUndefined();
+  });
+
+  it("accepts a notice up to QUORUM_CHAT_MAX_CHARS", () => {
+    const env = { QUORUM_CHAT_MAX_CHARS: "10", QUORUM_JOIN_NOTICE: "0123456789" };
+    expect(loadConfig(env).joinNotice).toBe("0123456789");
+    expect(() => loadConfig({ ...env, QUORUM_JOIN_NOTICE: "0123456789x" })).toThrow(
+      /QUORUM_JOIN_NOTICE/,
+    );
   });
 });
 

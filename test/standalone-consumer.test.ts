@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { DEFAULT_JOIN_NOTICE } from "../src/config.js";
 import { TOOLS } from "../src/mcp.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
@@ -39,6 +40,9 @@ beforeEach(async () => {
     QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
     QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
     QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
+    // The standalone path ships as documented: the join notice is on (its default), exactly
+    // what a consumer without hive inherits (#240).
+    QUORUM_JOIN_NOTICE: undefined,
   });
 });
 afterEach(() => h.close());
@@ -104,6 +108,14 @@ describe("a second consumer without hive", () => {
         payload: { status: "active" },
       });
       await until(() => h.q.quorum.registry.get(id)?.state === "live");
+
+      // 4b. With no hive to post a consent notice, the participant-facing floor is quorum's own:
+      //     the join notice is posted in the meeting chat without the consumer asking for it.
+      await until(() => fake.requests.some((r) => r.method === "POST" && /\/chat$/.test(r.path)));
+      const notices = fake.requests
+        .filter((r) => r.method === "POST" && /\/chat$/.test(r.path))
+        .map((r) => r.body as { text?: string });
+      expect(notices).toEqual([{ text: DEFAULT_JOIN_NOTICE }]);
 
       // 5. It follows the meeting on /events, same bearer.
       const sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
