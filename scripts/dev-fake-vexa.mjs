@@ -2,13 +2,16 @@
 //   node scripts/dev-fake-vexa.mjs            # listens on 127.0.0.1:18056, API key "dev-key"
 // It accepts every bot, walks it joining -> awaiting_admission -> active over /ws, then sends a
 // transcript line and a chat line every few seconds. See README "Local development".
+// FAKE_VEXA_PORT (0 picks a free port, reported on the startup line), FAKE_VEXA_KEY,
+// FAKE_VEXA_STEP_MS and FAKE_VEXA_LINE_MS override the defaults; test/dev-fake-vexa.test.ts
+// spawns this script with fast timings so the two fakes cannot drift apart.
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.FAKE_VEXA_PORT ?? 18056);
 const KEY = process.env.FAKE_VEXA_KEY ?? "dev-key";
-const STEP_MS = 1500;
-const LINE_MS = 4000;
+const STEP_MS = Number(process.env.FAKE_VEXA_STEP_MS ?? 1500);
+const LINE_MS = Number(process.env.FAKE_VEXA_LINE_MS ?? 4000);
 const rows = [];
 let nextId = 1;
 
@@ -95,6 +98,8 @@ wss.on("connection", (ws, req) => {
   });
 });
 
-server.listen(PORT, "127.0.0.1", () =>
-  console.log(`fake-vexa on http://127.0.0.1:${PORT} (key ${KEY})`),
-);
+// Report the bound port, not the requested one, so FAKE_VEXA_PORT=0 (a free port) is usable.
+server.listen(PORT, "127.0.0.1", () => {
+  const { port } = server.address();
+  console.log(`fake-vexa on http://127.0.0.1:${port} (key ${KEY})`);
+});

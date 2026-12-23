@@ -74,6 +74,11 @@ jobs:
       # loads sherpa-onnx-node, and no test imports it.
       - name: parakeet unit tests
         run: node --test tools/parakeet/test/*.test.js
+      # Test-completeness gate (#239): every logic module under these tools needs a test that
+      # imports it, or an explicit allowlist entry in scripts/check-tools-test-coverage.mjs.
+      # Node is preinstalled on the runner, like for the unit-test steps above.
+      - name: tools test-completeness gate (betty-sim, parakeet)
+        run: node scripts/check-tools-test-coverage.mjs betty-sim parakeet
 
   smart-turn:
     runs-on: ubuntu-latest
@@ -101,13 +106,26 @@ jobs:
         run: docker build -t smart-turn-sidecar tools/smart-turn
       # Exercises the ENTRYPOINT with SMART_TURN_MODEL set: /healthz only answers after
       # server.py has constructed the Detector, which loads the fetched ONNX model.
+      # server.py refuses to start without a token (#286), so the container gets a
+      # throwaway one and the probe sends it; a probe without it must get 401. The image
+      # binds loopback inside the container by default (#245), which a published port
+      # cannot reach, so the smoke container binds 0.0.0.0; the host side of the publish
+      # stays on 127.0.0.1, and the EXIT trap removes the container.
       - name: Smoke-test the container health endpoint
+        env:
+          SMART_TURN_TOKEN: ci-smoke
         run: |
-          docker run -d --name smart-turn-sidecar -p 127.0.0.1:8081:8081 smart-turn-sidecar
+          docker run -d --name smart-turn-sidecar -p 127.0.0.1:8081:8081 \
+            -e SMART_TURN_TOKEN -e SMART_TURN_HOST=0.0.0.0 smart-turn-sidecar
           trap 'docker rm -f smart-turn-sidecar' EXIT
           for _ in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8081/healthz; then
+            if curl -fsS -H "X-API-Key: $SMART_TURN_TOKEN" http://127.0.0.1:8081/healthz; then
               echo "healthz answered"
+              status=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/healthz)
+              if [ "$status" != "401" ]; then
+                echo "healthz without X-API-Key answered $status, want 401"
+                exit 1
+              fi
               exit 0
             fi
             sleep 1
@@ -115,6 +133,25 @@ jobs:
           echo "healthz never answered; container logs:"
           docker logs smart-turn-sidecar
           exit 1
+      # Test-completeness gate (#239), scoped to this job's tool; the script itself is Node
+      # and needs no dependencies, and Node is preinstalled on the runner.
+      - name: tools test-completeness gate (smart-turn)
+        run: node scripts/check-tools-test-coverage.mjs smart-turn
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # kubectl is preinstalled on the runner; its built-in kustomize renders each overlay.
+      # test/deploy-render.test.ts checks the same renders (and skips without kubectl), so a
+      # broken overlay cannot pass silently even if that test skips.
+      - name: Render the deploy environment overlays
+        run: |
+          kubectl kustomize deploy/base >/dev/null
+          kubectl kustomize deploy/hive-oke >/dev/null
+          kubectl kustomize deploy/lke >/dev/null
 
   build:
     runs-on: ubuntu-latest

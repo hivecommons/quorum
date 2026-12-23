@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { Meeting, Registry, newMeetingId, type QuorumEvent } from "../src/meeting.js";
+import {
+  Meeting,
+  Registry,
+  newMeetingId,
+  type QuorumEvent,
+  type TranscriptEviction,
+} from "../src/meeting.js";
 
 const alice = { id: "alice", name: "Alice" };
+const bob = { id: "bob", name: "Bob" };
 
 function meeting(bufferSize = 10): { m: Meeting; events: QuorumEvent[] } {
   const m = new Meeting({ platform: "google_meet", bufferSize, displayName: "Hive" });
@@ -75,6 +82,72 @@ describe("Meeting", () => {
     expect(m.replayAfter(0).length).toBe(2);
   });
 
+  it("flags reads whose cursor asks for evicted history (#259)", () => {
+    const { m } = meeting(2);
+    for (let i = 0; i < 4; i++) {
+      m.addSegment({
+        key: String(i),
+        speaker: alice,
+        text: `t${i}`,
+        start: i,
+        end: i,
+        final: true,
+      });
+    }
+    // Seqs 1 and 2 were evicted: a reader from the start, or holding only seq 1, missed history.
+    expect(m.readSegments(0).truncated).toBe(true);
+    expect(m.readSegments(1).truncated).toBe(true);
+    // A reader whose cursor is at or past the last evicted seq missed nothing.
+    expect(m.readSegments(2).truncated).toBeUndefined();
+    expect(m.readSegments(4).truncated).toBeUndefined();
+  });
+
+  it("reports each overflow episode once, not per evicted segment (#259)", () => {
+    const evictions: TranscriptEviction[] = [];
+    const m = new Meeting({
+      platform: "google_meet",
+      bufferSize: 2,
+      displayName: "Hive",
+      onEvict: (e) => evictions.push(e),
+    });
+    for (let i = 0; i < 4; i++) {
+      m.addSegment({
+        key: String(i),
+        speaker: alice,
+        text: `t${i}`,
+        start: i,
+        end: i,
+        final: true,
+      });
+    }
+    // Both buffers overflow on the same adds: one signal each, not one per evicted segment.
+    expect(evictions).toEqual([
+      { buffer: "segments", seq: 1 },
+      { buffer: "replay", seq: 1 },
+    ]);
+    // A corrected final replaces its entry without evicting, so the episode ends...
+    m.addSegment({ key: "2", speaker: alice, text: "t2 fixed", start: 2, end: 2, final: true });
+    expect(evictions).toHaveLength(2);
+    // ...and the next overflow is a new episode, reported again.
+    m.addSegment({ key: "9", speaker: alice, text: "t9", start: 9, end: 9, final: true });
+    expect(evictions).toEqual([
+      { buffer: "segments", seq: 1 },
+      { buffer: "replay", seq: 1 },
+      { buffer: "segments", seq: 4 },
+    ]);
+  });
+
+  it("clears the truncation signal with the transcript (#259)", () => {
+    const { m } = meeting(1);
+    m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
+    m.addSegment({ key: "b", speaker: alice, text: "two", start: 1, end: 2, final: true });
+    expect(m.readSegments().truncated).toBe(true);
+    m.clearTranscript();
+    expect(m.readSegments()).toEqual({ segments: [], next_seq: 0 });
+    m.addSegment({ key: "c", speaker: alice, text: "three", start: 2, end: 3, final: true });
+    expect(m.readSegments().truncated).toBeUndefined();
+  });
+
   it("reads after a cursor and keeps the cursor when nothing is new", () => {
     const { m } = meeting();
     m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
@@ -83,6 +156,56 @@ describe("Meeting", () => {
     expect(m.readSegments(7)).toEqual({ segments: [], next_seq: 7 });
     expect(m.readSegments(-3).next_seq).toBe(1);
     expect(m.replayAfter(1).map((e) => e.type)).toEqual(["segment"]);
+  });
+
+  it("reads chat lines after a cursor, interleaved with segments", () => {
+    const { m } = meeting();
+    m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
+    m.addChat({ author: alice, text: "hi", at: "2026-01-01T00:00:00.000Z" });
+    m.addSegment({ key: "b", speaker: alice, text: "two", start: 1, end: 2, final: true });
+    m.addChat({ author: bob, text: "link please", at: "2026-01-01T00:00:01.000Z" });
+    expect(m.readChat()).toEqual({
+      lines: [
+        { meeting_id: m.id, seq: 2, author: alice, text: "hi", at: "2026-01-01T00:00:00.000Z" },
+        {
+          meeting_id: m.id,
+          seq: 4,
+          author: bob,
+          text: "link please",
+          at: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+      next_seq: 4,
+    });
+    // A cursor from readSegments also fits: chat and segments share the seq counter.
+    expect(m.readChat(2)).toEqual({
+      lines: [
+        {
+          meeting_id: m.id,
+          seq: 4,
+          author: bob,
+          text: "link please",
+          at: "2026-01-01T00:00:01.000Z",
+        },
+      ],
+      next_seq: 4,
+    });
+    expect(m.readChat(4)).toEqual({ lines: [], next_seq: 4 });
+    expect(m.readChat(9)).toEqual({ lines: [], next_seq: 9 });
+  });
+
+  it("bounds chat lines with the same replay ring as the segments", () => {
+    const { m } = meeting(2);
+    for (let i = 0; i < 4; i++) {
+      m.addChat({ author: alice, text: `c${i}`, at: String(i) });
+    }
+    expect(m.readChat().lines.map((l) => l.text)).toEqual(["c2", "c3"]);
+    expect(m.readChat(2).next_seq).toBe(4);
+    // Evicted chat lines after the cursor answer truncated, like readSegments (#259): c0 and c1
+    // (seq 1 and 2) were dropped, so a cursor below 2 is truncated and one at 2 is not.
+    expect(m.readChat(0).truncated).toBe(true);
+    expect(m.readChat(1).truncated).toBe(true);
+    expect(m.readChat(2).truncated).toBeUndefined();
   });
 
   it("emits state changes, keeps terminal states and records endedAt", () => {
@@ -127,8 +250,10 @@ describe("Meeting", () => {
     m.removeParticipant("alice");
     expect(m.participants).toEqual([]);
     m.addSegment({ key: "a", speaker: alice, text: "x", start: 0, end: 0, final: true });
+    m.addChat({ author: alice, text: "y", at: "x" });
     m.clearTranscript();
     expect(m.readSegments().segments).toEqual([]);
+    expect(m.readChat().lines).toEqual([]);
     expect(m.replayAfter(0)).toEqual([]);
     m.addSegment({ key: "a", speaker: alice, text: "x", start: 0, end: 0, final: true });
     expect(m.readSegments().segments.length).toBe(1);

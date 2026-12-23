@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Smoke test for the shared Vexa service in `meetings`, run with the hivecommons-hive tenant key.
+# Smoke test for the shared Vexa service in `meetings` (deploy/base; cluster and tenant come
+# from the environment), run with the hivecommons-hive tenant key by default.
 # A throwaway python Pod in `meetings` (deleted at the end) gets the key from the Secret through
 # secretKeyRef, so the key is never printed or copied out of the cluster. smoke_api.py runs inside
 # it (standard library only).
 #
 # Checks: gateway and transcription health; the TTS service returns 24 kHz PCM for a short
 # sentence with the key (and 401 without it); a voice bot for a Meet code that does not exist is
-# scheduled on arm64 and starts (no exec format error); /ws connects and sends a meeting.status
+# scheduled on the environment's node architecture (arm64 on hive-oke, amd64 on lke) and starts (no exec format error); /ws connects and sends a meeting.status
 # frame for that bot; the chat route answers a 4xx about the bot's state (never a missing-route
 # 404) and /speak a 409 "not in the meeting"; DELETE stops the bot; no bot Pods linger; the
 # bucket holds no objects (recording and the captured-signal tape are off); the captured-signal
 # setting reads "false".
 set -euo pipefail
-CTX="${KUBE_CONTEXT:-hive-oke}"
+: "${KUBE_CONTEXT:?set KUBE_CONTEXT to the cluster to test, e.g. KUBE_CONTEXT=hive-oke}"
+CTX="$KUBE_CONTEXT"
 NS=meetings
 TENANT="${TENANT:-hivecommons-hive}"
 HERE="$(cd "$(dirname "$0")" && pwd)"

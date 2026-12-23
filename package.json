@@ -26,6 +26,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:tools": "node --test tools/betty-sim/test/*.test.js",
+    "check:tools": "node scripts/check-tools-test-coverage.mjs",
     "smoke": "node scripts/smoke.mjs dist/quorum.mjs"
   },
   "devDependencies": {
@@ -46,7 +47,7 @@
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "discord.js": "^14.28.1",
     "opusscript": "^0.1.1",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "overrides": {
     "opusscript": "$opusscript"

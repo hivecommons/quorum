@@ -1,40 +1,54 @@
 import type { ChatOutcome, JoinArgs, PlatformAdapter, SayOptions, SayOutcome } from "../adapter.js";
-import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
-import type { Logger } from "../log.js";
-import type { Metrics } from "../metrics.js";
-import { Meeting, type Person, type Registry } from "../meeting.js";
+import { Meeting, type Person, transcriptEvictLogger } from "../meeting.js";
 import { waitUpTo } from "../sleep.js";
-import { Readable } from "node:stream";
-import {
-  encodeWav,
-  OPUS_FRAME_MS,
-  OPUS_FRAME_SAMPLES,
-  concatSamples,
-  pcmFrames,
-  PLAYBACK_BYTES_PER_S,
-  samplesMs,
-  toMono16k,
-  trimSilence,
-  upsampleToStereo48k,
-  Utterance,
-} from "../audio.js";
-import { loadRnnoise, RnnoiseFilter, SpeechFilter, type DenoiseFactory } from "./noise.js";
-import { SpeechSynth, splitSentences } from "./speech.js";
 import { renderListeningTone } from "../tone.js";
-import { nameHints, type Transcriber } from "../transcribe.js";
-import type { TtsClient } from "../tts.js";
+import {
+  cancelSpeaking,
+  cutSpeech,
+  playListeningTone,
+  prewarmLines,
+  type PlaybackContext,
+  speakLine,
+  stopSpeech,
+} from "./playback.js";
+import {
+  listenTo,
+  onChatMessage,
+  onMemberVoiceState,
+  syncMembers,
+  type ListenContext,
+} from "./listen.js";
+import { loadRnnoise, type DenoiseFactory } from "./noise.js";
+import { SpeechSynth } from "./speech.js";
+import {
+  capitalized,
+  discordCommand,
+  DisallowedIntentsError,
+  DISALLOWED_INTENTS_CLOSE,
+  EPHEMERAL,
+  isDisallowedIntents,
+  MS_PER_S,
+  nameOf,
+  PERMISSION_ADMINISTRATOR,
+  RECONNECT_GRACE_MS,
+  SPEAK_PERMISSION,
+  VOICE_PERMISSIONS,
+  type DiscordAdapterOptions,
+  type Live,
+} from "./shared.js";
 import type {
-  AudioPlayerLike,
   ChannelLike,
   ClientLike,
-  DiscordRuntime,
   GuildLike,
   InteractionLike,
   MessageLike,
   VoiceConnectionLike,
   VoiceStateLike,
 } from "./types.js";
+
+export { discordCommand, HIVE_COMMAND, isDisallowedIntents } from "./shared.js";
+export type { DiscordAdapterOptions } from "./shared.js";
 
 /**
  * Discord voice through `@discordjs/voice` (DAVE end-to-end encryption via @snazzah/davey).
@@ -53,125 +67,11 @@ import type {
  * client error is logged, and a loss that outlives discord.js's own reconnect past
  * QUORUM_DISCORD_GATEWAY_GRACE_S drops `connected()` (so quorum_adapter_connected stops
  * reporting 1 while the bot is deaf and mute in every guild) until the gateway comes back.
+ *
+ * The adapter is split by concern (#338): this file owns login, the gateway and the join/leave
+ * lifecycle; playback.ts speaks, listen.ts transcribes, and shared.ts holds the units they share.
+ * Import paths are unchanged - this module re-exports the units that moved.
  */
-
-const MS_PER_S = 1000;
-/** Discord interaction flag for a reply only the invoking user sees. */
-const EPHEMERAL = 64;
-/** How long a dropped voice connection may take to recover before the meeting ends. */
-const RECONNECT_GRACE_MS = 5000;
-/** Extra time a clip may take past its own length before the queue moves on regardless. */
-const PLAYBACK_GRACE_MS = 5000;
-/** Gateway close code for a privileged intent the application has not enabled. */
-const DISALLOWED_INTENTS_CLOSE = 4014;
-
-/**
- * Discord permission bits (discord.js PermissionFlagsBits) the bot needs in a voice channel,
- * named the way the server settings name them so the owner can grant exactly what is missing.
- */
-const PERMISSION_ADMINISTRATOR = 1n << 3n;
-const VOICE_PERMISSIONS: ReadonlyArray<readonly [bigint, string]> = [
-  [1n << 10n, "View Channel"],
-  [1n << 20n, "Connect"],
-];
-const SPEAK_PERMISSION: readonly [bigint, string] = [1n << 21n, "Speak"];
-
-export const HIVE_COMMAND = {
-  name: "hive",
-  description: "Ask hive to take notes in your voice channel",
-  options: [
-    { type: 1, name: "join", description: "Ask hive to join your current voice channel" },
-    { type: 1, name: "leave", description: "Make hive leave the voice channel" },
-  ],
-};
-
-interface Live {
-  connection: VoiceConnectionLike;
-  channel: ChannelLike;
-  joinedAt: number;
-  listening: Set<string>;
-  names: Map<string, string>;
-  /** Present when QUORUM_TTS_URL is set: plays queued speech into the channel. */
-  player: AudioPlayerLike | undefined;
-  /** Clips in `say` order; each resolves to 48 kHz stereo PCM, or undefined if synthesis failed. */
-  clips: QueuedClip[];
-  playing: boolean;
-  /**
-   * Bumped by barge-in (cutSpeech): a line said under an older value was cancelled, and a
-   * playback loop of an older generation does not play its next clip.
-   */
-  speechGen: number;
-  /** Last line number a `say` took; the clips of one line share it. */
-  lineSeq: number;
-  /** The line whose clip the drain took off the queue (waiting for it or playing it). */
-  currentLine: number | undefined;
-  /** The listening tone is playing now; a `say` cuts it and a second tone is dropped. */
-  toning: boolean;
-  /** Settles when the queued speech has all played; undefined before the first clip. */
-  drained?: Promise<void>;
-  /** Per speaker: segments waiting for transcription, and whether one is being transcribed. */
-  stt: Map<string, SpeakerQueue>;
-  /** Voice watchdog interval; undefined while the watchdog is off or a rejoin is in flight. */
-  watchdog?: NodeJS.Timeout;
-  /** When the connection was first seen not Ready; undefined while it is Ready. */
-  unreadySince?: number;
-  /** The watchdog already rejoined this meeting once; a second dead connection fails it. */
-  rejoined: boolean;
-  /** A watchdog rejoin is tearing the old connection down; its state changes are ignored. */
-  rejoining: boolean;
-}
-
-/** One sentence's clip waiting to play, tagged with the `say` line it belongs to. */
-interface QueuedClip {
-  line: number;
-  pcm: Promise<Buffer | undefined>;
-}
-
-interface PendingSegment {
-  samples: Int16Array;
-  startMs: number;
-  endMs: number;
-}
-
-interface SpeakerQueue {
-  pending: PendingSegment[];
-  running: boolean;
-}
-
-export interface DiscordAdapterOptions {
-  runtime: DiscordRuntime;
-  registry: Registry;
-  log: Logger;
-  config: Config;
-  transcriber: Transcriber | undefined;
-  tts?: TtsClient | undefined;
-  metrics?: Metrics | undefined;
-  now?: () => number;
-}
-
-class DisallowedIntentsError extends Error {}
-
-/** Thrown inside a line's synthesis chain when a barge-in dropped the line; not a failure. */
-class SpeechCancelled extends Error {}
-
-/** Whether a login failure means Discord refused the privileged MessageContent intent. */
-export function isDisallowedIntents(err: unknown): boolean {
-  if (err instanceof DisallowedIntentsError) return true;
-  const e = err as { code?: unknown; message?: unknown } | null;
-  return (
-    e?.code === DISALLOWED_INTENTS_CLOSE ||
-    e?.code === "DisallowedIntents" ||
-    /disallowed intents|privileged intent/i.test(String(e?.message ?? ""))
-  );
-}
-
-function nameOf(
-  member:
-    { displayName?: string; user?: { username?: string; globalName?: string | null } } | undefined,
-  id: string,
-): string {
-  return member?.displayName || member?.user?.globalName || member?.user?.username || `user ${id}`;
-}
 
 export class DiscordAdapter implements PlatformAdapter {
   private client: ClientLike;
@@ -193,11 +93,31 @@ export class DiscordAdapter implements PlatformAdapter {
   private rnnoise: DenoiseFactory | undefined;
   /** Distinguishes each voice connection this adapter opens; see nextVoiceGroup. */
   private joinSeq = 0;
+  /** The registered slash command (QUORUM_DISCORD_COMMAND_NAME). */
+  private readonly command: ReturnType<typeof discordCommand>;
+  /** The playback and listening code, operating on this adapter's state. */
+  private readonly playbackCtx: PlaybackContext;
+  private readonly listenCtx: ListenContext;
 
   constructor(private readonly opts: DiscordAdapterOptions) {
+    this.command = discordCommand(opts.config.discordCommandName);
     this.client = opts.runtime.createClient({ messageContent: true });
     this.now = opts.now ?? Date.now;
     this.synth = opts.tts ? new SpeechSynth(opts.tts, opts.config.ttsCacheMaxBytes) : undefined;
+    this.playbackCtx = {
+      opts,
+      live: this.live,
+      synth: this.synth,
+      now: this.now,
+      tonePcm: () => this.tonePcm(),
+    };
+    this.listenCtx = {
+      opts,
+      live: this.live,
+      now: this.now,
+      selfId: () => this.client.user?.id,
+      denoiser: () => this.rnnoise,
+    };
   }
 
   get isReady(): boolean {
@@ -213,9 +133,10 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /**
-   * Logs in and registers the /hive command. Resolves once the client is ready. Typed chat needs
-   * the privileged MessageContent intent; when Discord refuses it, quorum logs that once and logs
-   * in again without it, so voice keeps working and only typed chat is lost.
+   * Logs in and registers the slash command (QUORUM_DISCORD_COMMAND_NAME, default /hive).
+   * Resolves once the client is ready. Typed chat needs the privileged MessageContent intent;
+   * when Discord refuses it, quorum logs that once and logs in again without it, so voice keeps
+   * working and only typed chat is lost.
    */
   async start(token: string): Promise<void> {
     try {
@@ -248,10 +169,10 @@ export class DiscordAdapter implements PlatformAdapter {
       );
     });
     client.on("voiceStateUpdate", (a: VoiceStateLike, b: VoiceStateLike) =>
-      this.onVoiceState(a, b),
+      onMemberVoiceState(this.listenCtx, a, b),
     );
     client.on("guildCreate", (g: GuildLike) => void this.registerGuild(g));
-    client.on("messageCreate", (m: MessageLike) => this.onMessage(m));
+    client.on("messageCreate", (m: MessageLike) => onChatMessage(this.listenCtx, m));
     // The gateway connection is a long-lived socket like the Vexa ws and the voice connections:
     // its loss is logged, and past the grace period it is reported through connected().
     client.on("shardDisconnect", (ev: { code?: number } | undefined, shardId: number) =>
@@ -334,12 +255,14 @@ export class DiscordAdapter implements PlatformAdapter {
     const scope = this.opts.config.discordCommands;
     try {
       if (scope === "global") {
-        await this.client.application?.commands.set([HIVE_COMMAND]);
+        await this.client.application?.commands.set([this.command]);
       } else if (scope === "guild") {
         await Promise.all([...this.client.guilds.cache.values()].map((g) => this.registerGuild(g)));
       }
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive", { error: String(err) });
+      this.opts.log.warn(`discord: could not register /${this.command.name}`, {
+        error: String(err),
+      });
     }
   }
 
@@ -348,9 +271,9 @@ export class DiscordAdapter implements PlatformAdapter {
       return;
     }
     try {
-      await g.commands.set([HIVE_COMMAND]);
+      await g.commands.set([this.command]);
     } catch (err) {
-      this.opts.log.warn("discord: could not register /hive in a guild", {
+      this.opts.log.warn(`discord: could not register /${this.command.name} in a guild`, {
         guild: g.id,
         error: String(err),
       });
@@ -364,7 +287,7 @@ export class DiscordAdapter implements PlatformAdapter {
     this.requestTimers.clear();
     for (const [id, l] of this.live) {
       this.clearWatchdog(l);
-      this.stopSpeech(l);
+      stopSpeech(l);
       l.connection.destroy();
       this.opts.registry.get(id)?.setState("ended", "shutdown");
     }
@@ -543,7 +466,7 @@ export class DiscordAdapter implements PlatformAdapter {
     }
     this.live.set(meeting.id, live);
     this.wireConnection(meeting, live, connection);
-    this.syncMembers(meeting, live);
+    syncMembers(this.listenCtx, meeting, live);
     this.armWatchdog(meeting, live);
     meeting.setState("live");
   }
@@ -572,9 +495,9 @@ export class DiscordAdapter implements PlatformAdapter {
       // The bot's own user is skipped; Discord does not send a bot its own audio back, but the
       // check keeps a re-broadcast of it from cutting Betty off on herself.
       if (this.opts.config.bargeIn && userId !== this.client.user?.id) {
-        this.cutSpeech(live);
+        cutSpeech(live);
       }
-      this.listen(meeting, live, userId);
+      listenTo(this.listenCtx, meeting, live, userId);
     });
     connection.on("stateChange", (_old: { status: string }, next: { status: string }) => {
       void this.onConnectionState(meeting, live, connection, next.status);
@@ -592,7 +515,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const { voice } = this.opts.runtime;
     if (status === voice.Status.Destroyed) {
       this.clearWatchdog(live);
-      this.stopSpeech(live);
+      stopSpeech(live);
       this.live.delete(meeting.id);
       meeting.setState("ended", "disconnected");
       return;
@@ -615,7 +538,7 @@ export class DiscordAdapter implements PlatformAdapter {
       if (this.live.get(meeting.id) !== live) return;
       if (live.rejoining || live.connection !== connection) return;
       this.clearWatchdog(live);
-      this.stopSpeech(live);
+      stopSpeech(live);
       this.safeDestroy(connection);
       this.live.delete(meeting.id);
       meeting.setState("ended", "disconnected");
@@ -729,7 +652,7 @@ export class DiscordAdapter implements PlatformAdapter {
     this.wireConnection(meeting, live, connection);
     live.rejoining = false;
     live.unreadySince = undefined;
-    this.syncMembers(meeting, live);
+    syncMembers(this.listenCtx, meeting, live);
     this.armWatchdog(meeting, live);
     this.opts.log.info("discord: voice connection re-established after the watchdog rejoin", {
       guild_id: guildId,
@@ -741,7 +664,7 @@ export class DiscordAdapter implements PlatformAdapter {
   private failAudio(meeting: Meeting, live: Live, why: string): void {
     this.opts.metrics?.discordVoiceFailure();
     this.clearWatchdog(live);
-    this.stopSpeech(live);
+    stopSpeech(live);
     this.live.delete(meeting.id);
     // The failed state goes on before the destroy: the connection's own Destroyed event must not
     // end the meeting as a plain disconnect instead.
@@ -765,245 +688,16 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /**
-   * A typed line in the voice channel's built-in text chat (it shares the voice channel's id).
-   * Other channels, bots, webhooks and our own messages are ignored.
-   */
-  private onMessage(msg: MessageLike): void {
-    if (msg.author.bot || msg.webhookId || msg.author.id === this.client.user?.id) {
-      return;
-    }
-    for (const [id, live] of this.live) {
-      if (msg.channelId !== live.channel.id) continue;
-      const meeting = this.opts.registry.get(id);
-      if (!meeting || meeting.terminal || msg.guildId !== meeting.guildId) continue;
-      const name = nameOf(
-        msg.member ?? {
-          user: { username: msg.author.username, globalName: msg.author.globalName },
-        },
-        msg.author.id,
-      );
-      live.names.set(msg.author.id, name);
-      meeting.addChat({
-        author: { id: msg.author.id, name },
-        text: msg.content,
-        at: new Date(msg.createdTimestamp).toISOString(),
-      });
-    }
-  }
-
-  private syncMembers(meeting: Meeting, live: Live): void {
-    for (const m of live.channel.members.values()) {
-      // Every member is a participant except quorum itself. Another bot in the channel (another
-      // agent, a simulated speaker) is someone whose speech must be attributed by name, so it is
-      // not hidden behind a bot flag the way quorum's own member is.
-      if (m.id === this.client.user?.id) continue;
-      const name = nameOf(m, m.id);
-      live.names.set(m.id, name);
-      meeting.addParticipant({ id: m.id, name });
-    }
-  }
-
-  private onVoiceState(before: VoiceStateLike, after: VoiceStateLike): void {
-    for (const [id, live] of this.live) {
-      const meeting = this.opts.registry.get(id);
-      if (!meeting || after.id === this.client.user?.id) continue;
-      const userId = after.id;
-      if (after.channelId === live.channel.id) {
-        const name = nameOf(after.member ?? undefined, userId);
-        live.names.set(userId, name);
-        meeting.addParticipant({ id: userId, name });
-      } else if (before.channelId === live.channel.id) {
-        meeting.removeParticipant(userId);
-      }
-    }
-  }
-
-  private speaker(live: Live, userId: string): Person {
-    const cached = live.names.get(userId) ?? nameOf(live.channel.members.get(userId), userId);
-    return { id: userId, name: cached };
-  }
-
-  /** Builds a filter for one speaker stream from config, with RNNoise when it is loaded. */
-  private createFilter(): SpeechFilter {
-    const cfg = this.opts.config;
-    const denoiser =
-      this.rnnoise && cfg.noiseSuppression === "rnnoise"
-        ? new RnnoiseFilter(this.rnnoise)
-        : undefined;
-    return new SpeechFilter(
-      {
-        mode: cfg.noiseSuppression,
-        threshold: cfg.noiseThreshold,
-        hangoverMs: cfg.noiseHangoverMs,
-        highpassHz: cfg.noiseHighpassHz,
-        floorRatio: cfg.noiseFloorRatio,
-      },
-      denoiser,
-      (err) => {
-        this.opts.log.warn("discord: RNNoise failed; this stream falls back to the energy gate", {
-          error: String(err),
-        });
-      },
-    );
-  }
-
-  /** Subscribes to one user's audio until silence, cutting it into segments. */
-  private listen(meeting: Meeting, live: Live, userId: string): void {
-    if (live.listening.has(userId) || meeting.terminal) {
-      return;
-    }
-    live.listening.add(userId);
-    const { config, runtime } = this.opts;
-    const stream = live.connection.receiver.subscribe(userId, {
-      end: { behavior: runtime.voice.AfterSilence, duration: config.discordSilenceMs },
-    });
-    const decoder = runtime.createDecoder();
-    const utterance = new Utterance(this.now() - live.joinedAt);
-    const filter = this.createFilter();
-    const statsIntervalMs = config.noiseStatsIntervalS * MS_PER_S;
-    const maxMs = config.discordMaxSegmentS * MS_PER_S;
-    stream.on("data", (packet: Buffer) => {
-      try {
-        const filtered = filter.process(toMono16k(decoder.decode(packet)));
-        utterance.push(filtered.samples);
-      } catch (err) {
-        this.opts.log.debug("discord: dropped an undecodable packet", { error: String(err) });
-        return;
-      }
-      filter.stats.maybeLog(this.opts.log, userId, this.now(), statsIntervalMs);
-      if (utterance.durationMs >= maxMs) {
-        this.enqueueFlush(meeting, live, userId, utterance);
-      }
-    });
-    let finished = false;
-    const done = (): void => {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      live.listening.delete(userId);
-      decoder.delete?.();
-      filter.destroy();
-      filter.stats.logFinal(this.opts.log, userId);
-      this.enqueueFlush(meeting, live, userId, utterance);
-    };
-    stream.once("end", done);
-    stream.once("error", (err: Error) => {
-      this.opts.log.warn("discord: audio stream error", { error: err.message });
-      done();
-    });
-  }
-
-  /**
-   * Takes the utterance's audio now, trims its leading and trailing silence (all-quiet audio is
-   * never sent), and queues it behind the speaker's earlier segments. While the service is slow,
-   * a speaker's waiting segments are merged into one request (up to QUORUM_DISCORD_MAX_SEGMENT_S)
-   * instead of piling up one request each, so the newest speech goes out with the backlog rather
-   * than after it.
-   */
-  private enqueueFlush(meeting: Meeting, live: Live, userId: string, utterance: Utterance): void {
-    const { config } = this.opts;
-    const taken = utterance.take();
-    const trimmed = trimSilence(taken.samples, config.discordVadThreshold);
-    if (samplesMs(trimmed.samples) < config.discordMinSegmentMs) {
-      return;
-    }
-    const startMs = taken.startMs + trimmed.leadMs;
-    const seg = {
-      samples: trimmed.samples,
-      startMs,
-      endMs: startMs + samplesMs(trimmed.samples),
-    };
-    let q = live.stt.get(userId);
-    if (!q) {
-      q = { pending: [], running: false };
-      live.stt.set(userId, q);
-    }
-    q.pending.push(seg);
-    if (!q.running) {
-      void this.drainSpeaker(meeting, live, userId, q);
-    }
-  }
-
-  private async drainSpeaker(
-    meeting: Meeting,
-    live: Live,
-    userId: string,
-    q: SpeakerQueue,
-  ): Promise<void> {
-    q.running = true;
-    const maxMs = this.opts.config.discordMaxSegmentS * MS_PER_S;
-    try {
-      while (q.pending.length) {
-        const batch = [q.pending.shift() as PendingSegment];
-        let total = samplesMs(batch[0]?.samples ?? new Int16Array(0));
-        for (let next = q.pending[0]; next; next = q.pending[0]) {
-          const ms = samplesMs(next.samples);
-          if (total + ms > maxMs) break;
-          batch.push(q.pending.shift() as PendingSegment);
-          total += ms;
-        }
-        if (batch.length > 1) {
-          this.opts.log.info("discord: transcription backlog merged into one request", {
-            segments: batch.length,
-            audio_ms: Math.round(total),
-          });
-        }
-        const first = batch[0] as PendingSegment;
-        const last = batch[batch.length - 1] as PendingSegment;
-        await this.flush(meeting, live, userId, {
-          samples: concatSamples(batch.map((b) => b.samples)),
-          startMs: first.startMs,
-          endMs: last.endMs,
-        });
-      }
-    } finally {
-      q.running = false;
-    }
-  }
-
-  private async flush(
-    meeting: Meeting,
-    live: Live,
-    userId: string,
-    { samples, startMs, endMs }: { samples: Int16Array; startMs: number; endMs: number },
-  ): Promise<void> {
-    let text: string;
-    try {
-      text = await (this.opts.transcriber as Transcriber).transcribe(encodeWav(samples), {
-        hints: nameHints(meeting.displayName),
-      });
-    } catch (err) {
-      this.opts.log.warn("discord: transcription failed; segment dropped", {
-        meeting_id: meeting.id,
-        error: String(err),
-      });
-      this.opts.metrics?.segmentDropped("discord");
-      return;
-    }
-    if (meeting.terminal && !this.opts.registry.get(meeting.id)) {
-      return;
-    }
-    meeting.addSegment({
-      key: `${userId}:${Math.round(startMs)}`,
-      speaker: this.speaker(live, userId),
-      text,
-      start: startMs / MS_PER_S,
-      end: endMs / MS_PER_S,
-      final: true,
-    });
-  }
-
-  /**
    * Leaves once the speech already queued has played (a last "Leaving now." is heard), waiting at
-   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The /hive leave command and a delete stop at once.
+   * most QUORUM_LEAVE_DRAIN_TIMEOUT_MS. The leave slash command (/hive leave by default) and a
+   * delete stop at once.
    */
   async leave(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     const waitMs = this.opts.config.leaveDrainTimeoutMs;
     if (live?.drained && waitMs > 0) {
       await waitUpTo(live.drained, waitMs);
-      // The meeting may have ended while this waited (/hive leave, a delete, a lost connection):
+      // The meeting may have ended while this waited (leave command, a delete, a lost connection):
       // its state and reason stand.
       if (meeting.terminal) {
         return;
@@ -1018,7 +712,7 @@ export class DiscordAdapter implements PlatformAdapter {
     this.live.delete(meeting.id);
     meeting.setState("ended", reason);
     if (live) this.clearWatchdog(live);
-    if (live) this.stopSpeech(live);
+    if (live) stopSpeech(live);
     // During a watchdog rejoin the old connection is already destroyed.
     this.safeDestroy(live?.connection);
   }
@@ -1026,7 +720,7 @@ export class DiscordAdapter implements PlatformAdapter {
   async refresh(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     if (live) {
-      this.syncMembers(meeting, live);
+      syncMembers(this.listenCtx, meeting, live);
     }
   }
 
@@ -1069,135 +763,19 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   /**
-   * Speaks `text` sentence by sentence, queued behind earlier lines. Sentences are synthesized one
-   * after another (cached ones cost nothing) and each plays as soon as it is ready and the one
-   * before it has finished, so the first sound comes after one sentence's synthesis. Resolves once
-   * the first sentence is ready, so a TTS failure on it answers upstream_error; a later sentence
-   * that fails is skipped and logged. `durationMs` is given when every sentence was ready by then.
+   * Speaks `text` sentence by sentence, queued behind earlier lines; see speakLine in playback.ts
+   * for the full contract (first sentence gating, streaming says, duration reporting).
    */
   async say(meeting: Meeting, text: string, opts?: SayOptions): Promise<SayOutcome> {
-    const synth = this.synth;
-    if (!synth) {
-      throw new QuorumError(
-        "platform_unavailable",
-        "QUORUM_TTS_URL is not set, so the bot cannot speak on Discord",
-      );
-    }
-    const live = this.live.get(meeting.id);
-    if (!live?.player) {
-      throw new QuorumError("not_live", "the bot is not in the voice channel");
-    }
-    const voice = meeting.voiceId ?? this.opts.config.ttsVoice;
-    const startedAt = this.now();
-    const generation = live.speechGen;
-    live.lineSeq += 1;
-    const line = live.lineSeq;
-    const sentences = splitSentences(text);
-    let failed = false;
-    const allCached = sentences.every((sentence) => synth.has(sentence, voice));
-    let after: Promise<unknown> = Promise.resolve();
-    const lengths: (number | undefined)[] = sentences.map(() => undefined);
-    const clips = sentences.map((sentence, i) => {
-      // One request at a time, in order: the single TTS worker gives the first sentence its all.
-      const clip: Promise<Buffer> = after.then(() => {
-        if (failed) {
-          throw new QuorumError("upstream_error", "an earlier sentence of the line failed");
-        }
-        if (live.speechGen !== generation) {
-          // A barge-in dropped the line: the rest of it is never synthesized.
-          throw new SpeechCancelled();
-        }
-        return synth.clip(sentence, voice).pcm.then(upsampleToStereo48k);
-      });
-      after = clip.then(
-        (pcm) => {
-          lengths[i] = pcm.length;
-        },
-        (err: unknown) => {
-          if (err instanceof SpeechCancelled || live.speechGen !== generation) {
-            // Cancelled by a barge-in, not a synthesis failure: nothing to log.
-            return;
-          }
-          if (i === 0) {
-            // Set here, ahead of the next sentence's turn, so nothing more of the line is asked for.
-            failed = true;
-            // A streaming say (confirm: false) never hears this failure back: count it here so a
-            // line dropped before its first sentence is not indistinguishable from one spoken.
-            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
-          } else if (!failed) {
-            this.opts.metrics?.sayDeliveryFailed("synthesize_skip");
-            this.opts.log.warn("discord: a sentence could not be synthesized; skipped", {
-              error: String(err),
-            });
-          }
-        },
-      );
-      return clip;
-    });
-    for (const clip of clips) {
-      live.clips.push({ line, pcm: clip.catch(() => undefined) });
-    }
-    this.cutTone(live);
-    this.drain(meeting, live);
-    if (opts?.confirm === false) {
-      // Streaming: the sentences are queued in order and synthesis runs in the background, so
-      // the caller can go on generating the next line; a synthesis failure of the first
-      // sentence is logged by the drain path instead of thrown to this caller.
-      return {};
-    }
-    try {
-      await clips[0];
-    } catch (err) {
-      failed = true;
-      if (live.speechGen !== generation) {
-        return { cancelled: true };
-      }
-      throw err;
-    }
-    const firstAudioMs = this.now() - startedAt;
-    if (live.speechGen !== generation) {
-      // A barge-in stopped or dropped the line while its first sentence was being prepared.
-      return { firstAudioMs, cancelled: true };
-    }
-    // Let sentences that were already cached settle, so a fully cached line reports its length.
-    await new Promise((r) => setImmediate(r));
-    const known = lengths.every((n) => n !== undefined);
-    const total = lengths.reduce<number>((sum, n) => sum + (n ?? 0), 0);
-    return {
-      ...(known ? { durationMs: Math.round((total / PLAYBACK_BYTES_PER_S) * MS_PER_S) } : {}),
-      firstAudioMs,
-      synthMs: allCached ? 0 : firstAudioMs,
-      cached: allCached,
-    };
+    return speakLine(this.playbackCtx, meeting, text, opts);
   }
 
   /**
-   * Plays the listening tone into the channel at once and does not wait for it. Dropped (false)
-   * when the bot cannot speak (no TTS configured, so no player) or is not in the channel, when a
-   * line is queued or playing, or when a tone is already playing. A `say` that starts during the
-   * tone cuts it (cutTone), so the tone never delays speech. Never throws.
+   * Plays the listening tone into the channel at once and does not wait for it; see
+   * playListeningTone in playback.ts for when a tone is dropped.
    */
   async tone(meeting: Meeting): Promise<boolean> {
-    const live = this.live.get(meeting.id);
-    if (!live?.player || live.playing || live.clips.length > 0 || live.toning) {
-      return false;
-    }
-    try {
-      live.toning = true;
-      void this.play(live, upsampleToStereo48k(this.tonePcm())).then(
-        () => {
-          live.toning = false;
-        },
-        () => {
-          live.toning = false;
-        },
-      );
-      return true;
-    } catch (err) {
-      live.toning = false;
-      this.opts.log.warn("discord: listening tone not played", { error: String(err) });
-      return false;
-    }
+    return playListeningTone(this.playbackCtx, meeting);
   }
 
   /** The chime is rendered on first use and kept: it is the same bytes every time. */
@@ -1206,149 +784,17 @@ export class DiscordAdapter implements PlatformAdapter {
     return this.toneClip;
   }
 
-  /**
-   * Stops speaking because a person started talking (QUORUM_BARGE_IN): drops the clips not yet
-   * played and stops the one playing. The generation bump makes an in-flight playback loop skip
-   * whatever it had already awaited, so nothing queued before the interruption is heard, and lets
-   * the next `say` start a fresh drain instead of waiting on the ended one.
-   */
-  private cutSpeech(live: Live): void {
-    if (live.clips.length === 0 && !live.playing && !live.toning) {
-      return;
-    }
-    live.speechGen += 1;
-    // Lines said before this point (queued or waiting on synthesis) settle as cancelled.
-    live.currentLine = undefined;
-    live.clips.length = 0;
-    live.playing = false;
-    live.drained = undefined;
-    live.toning = false;
-    live.player?.stop(true);
-  }
-
-  /** Stops a playing tone so speech starts clean; a no-op when none is playing. */
-  private cutTone(live: Live): void {
-    if (live.toning) {
-      live.player?.stop(true);
-    }
-  }
-
   /** Synthesizes fixed lines into the clip cache in the background (say.prewarm). */
   async prewarm(meeting: Meeting, lines: string[]): Promise<number> {
-    if (!this.synth) {
-      return 0;
-    }
-    return this.synth.prewarm(lines, meeting.voiceId ?? this.opts.config.ttsVoice);
-  }
-
-  private drain(meeting: Meeting, live: Live): void {
-    if (!live.playing) {
-      live.playing = true;
-      live.drained = this.playQueued(meeting, live);
-    }
-  }
-
-  private async playQueued(meeting: Meeting, live: Live): Promise<void> {
-    const gen = live.speechGen;
-    try {
-      for (let next = live.clips.shift(); next; next = live.clips.shift()) {
-        live.currentLine = next.line;
-        const pcm = await next.pcm;
-        // A barge-in after this clip was awaited drops it and leaves the rest of the queue to
-        // the fresh drain a later say starts; do not consume those clips here.
-        if (gen !== live.speechGen) break;
-        if (!pcm || this.live.get(meeting.id) !== live) continue;
-        await this.play(live, pcm);
-        if (gen !== live.speechGen) break;
-      }
-    } finally {
-      // Cleared in the same tick the queue ran dry, so a say right after starts a new drain.
-      // A newer generation already cleared it and owns the next drain.
-      if (gen === live.speechGen) {
-        live.playing = false;
-        live.currentLine = undefined;
-      }
-    }
-  }
-
-  /** Plays one clip and resolves when the player is idle again (or a safety timeout passes). */
-  private play(live: Live, pcm: Buffer): Promise<void> {
-    const player = live.player as AudioPlayerLike;
-    const { runtime } = this.opts;
-    const frames = pcmFrames(pcm);
-    const encoder = runtime.createEncoder();
-    let i = 0;
-    let freed = false;
-    const free = (): void => {
-      if (!freed) {
-        freed = true;
-        encoder.delete?.();
-      }
-    };
-    // Encode lazily, one frame per read, so a long clip never blocks the event loop.
-    const stream = new Readable({
-      objectMode: true,
-      read() {
-        const frame = frames[i++];
-        if (!frame) {
-          free();
-          this.push(null);
-          return;
-        }
-        this.push(encoder.encode(frame, OPUS_FRAME_SAMPLES));
-      },
-      destroy(err, cb) {
-        free();
-        cb(err);
-      },
-    });
-    return new Promise<void>((resolve) => {
-      const idle = runtime.voice.PlayerIdle;
-      const timer = setTimeout(done, frames.length * OPUS_FRAME_MS + PLAYBACK_GRACE_MS);
-      timer.unref();
-      function done(): void {
-        clearTimeout(timer);
-        player.off(idle, done);
-        stream.destroy();
-        resolve();
-      }
-      player.once(idle, done);
-      try {
-        player.play(runtime.voice.createOpusResource(stream));
-      } catch (err) {
-        this.opts.metrics?.sayDeliveryFailed("playback_error");
-        this.opts.log.warn("discord: speech playback failed", { error: String(err) });
-        done();
-      }
-    });
+    return prewarmLines(this.playbackCtx, meeting, lines);
   }
 
   /**
-   * Barge-in: a person started talking, so stop speaking. Stops the clip playing now and drops
-   * every clip queued behind it (sentences not synthesized yet are never asked for); a `say`
-   * still waiting for its first sentence resolves with `cancelled: true`. Returns how many lines
-   * were stopped or dropped; 0 when nothing was being said. Never throws.
+   * Barge-in: a person started talking, so stop speaking; see cancelSpeaking in playback.ts.
+   * Returns how many lines were stopped or dropped; 0 when nothing was being said. Never throws.
    */
   async cancelSpeech(meeting: Meeting): Promise<number> {
-    const live = this.live.get(meeting.id);
-    if (!live?.player) {
-      return 0;
-    }
-    const lines = new Set(live.clips.map((c) => c.line));
-    if (live.currentLine !== undefined) {
-      lines.add(live.currentLine);
-    }
-    if (lines.size === 0) {
-      return 0;
-    }
-    this.cutSpeech(live);
-    this.opts.log.info("discord: speech cancelled (barge-in)", { cancelled: lines.size });
-    return lines.size;
-  }
-
-  private stopSpeech(live: Live): void {
-    live.clips.length = 0;
-    live.player?.stop(true);
+    return cancelSpeaking(this.playbackCtx, meeting);
   }
 
   /** Discord audio and transcripts exist only in quorum's memory; leaving is all there is to do. */
@@ -1364,13 +810,13 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   private async onInteraction(i: InteractionLike): Promise<void> {
-    if (!i.isChatInputCommand() || i.commandName !== HIVE_COMMAND.name) {
+    if (!i.isChatInputCommand() || i.commandName !== this.command.name) {
       return;
     }
     const sub = i.options.getSubcommand();
     const guildId = i.guildId;
     if (!guildId) {
-      await i.reply({ content: "Use /hive in a server.", flags: EPHEMERAL });
+      await i.reply({ content: `Use /${this.command.name} in a server.`, flags: EPHEMERAL });
       return;
     }
     if (sub === "join") {
@@ -1384,7 +830,7 @@ export class DiscordAdapter implements PlatformAdapter {
     const channelId = i.member?.voice?.channelId ?? null;
     if (!channelId) {
       await i.reply({
-        content: "Join a voice channel first, then run /hive join.",
+        content: `Join a voice channel first, then run /${this.command.name} join.`,
         flags: EPHEMERAL,
       });
       return;
@@ -1395,12 +841,19 @@ export class DiscordAdapter implements PlatformAdapter {
     if (existing) {
       const what =
         existing.state === "requested" ? "is already waiting for approval" : "is already here";
-      await i.reply({ content: `Hive ${what}.`, flags: EPHEMERAL });
+      await i.reply({ content: `${capitalized(this.command.name)} ${what}.`, flags: EPHEMERAL });
       return;
     }
-    const meeting = new Meeting({
+    const meeting: Meeting = new Meeting({
       platform: "discord",
       bufferSize: this.opts.config.transcriptBuffer,
+      // The service reuses this exact meeting once the request is approved, so its overflow must
+      // log like any other meeting's (#259): the shared logger keeps the line identical.
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
     });
     meeting.guildId = guildId;
     meeting.channelId = channelId;
@@ -1423,7 +876,7 @@ export class DiscordAdapter implements PlatformAdapter {
     timer.unref();
     this.requestTimers.set(meeting.id, timer);
     await i.reply({
-      content: "Asked hive to join this voice channel. It joins once hive approves.",
+      content: `Asked ${this.command.name} to join this voice channel. It joins once approved.`,
       flags: EPHEMERAL,
     });
   }
@@ -1435,10 +888,13 @@ export class DiscordAdapter implements PlatformAdapter {
       this.opts.registry.findActive((m) => inGuild(m) && m.channelId === channelId) ??
       this.opts.registry.findActive(inGuild);
     if (!meeting) {
-      await i.reply({ content: "Hive is not in a voice channel here.", flags: EPHEMERAL });
+      await i.reply({
+        content: `${capitalized(this.command.name)} is not in a voice channel here.`,
+        flags: EPHEMERAL,
+      });
       return;
     }
     this.leaveWith(meeting, "leave_command");
-    await i.reply({ content: "Hive left the voice channel." });
+    await i.reply({ content: `${capitalized(this.command.name)} left the voice channel.` });
   }
 }

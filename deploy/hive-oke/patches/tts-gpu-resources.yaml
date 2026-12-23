@@ -1,0 +1,15 @@
+# The A10 gives Kokoro a bigger memory slice than the base sizing (sized for lke's RTX 4000
+# Ada).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-tts-gpu
+  namespace: meetings
+spec:
+  template:
+    spec:
+      containers:
+        - name: tts
+          resources:
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { cpu: "2", memory: 8Gi, nvidia.com/gpu: 1 }

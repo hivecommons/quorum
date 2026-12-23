@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TtsClient } from "../src/tts.js";
 import { Transcriber } from "../src/transcribe.js";
 import { TOOLS, boundedToolName } from "../src/mcp.js";
+import { CONTRACT_VERSION, VERSION } from "../src/version.js";
 import { DURATION_BUCKETS, Metrics, timedUpstream } from "../src/metrics.js";
 import { VexaClient } from "../src/vexa/client.js";
 import { TOKEN, startHarness, type Harness } from "./helpers/harness.js";
@@ -96,6 +97,68 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
   });
 
+  it("counts evicted companion outbox lines in one label-free series", () => {
+    const m = new Metrics();
+    m.companionOutboxEvicted();
+    m.companionOutboxEvicted();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_outbox_lines_evicted_total counter");
+    expect(text).toContain("quorum_companion_outbox_lines_evicted_total 2");
+    // No meeting or route label: an outbox overflow is one number, not one per meeting.
+    expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+  });
+
+  it("renders the process start time and build info as constant series", () => {
+    const before = Math.floor(Date.now() / 1000);
+    const m = new Metrics();
+    const after = Math.floor(Date.now() / 1000);
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_process_start_time_seconds gauge");
+    const start = text.match(/^quorum_process_start_time_seconds (\d+)$/m);
+    expect(start).not.toBeNull();
+    expect(Number(start?.[1])).toBeGreaterThanOrEqual(before);
+    expect(Number(start?.[1])).toBeLessThanOrEqual(after);
+    // A second instance starts later: the gauge follows the process, not the module.
+    const again = new Metrics().render().match(/^quorum_process_start_time_seconds (\d+)$/m);
+    expect(Number(again?.[1])).toBeGreaterThanOrEqual(Number(start?.[1]));
+    expect(text).toContain("# TYPE quorum_build_info gauge");
+    expect(text).toContain(
+      `quorum_build_info{version="${VERSION}",contract="${CONTRACT_VERSION}"} 1`,
+    );
+  });
+
+  it("counts undecodable packets and denoiser fallbacks in label-free series", () => {
+    const m = new Metrics();
+    m.audioPacketDropped();
+    m.audioPacketDropped();
+    m.denoiserFallback();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
+    expect(text).toContain("quorum_audio_packets_dropped_total 2");
+    // No speaker label: one number per loss kind, not one per speaker.
+    expect(text).not.toContain("quorum_audio_packets_dropped_total{");
+    expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
+    expect(text).toContain("quorum_audio_denoiser_fallback_total 1");
+    expect(text).not.toContain("quorum_audio_denoiser_fallback_total{");
+  });
+
+  it("counts rejected /mcp requests by a bounded status", () => {
+    const m = new Metrics();
+    m.mcpRejected(405);
+    m.mcpRejected(405);
+    m.mcpRejected(413);
+    m.mcpRejected(400);
+    m.mcpRejected(500);
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_mcp_requests_rejected_total counter");
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="405"} 2');
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="413"} 1');
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="400"} 1');
+    // A status outside the fixed set cannot add a series of its own.
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="other"} 1');
+    expect(text).not.toContain('status="500"');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -105,6 +168,40 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
     expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
     expect(text).not.toContain("quorum_say_delivery_failures_total{");
+    expect(text).toContain("# TYPE quorum_companion_outbox_lines_evicted_total counter");
+    expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+    expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
+    expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    // Seeded at 0 so "no consumer attached" reads 0, not a missing series.
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+    expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
+    expect(text).not.toContain("quorum_sse_events_sent_total{");
+  });
+
+  it("counts connected SSE clients by scope and the events written to them", () => {
+    const m = new Metrics();
+    m.sseClientConnected("all");
+    m.sseClientConnected("all");
+    m.sseClientConnected("meeting");
+    m.sseEventSent();
+    m.sseEventSent();
+    m.sseEventSent();
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_sse_clients gauge");
+    expect(text).toContain('quorum_sse_clients{scope="all"} 2');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+    expect(text).toContain("quorum_sse_events_sent_total 3");
+    // No labels on the events counter: delivery volume is one number, not one per scope.
+    expect(text).not.toContain("quorum_sse_events_sent_total{");
+    // A disconnect brings the gauge back down; the series stays so a scrape reads 0, not
+    // a missing series an operator could mistake for "never configured".
+    m.sseClientDisconnected("all");
+    m.sseClientDisconnected("all");
+    text = m.render();
+    expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
   });
 
   it("counts watchdog voice rejoins and audio-loss failures without labels", () => {
@@ -268,6 +365,40 @@ describe("GET /metrics", () => {
     expect(text).toContain("quorum_http_unauthorized_total 2");
   });
 
+  it("counts /mcp requests refused at the transport layer, which never become tool calls", async () => {
+    const auth = { Authorization: `Bearer ${TOKEN}` };
+    // The harness's own MCP client opens a standalone GET /mcp stream, which quorum answers 405,
+    // so the series already has a count before this test sends anything: assert on the delta.
+    const count = (text: string, status: string): number => {
+      const m = new RegExp(
+        `quorum_mcp_requests_rejected_total\\{status="${status}"\\} (\\d+)`,
+      ).exec(text);
+      return m ? Number(m[1]) : 0;
+    };
+    const before = await (await scrape(`Bearer ${TOKEN}`)).text();
+    // A non-POST, a body past the default 1 MiB limit, and unparseable JSON: each is
+    // answered inline and none reaches CallToolRequestSchema, so no tool counter moves.
+    const wrongMethod = await fetch(h.q.url + "/mcp", { method: "GET", headers: auth });
+    expect(wrongMethod.status).toBe(405);
+    const tooLarge = await fetch(h.q.url + "/mcp", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: "x".repeat(2 * 1024 * 1024),
+    });
+    expect(tooLarge.status).toBe(413);
+    const unparseable = await fetch(h.q.url + "/mcp", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(unparseable.status).toBe(400);
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(count(text, "405") - count(before, "405")).toBe(1);
+    expect(count(text, "413") - count(before, "413")).toBe(1);
+    expect(count(text, "400") - count(before, "400")).toBe(1);
+    expect(text).not.toContain('tool="unknown"');
+  });
+
   it("answers GET only", async () => {
     const res = await fetch(h.q.url + "/metrics", {
       method: "POST",
@@ -315,6 +446,14 @@ describe("GET /metrics", () => {
     expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain('adapter="vexa"');
     expect(text).not.toContain('adapter="discord"');
+  });
+
+  it("serves the process baseline: start time and build info", async () => {
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(text).toMatch(/^quorum_process_start_time_seconds \d+$/m);
+    expect(text).toContain(
+      `quorum_build_info{version="${VERSION}",contract="${CONTRACT_VERSION}"} 1`,
+    );
   });
 });
 

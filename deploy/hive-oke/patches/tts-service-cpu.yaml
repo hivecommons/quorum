@@ -1,0 +1,10 @@
+# The live TTS endpoint stays on the CPU tier while the betty-gpu node does not exist (see the
+# transcription Service patch). Delete this patch at cutover; re-add it to fall back.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vexa-tts
+  namespace: meetings
+spec:
+  selector:
+    app.kubernetes.io/name: vexa-tts
