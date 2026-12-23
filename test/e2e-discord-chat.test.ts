@@ -207,7 +207,7 @@ describe("/hive slash commands", () => {
     });
     expect(i1.replies[0]).toMatchObject({
       flags: 64,
-      content: expect.stringContaining("once hive approves"),
+      content: expect.stringContaining("Asked hive to join"),
     });
 
     const again = interaction({ sub: "join" });

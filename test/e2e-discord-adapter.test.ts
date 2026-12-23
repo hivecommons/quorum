@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
+import { DiscordAdapter, HIVE_COMMAND, discordCommand } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
@@ -11,6 +11,7 @@ import {
   FakeGuild,
   FakeStt,
   fakeRuntime,
+  interaction,
   member,
   pcm48,
   type FakeRuntime,
@@ -145,6 +146,41 @@ describe("DiscordAdapter lifecycle", () => {
     expect(l4.some((l) => l.includes("global refused"))).toBe(true);
   });
 
+  it("registers and answers the command under QUORUM_DISCORD_COMMAND_NAME", async () => {
+    const r = fakeRuntime();
+    const g = new FakeGuild("777777");
+    r.client.guildMap.set(g.id, g);
+    const { a } = adapter(r, { QUORUM_DISCORD_COMMAND_NAME: "notes" });
+    await a.start("t");
+    expect(g.commandSets).toEqual([[discordCommand("notes")]]);
+    expect(discordCommand("notes").description).toBe(
+      "Ask notes to take notes in your voice channel",
+    );
+
+    const old = interaction({ sub: "join", command: "hive" });
+    r.client.emit("interactionCreate", old);
+    const cases = [
+      [interaction({ sub: "join", command: "notes", guildId: null }), "Use /notes in a server."],
+      [
+        interaction({ sub: "join", command: "notes", channelId: null }),
+        "Join a voice channel first, then run /notes join.",
+      ],
+      [interaction({ sub: "leave", command: "notes" }), "Notes is not in a voice channel here."],
+      [
+        interaction({ sub: "join", command: "notes" }),
+        "Asked notes to join this voice channel. It joins once approved.",
+      ],
+      [interaction({ sub: "join", command: "notes" }), "Notes is already waiting for approval."],
+    ] as const;
+    for (const [i, msg] of cases) {
+      r.client.emit("interactionCreate", i);
+      await until(() => i.replies.length === 1);
+      expect(i.replies[0]?.content).toBe(msg);
+    }
+    expect(old.replies).toEqual([]);
+    await a.close();
+  });
+
   it("answers platform_unavailable before login completes and ends live meetings on close", async () => {
     await boot();
     const id = await joinDiscord();
@@ -249,7 +285,9 @@ describe("Discord voice watchdog", () => {
     await new Promise((r) => setTimeout(r, 1700));
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
-    expect(log.warns()).toHaveLength(0);
+    // The harness's MCP client opens GET /mcp, which quorum refuses with a rate-limited warn; that
+    // is the transport, not the voice connection this test is about.
+    expect(log.warns().filter((l) => !l.includes("mcp request rejected"))).toHaveLength(0);
   });
 
   it("rides out a brief disconnect that recovers on its own", async () => {
