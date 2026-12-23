@@ -159,6 +159,24 @@ describe("VexaStream", () => {
     s.stop();
   });
 
+  it("does not count the first open after an idle close as a reconnect", async () => {
+    const m = new Metrics();
+    const s = stream({ metrics: m });
+    s.subscribe("zoom", "7");
+    await until(() => s.connected);
+    // The last meeting ends: unsubscribe tears the socket down deliberately.
+    s.unsubscribe("zoom", "7");
+    expect(s.connected).toBe(false);
+    // The next meeting's first open is a first open, not a reconnect.
+    s.subscribe("zoom", "8");
+    await until(() => s.connected);
+    expect(m.render()).not.toContain('quorum_vexa_ws_events_total{event="reconnect"}');
+    // A drop between meetings still counts as a reconnect.
+    fake.dropSockets();
+    await until(() => m.render().includes('quorum_vexa_ws_events_total{event="reconnect"} 1'));
+    s.stop();
+  });
+
   it("does not reconnect after stop", async () => {
     const s = stream();
     s.subscribe("zoom", "3");

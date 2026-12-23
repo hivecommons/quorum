@@ -192,8 +192,10 @@ Vexa `native_id` they could be routed to.
    that is not a blip. A socket that flaps faster than the scrape interval
    leaves `quorum_adapter_connected{adapter="vexa"}` reading 1 on almost every
    scrape; `quorum_vexa_ws_events_total{event="reconnect"}` counts every
-   re-open, so it is the signal for that case (`pong_timeout`, `error` and
-   `dropped_frame` count the other socket events, each where it is logged).
+   re-open after a drop (a first open after the socket's deliberate idle
+   close is not one), so it is the signal for that case (`pong_timeout`,
+   `error` and `dropped_frame` count the other socket events, each where it
+   is logged).
 2. `vexa ws: no API key, retrying` means the file at `QUORUM_VEXA_API_KEY_FILE`
    is missing or empty. Hive writes it from its keystore; fix it there. Quorum
    reads the file on use, so no restart is needed.

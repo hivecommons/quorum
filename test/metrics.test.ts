@@ -196,6 +196,8 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_sse_clients{scope="all"} 0');
     expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
     expect(text).not.toContain("quorum_sse_events_sent_total{");
+    expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
+    expect(text).not.toContain("quorum_vexa_ws_events_total{");
   });
 
   it("counts connected SSE clients by scope and the events written to them", () => {
@@ -235,8 +237,6 @@ describe("Metrics", () => {
     // A per-guild or per-channel label would be unbounded, so the series carry no labels at all.
     expect(text).not.toContain("quorum_discord_voice_rejoins_total{");
     expect(text).not.toContain("quorum_discord_voice_failures_total{");
-    expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
-    expect(text).not.toContain("quorum_vexa_ws_events_total{");
   });
 
   it("counts meetings by state and platform, read from the registry at scrape time", () => {

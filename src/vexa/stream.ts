@@ -20,6 +20,7 @@ export interface VexaStreamOptions {
   log: Logger;
   pingIntervalMs?: number;
   random?: () => number;
+  /** Counts the socket's lifecycle events (`reconnect`, `dropped_frame`, `pong_timeout`, `error`). */
   metrics?: Metrics;
 }
 
@@ -112,6 +113,8 @@ export class VexaStream extends EventEmitter {
 
   stop(): void {
     this.stopped = true;
+    // A deliberate close is not a drop: the next open is a first open, not a reconnect.
+    this.everOpened = false;
     clearTimeout(this.timer);
     this.timer = undefined;
     clearInterval(this.pingTimer);
