@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import { QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Metrics } from "../metrics.js";
-import { Meeting, type Person, type Registry } from "../meeting.js";
+import { Meeting, type Person, type Registry, transcriptEvictLogger } from "../meeting.js";
 import { waitUpTo } from "../sleep.js";
 import { Readable } from "node:stream";
 import {
@@ -1421,9 +1421,16 @@ export class DiscordAdapter implements PlatformAdapter {
       await i.reply({ content: `${capitalized(this.command.name)} ${what}.`, flags: EPHEMERAL });
       return;
     }
-    const meeting = new Meeting({
+    const meeting: Meeting = new Meeting({
       platform: "discord",
       bufferSize: this.opts.config.transcriptBuffer,
+      // The service reuses this exact meeting once the request is approved, so its overflow must
+      // log like any other meeting's (#259): the shared logger keeps the line identical.
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
     });
     meeting.guildId = guildId;
     meeting.channelId = channelId;
