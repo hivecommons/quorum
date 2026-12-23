@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
+import { DiscordAdapter } from "../src/discord/adapter.js";
+import { HIVE_COMMAND } from "../src/discord/shared.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";

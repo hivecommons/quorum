@@ -14,7 +14,7 @@ import {
   toMono16k,
   upsampleToStereo48k,
 } from "../src/audio.js";
-import { isDisallowedIntents } from "../src/discord/adapter.js";
+import { isDisallowedIntents } from "../src/discord/shared.js";
 import {
   confineOpusBuffers,
   loadDiscordRuntime,
