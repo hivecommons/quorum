@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ALERT_WINDOW_MS,
@@ -25,6 +26,16 @@ const request = (service: string, outcome: string, value: number): Sample => ({
 const dropped = (adapter: string, value: number): Sample => ({
   name: "quorum_transcript_segments_dropped_total",
   labels: { adapter },
+  value,
+});
+const sayFailure = (reason: string, value: number): Sample => ({
+  name: "quorum_say_delivery_failures_total",
+  labels: { reason },
+  value,
+});
+const packets = (value: number): Sample => ({
+  name: "quorum_audio_packets_dropped_total",
+  labels: {},
   value,
 });
 const snap = (t: number, samples: Sample[]): Snapshot => ({ t, samples });
@@ -138,10 +149,40 @@ describe("evaluateAlerts", () => {
     expect(firing.get("dropped:companion")).toMatchObject({ fields: { dropped: 1 } });
   });
 
+  it("fires per reason for say delivery failures, and once for label-less dropped audio packets", () => {
+    const firing = evaluateAlerts([
+      snap(0, [sayFailure("synthesize_skip", 1), packets(4)]),
+      snap(300_000, [
+        sayFailure("synthesize_skip", 3), // 2 over the baseline
+        sayFailure("playback_error", 1), // absent in the baseline: counts from zero
+        packets(4), // flat: no alert
+      ]),
+    ]);
+    expect(firing.get("say:synthesize_skip")).toMatchObject({
+      what: "say delivery failures",
+      fields: {
+        reason: "synthesize_skip",
+        failed: 2,
+        runbook: "runbooks/meeting-degraded.md#tts",
+      },
+    });
+    expect(firing.get("say:playback_error")).toMatchObject({
+      fields: { reason: "playback_error" },
+    });
+    expect(firing.has("audio:packets")).toBe(false);
+    expect(
+      evaluateAlerts([snap(0, [packets(4)]), snap(300_000, [packets(7)])]).get("audio:packets"),
+    ).toMatchObject({
+      what: "audio packets dropped",
+      fields: { dropped: 3, runbook: "runbooks/meeting-degraded.md#discord" },
+    });
+  });
+
   it("skips samples without the label their expression groups by", () => {
     const unlabeled: Sample[] = [
       { name: "quorum_upstream_requests_total", labels: {}, value: 9 },
       { name: "quorum_transcript_segments_dropped_total", labels: {}, value: 9 },
+      { name: "quorum_say_delivery_failures_total", labels: {}, value: 9 },
     ];
     expect(evaluateAlerts([snap(0, []), snap(30_000, unlabeled)]).size).toBe(0);
   });
@@ -153,6 +194,62 @@ describe("evaluateAlerts", () => {
     ]);
     expect(firing.get("adapter:bogus")?.fields.runbook).toBe("runbooks/meeting-degraded.md");
     expect(firing.get("upstream:weird")?.fields.runbook).toBe("runbooks/meeting-degraded.md");
+  });
+
+  it("links every alert to a runbook heading that exists", () => {
+    // The anchors are string literals in src/alerts.ts; nothing else checks them against the
+    // runbook, so a renamed heading would turn every logged runbook link dead with CI green.
+    const firing = evaluateAlerts([
+      snap(0, []),
+      snap(30_000, [
+        gauge("vexa", 0),
+        gauge("discord", 0),
+        request("vexa", "error", 1),
+        request("transcribe", "error", 1),
+        request("tts", "error", 1),
+        dropped("discord", 1),
+        sayFailure("synthesize_skip", 1),
+        sayFailure("playback_error", 1),
+        packets(1),
+      ]),
+    ]);
+    expect([...firing.keys()].sort()).toEqual([
+      "adapter:discord",
+      "adapter:vexa",
+      "audio:packets",
+      "dropped:discord",
+      "say:playback_error",
+      "say:synthesize_skip",
+      "upstream:transcribe",
+      "upstream:tts",
+      "upstream:vexa",
+    ]);
+    const runbook = readFileSync(
+      new URL("../runbooks/meeting-degraded.md", import.meta.url),
+      "utf8",
+    );
+    const headings = new Set(
+      [...runbook.matchAll(/^## (.+)$/gm)].map(
+        (m) =>
+          `#${(m[1] ?? "")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")}`,
+      ),
+    );
+    expect(headings.size).toBeGreaterThan(0);
+    for (const alert of firing.values()) {
+      const link = String(alert.fields.runbook);
+      const anchor = link.slice("runbooks/meeting-degraded.md".length);
+      expect(
+        anchor.length,
+        `${alert.what} links to the runbook root, not a section`,
+      ).toBeGreaterThan(0);
+      expect(
+        headings.has(anchor),
+        `${alert.what} links to ${anchor}, which is not a runbook heading`,
+      ).toBe(true);
+    }
   });
 });
 
@@ -210,10 +307,14 @@ describe("UserImpactAlerts", () => {
     m.upstream("tts", "error", 10);
     m.upstream("tts", "error", 10); // 2 of 6 requests error
     m.segmentDropped("discord");
+    m.sayDeliveryFailed("synthesize_skip");
+    m.audioPacketDropped();
     tick();
     expect(lines.filter((l) => l.level === "warn").map((l) => l.msg)).toEqual([
       "metrics alert: upstream error ratio above 20%",
       "metrics alert: transcript segments dropped",
+      "metrics alert: say delivery failures",
+      "metrics alert: audio packets dropped",
     ]);
     expect(
       lines.find((l) => l.msg === "metrics alert: upstream error ratio above 20%"),
@@ -224,6 +325,13 @@ describe("UserImpactAlerts", () => {
         dropped: 1,
       },
     );
+    expect(lines.find((l) => l.msg === "metrics alert: say delivery failures")).toMatchObject({
+      reason: "synthesize_skip",
+      failed: 1,
+    });
+    expect(lines.find((l) => l.msg === "metrics alert: audio packets dropped")).toMatchObject({
+      dropped: 1,
+    });
   });
 
   it("stops firing once the window has passed the events", () => {

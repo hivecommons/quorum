@@ -74,7 +74,8 @@ mode, the step in [Transcription](#transcription).
 These expressions are the user-impact alerts. Quorum evaluates them itself,
 every `QUORUM_METRICS_WATCH_S` (30 s by default, `0` turns the watcher off): it
 renders the same text `/metrics` serves, keeps a five-minute window of
-snapshots, and logs a `metrics alert: …` warn line when one trips and a
+snapshots (the window grows to the watch interval when that is longer), and
+logs a `metrics alert: …` warn line when one trips and a
 `metrics alert cleared: …` info line when it ends, each naming the section of
 this runbook to open. The tick after boot only records a baseline, so an
 adapter still logging in is not flagged. An external scraper is still welcome

@@ -8,12 +8,14 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * The three expressions, over a window fixed at five minutes:
+ * Every expression the runbook lists, over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
  *     sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
  *       / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
  *     sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
+ *     sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
+ *     increase(quorum_audio_packets_dropped_total[5m]) > 0
  *
  * A missing series is a configuration question, not an outage: an adapter that is not
  * configured exports no gauge at all (#313), so only a configured adapter can read 0.
@@ -93,10 +95,42 @@ function seriesKey(s: Sample): string {
 }
 
 /**
- * Evaluates the three expressions over a window of snapshots (oldest first, newest last) and
- * returns the alerts firing now, keyed stably (`adapter:vexa`, `upstream:tts`, `dropped:discord`).
- * The gauge is read from the newest snapshot alone; each counter is differenced against the
- * oldest snapshot in the window (a ratio of rates over one window is the ratio of increases).
+ * Per-key increases of a counter over the window: the shared shape of every increase() expression,
+ * grouped by `groupBy` when the expression has a `by` clause (a label-less counter such as
+ * quorum_audio_packets_dropped_total totals under the empty key). A series that reset (fell below
+ * the baseline) is skipped rather than read as an increase; a series the baseline lacks counts
+ * from zero.
+ */
+function counterIncreases(
+  prev: Map<string, number>,
+  current: Snapshot,
+  name: string,
+  groupBy?: string,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of current.samples) {
+    if (s.name !== name) {
+      continue;
+    }
+    const key = groupBy === undefined ? "" : s.labels[groupBy];
+    if (key === undefined) {
+      continue; // a sample without the label its expression groups by
+    }
+    const delta = s.value - (prev.get(seriesKey(s)) ?? 0);
+    if (delta <= 0) {
+      continue;
+    }
+    out.set(key, (out.get(key) ?? 0) + delta);
+  }
+  return out;
+}
+
+/**
+ * Evaluates the runbook's expressions over a window of snapshots (oldest first, newest last) and
+ * returns the alerts firing now, keyed stably (`adapter:vexa`, `upstream:tts`, `dropped:discord`,
+ * `say:synthesize_skip`, `audio:packets`). The gauge is read from the newest snapshot alone; each
+ * counter is differenced against the oldest snapshot in the window (a ratio of rates over one
+ * window is the ratio of increases).
  */
 export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
   const out = new Map<string, FiringAlert>();
@@ -155,18 +189,34 @@ export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
       },
     });
   }
-  for (const s of current.samples) {
-    const adapter = s.labels.adapter;
-    if (s.name !== "quorum_transcript_segments_dropped_total" || adapter === undefined) {
-      continue;
-    }
-    const dropped = s.value - (prev.get(seriesKey(s)) ?? 0);
-    if (dropped > 0) {
-      out.set(`dropped:${adapter}`, {
-        what: "transcript segments dropped",
-        fields: { adapter, dropped, runbook: `${RUNBOOK}#transcription` },
-      });
-    }
+  for (const [adapter, dropped] of counterIncreases(
+    prev,
+    current,
+    "quorum_transcript_segments_dropped_total",
+    "adapter",
+  )) {
+    out.set(`dropped:${adapter}`, {
+      what: "transcript segments dropped",
+      fields: { adapter, dropped, runbook: `${RUNBOOK}#transcription` },
+    });
+  }
+  for (const [reason, failed] of counterIncreases(
+    prev,
+    current,
+    "quorum_say_delivery_failures_total",
+    "reason",
+  )) {
+    out.set(`say:${reason}`, {
+      what: "say delivery failures",
+      fields: { reason, failed, runbook: `${RUNBOOK}#tts` },
+    });
+  }
+  const packets = counterIncreases(prev, current, "quorum_audio_packets_dropped_total").get("");
+  if (packets !== undefined) {
+    out.set("audio:packets", {
+      what: "audio packets dropped",
+      fields: { dropped: packets, runbook: `${RUNBOOK}#discord` },
+    });
   }
   return out;
 }
