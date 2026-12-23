@@ -8,17 +8,19 @@ import {
   parseTextSegment,
   type CompanionAdapter,
 } from "./companion/adapter.js";
+import { contractCapabilities } from "./capabilities.js";
 import type { Config } from "./config.js";
 import { QuorumError } from "./errors.js";
 import type { Logger } from "./log.js";
-import type { CompanionRoute, Metrics } from "./metrics.js";
+import type { CompanionRoute, Metrics, SseScope } from "./metrics.js";
 import type { QuorumEvent, StateEvent } from "./meeting.js";
 import { createMcpServer } from "./mcp.js";
 import type { Quorum } from "./service.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 /**
- * The loopback HTTP surface: `GET /healthz` (no auth), `GET /readyz` (no auth, readiness from
+ * The loopback HTTP surface: `GET /healthz` (no auth; names the contract version and the
+ * capability list, docs/contract.md "Capabilities"), `GET /readyz` (no auth, readiness from
  * the adapter connectivity probes), `POST /mcp` (MCP streamable HTTP, stateless, JSON responses),
  * `GET /events` (Server-Sent Events), `GET /metrics` (Prometheus text), and the companion
  * platform's `POST /companion/audio`, `GET /companion/outbox` and `POST /companion/speech`, plus
@@ -38,6 +40,8 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1000;
 /** Least time between two `unauthorized request` warn lines. */
 const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
+/** Least time between two `mcp request rejected` warn lines. */
+const MCP_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
@@ -111,6 +115,7 @@ export function createHttpServer(opts: HttpOptions): Server {
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== "POST") {
+      warnMcpRejected(req, HTTP_METHOD_NOT_ALLOWED);
       sendJson(
         res,
         HTTP_METHOD_NOT_ALLOWED,
@@ -128,7 +133,9 @@ export function createHttpServer(opts: HttpOptions): Server {
       body = await readJson(req, config.maxBodyBytes);
     } catch (err) {
       const tooLarge = err instanceof BodyTooLarge;
-      sendJson(res, tooLarge ? HTTP_TOO_LARGE : HTTP_BAD_REQUEST, {
+      const status = tooLarge ? HTTP_TOO_LARGE : HTTP_BAD_REQUEST;
+      warnMcpRejected(req, status);
+      sendJson(res, status, {
         jsonrpc: "2.0",
         error: { code: -32700, message: tooLarge ? "request body too large" : "parse error" },
         id: null,
@@ -173,9 +180,15 @@ export function createHttpServer(opts: HttpOptions): Server {
       "X-Accel-Buffering": "no",
     });
     res.write(`retry: ${SSE_RETRY_MS}\n\n`);
+    // The stream is established: from here to close it holds a place in quorum_sse_clients and
+    // logs, so a consumer that attaches, flaps or vanishes leaves a trace beside the tool calls.
+    const scope: SseScope = meeting ? "meeting" : "all";
+    metrics?.sseClientConnected(scope);
+    log.info("sse client connected", { scope });
     const write = (e: QuorumEvent): void => {
       const id = "seq" in e ? `id: ${e.seq}\n` : "";
       res.write(`${id}data: ${JSON.stringify(e)}\n\n`);
+      metrics?.sseEventSent();
     };
     const current = (m: {
       id: string;
@@ -215,6 +228,14 @@ export function createHttpServer(opts: HttpOptions): Server {
       clearInterval(heartbeat);
       unsubscribe();
       offRemoved();
+      metrics?.sseClientDisconnected(scope);
+      // A stream quorum ended itself (the meeting was removed) is the normal end; any other
+      // close is the consumer going away, which nothing else records.
+      // A shutdown (the server has stopped listening) destroys the socket too, so it is quorum's
+      // own close and not logged either.
+      if (!res.writableEnded && server.listening) {
+        log.info("sse client disconnected", { scope });
+      }
     });
   }
 
@@ -247,6 +268,38 @@ export function createHttpServer(opts: HttpOptions): Server {
         metrics.companionRejected(route, res.statusCode);
       }
     });
+  }
+
+  /**
+   * Counts an /mcp request quorum answers with a 4xx or 5xx. A request refused at the transport
+   * layer (wrong method, unparseable or oversized body) never becomes a tool call, so without
+   * this an operator cannot tell an MCP client whose requests are rejected at the door from one
+   * that stopped calling tools.
+   */
+  function countMcpRejected(res: ServerResponse): void {
+    if (!metrics) {
+      return;
+    }
+    res.on("finish", () => {
+      if (res.statusCode >= HTTP_BAD_REQUEST) {
+        metrics.mcpRejected(res.statusCode);
+      }
+    });
+  }
+
+  /**
+   * One warn line a minute at most while /mcp refuses requests before they become tool calls: a
+   * client whose requests are rejected retries every request, so one line is enough to see it in
+   * stderr. Only the method and status are logged, never any body content.
+   */
+  let lastMcpRejectedWarnMs = 0;
+  function warnMcpRejected(req: IncomingMessage, status: number): void {
+    const now = Date.now();
+    if (now - lastMcpRejectedWarnMs < MCP_REJECTED_WARN_INTERVAL_MS) {
+      return;
+    }
+    lastMcpRejectedWarnMs = now;
+    log.warn("mcp request rejected", { method: req.method, status });
   }
 
   /**
@@ -427,10 +480,15 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://quorum.local");
     if (url.pathname === "/healthz") {
-      sendJson(res, HTTP_OK, { ok: true, version: VERSION, contract: CONTRACT_VERSION });
+      sendJson(res, HTTP_OK, {
+        ok: true,
+        version: VERSION,
+        contract: CONTRACT_VERSION,
+        capabilities: contractCapabilities(config),
+      });
       return;
     }
     // Readiness, not liveness: the same adapter probes /metrics renders, readable without the
@@ -453,6 +511,7 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     if (url.pathname === "/mcp") {
+      countMcpRejected(res);
       handleMcp(req, res).catch((err: unknown) => {
         log.error("mcp request failed", { error: String(err) });
         if (!res.headersSent) {
@@ -502,4 +561,5 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
     sendJson(res, HTTP_NOT_FOUND, { error: "not found" });
   });
+  return server;
 }

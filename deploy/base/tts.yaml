@@ -1,15 +1,15 @@
-# Self-hosted text-to-speech for speaking bots: Kokoro-82M (model Apache-2.0) served by
 # Kokoro-FastAPI (github.com/remsky/Kokoro-FastAPI, Apache-2.0) v0.10.0, the GPU image
-# (linux/amd64, model baked in) on the RTX 4000 Ada of the GPU node (tainted
-# meetings-gpu=true:NoSchedule, labelled hivecommons.org/meetings-gpu=true). A sentence costs
-# well under half a second on the GPU, where the CPU tiers cost 0.7-3 s. No paid or external
-# TTS API.
+# (linux/amd64, model baked in) on the GPU node of the cluster (tainted
+# meetings-gpu=true:NoSchedule, labelled hivecommons.org/meetings-gpu=true; the environment
+# README names the node pool). A sentence costs well under half a second on the GPU, where the
+# CPU tiers cost 0.7-3 s. No paid or external TTS API. deploy/hive-oke additionally runs a CPU
+# fallback Deployment with the live Service still selecting it until the GPU cutover (see its
+# overlay); environments that want a different topology patch this file from their kustomization.
 #
-# A bot sent with voice_agent_enabled gets TTS_SERVICE_URL=http://vexa-tts:8880 and TTS_API_TOKEN
-# from meeting-api, POSTs /v1/audio/speech {"model":"tts-1","input":...,"voice":...,
-# "response_format":"pcm"} with header X-API-Key, and plays the reply (24 kHz s16le mono, which
-# is Kokoro's native output) into its microphone. The service checks the key against API_KEYS
-# (Secret `vexa-tts`, created by install.sh).
+# The voice-map ConfigMap is shared by every tier: the image's
+# api/src/core/openai_mappings.json at v0.10.0, plus "auto": a bot asked to speak without a
+# voice sends voice "auto", which Kokoro-FastAPI otherwise rejects. Re-copy this file from the
+# new tag when the image is bumped.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -19,9 +19,6 @@ metadata:
     app.kubernetes.io/name: vexa-tts
     app.kubernetes.io/part-of: quorum
 data:
-  # The image's api/src/core/openai_mappings.json at v0.10.0, plus "auto": a bot asked to speak
-  # without a voice sends voice "auto", which Kokoro-FastAPI otherwise rejects. Re-copy this file
-  # from the new tag when the image is bumped.
   openai_mappings.json: |
     {
       "models": {

@@ -1,0 +1,18 @@
+# The shared base of the deploy environments (deploy/hive-oke, deploy/lke). Each environment is
+# a kustomization over this directory that patches or adds only what its cluster differs in
+# (storage classes, node arch, GPU tier sizing, Service selectors); nothing is hand-copied
+# between the environments, so a shared fix lands here once. Render one with
+# `kubectl kustomize deploy/<env>`. See README.md in this directory.
+#
+# prepull.yaml, values.yaml, smoke.sh, smoke_api.py and install.sh sit beside this file but are
+# NOT resources: prepull.yaml carries __BOT_IMAGE__ / __NODE_SELECTOR__ placeholders install.sh
+# templates with sed, values.yaml is helm values (not manifests), and the rest are not objects.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - policy.yaml
+  - versitygw.yaml
+  - transcription.yaml
+  - tts.yaml
+  - searxng.yaml

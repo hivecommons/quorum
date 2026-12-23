@@ -1,4 +1,4 @@
-# The shared Vexa service for Quorum on hive-oke. Everything Vexa runs lives in this namespace.
+# The shared Vexa service for Quorum. Everything Vexa runs lives in this namespace.
 apiVersion: v1
 kind: Namespace
 metadata:

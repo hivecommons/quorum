@@ -320,6 +320,20 @@ describe("meeting.schedule over MCP", () => {
     );
     const states = sse.events.filter((e) => e.type === "state" && "schedule_id" in e);
     expect(states.filter((e) => e.meeting_id === meeting.id).map((e) => e.state)).toContain("live");
+
+    // meeting.list carries the same schedule_id, so a consumer that lost the stream can map
+    // the meeting back to its schedule through the pull surface too.
+    expect(await h.call("meeting.list")).toEqual({
+      ok: true,
+      meetings: [
+        {
+          meeting_id: meeting.id,
+          platform: "companion",
+          state: "live",
+          schedule_id: scheduleId,
+        },
+      ],
+    });
   });
 
   it("answers rate_limited past the pending cap", async () => {
