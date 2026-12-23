@@ -11,9 +11,9 @@ while every configured adapter reports connected, or
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
 Quorum watches for them itself: every `QUORUM_METRICS_WATCH_S` (30 s, `0` turns
-the watcher off) it evaluates the user-impact expressions below and logs a
-`metrics alert: …` warn line when one trips, so the incident is reported by the
-system and not only by the people in the meeting.
+the watcher off) it evaluates the user-impact expressions below — all but the
+restart check — and logs a `metrics alert: …` warn line when one trips, so the
+incident is reported by the system and not only by the people in the meeting.
 
 ## Who is affected
 
