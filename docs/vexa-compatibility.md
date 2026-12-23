@@ -113,11 +113,12 @@ Vexa-ai/vexa.
   422 ("in-meeting chat cannot be sent on '…'"), and captured chat lines — the `chat` events —
   only flow on Meet.
 - **Speak — the gap.** `api.v1` declares `POST …/speak` and the gateway forwards it, but
-  meeting-api does not serve it: the route sits in the contract-conformance waiver as "Voice
-  Agent TTS — a bot-command-channel path … deferred with the voice-agent carve"
-  (`core/meetings/services/meeting-api/tests/test_route_scopes.py` keeps it in
-  `_KNOWN_UNSERVED`), so it answers 404. There is no `GET …/speak/{request_id}` playback record
-  anywhere in `api.v1`. The bot itself can speak (`capture-bridge.ts`, gated on
+  meeting-api does not serve it: the route sits in the contract-conformance waiver as
+  "Voice Agent TTS — a bot-command-channel path (acts.v1 PUBLISH), not meeting-api
+  persistence. Deferred with the voice-agent carve; the gateway forwards it."
+  (`core/meetings/services/meeting-api/tests/test_contract_conformance.py`, quoted verbatim;
+  `tests/test_route_scopes.py` keeps the route in `_KNOWN_UNSERVED`), so it answers 404. There
+  is no `GET …/speak/{request_id}` playback record anywhere in `api.v1`. The bot itself can speak (`capture-bridge.ts`, gated on
   `voiceAgentEnabled`) — what is missing is the route that triggers it and the record that
   reports it. The fork carries both (hivecommons/vexa#3, #13), which is why `say` and `say.tone`
   work on the shared deployment. Upstream's declared `DELETE …/speak` (stop) is not served either
@@ -146,7 +147,9 @@ like the fork-strategy page it mirrors):
 
 ```sh
 git clone https://github.com/Vexa-ai/vexa && cd vexa
-git rev-parse HEAD          # the snapshot this page names
+git checkout 6b26f7b92      # pin the snapshot this page verified — without this, every
+                            # command below reads whatever main is at that day
+git rev-parse HEAD          # confirms 6b26f7b92…
 less core/gateway/contracts/api.v1/api.schema.json    # the sealed surface quorum's routes must be in
 less core/meetings/routes.v1.json                     # the scope rows (bot, tx)
 grep -rn CHAT_PLATFORMS core/meetings/services/meeting-api/src/meeting_api/lifecycle/chat_router.py
