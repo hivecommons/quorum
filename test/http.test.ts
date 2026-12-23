@@ -74,7 +74,25 @@ describe("HTTP surface", () => {
   it("serves /healthz without auth", async () => {
     const r = await rawRequest("GET", "/healthz", undefined, false);
     expect(r.status).toBe(200);
-    expect(JSON.parse(r.text)).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
+    expect(JSON.parse(r.text)).toMatchObject({
+      ok: true,
+      contract: "quorum.contract/v1",
+      capabilities: { barge_in: false, text_segments: false },
+    });
+  });
+
+  it("serves /healthz capabilities that mirror the env vars", async () => {
+    const env = { QUORUM_BARGE_IN: "true", QUORUM_COMPANION_TEXT_SEGMENTS: "1" };
+    const h2 = await startHarness(env);
+    try {
+      const r = await rawRequest("GET", "/healthz", undefined, false, h2);
+      expect(r.status).toBe(200);
+      expect(JSON.parse(r.text)).toMatchObject({
+        capabilities: { barge_in: true, text_segments: true },
+      });
+    } finally {
+      await h2.close();
+    }
   });
 
   it("serves /readyz without auth, 503 naming the disconnected adapters", async () => {

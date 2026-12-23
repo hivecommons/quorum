@@ -2,6 +2,23 @@
 
 Three boundaries, versioned together. Every component in hive, quorum and spektacular builds against this file. Version: `quorum.contract/v1`.
 
+## Capabilities
+
+Consumers ship on their own release trains (hive pins whatever quorum release it wants; the desktop companion releases on its own schedule), so no consumer can assume this file's whole surface is present in the quorum it talks to. `quorum.contract/v1` therefore evolves additively: a change that only adds a tool, a field, a route or an error code stays in v1; anything that removes, renames or reinterprets existing surface bumps the version. A consumer never hand-maintains a version table keyed on quorum releases: it goes silently false as soon as one side ships. It feature-detects instead.
+
+`GET /healthz` (no auth) reports what the build carries:
+
+```json
+{"ok":true,"version":"0.7.5","contract":"quorum.contract/v1","capabilities":{"barge_in":false,"text_segments":false}}
+```
+
+A capability key is present exactly when the build ships the feature; the value says whether it is effective in this process (the env var's setting). A build that predates a feature has no key for it, so presence is the test. The tools need no capability row: `tools/list` already names what a build serves, and additive response fields are carried by the responses themselves (a consumer that predates a field ignores it). A capability is for the rest: a behaviour an env var gates on quorum's side, where trying the surface only reads the refusal. Each capability lands in this table in the same pull request as the feature, held to the code by test/capabilities-docs.test.ts the way the tool lists are held to `TOOLS` (#196).
+
+| Capability | Env var | Feature |
+|---|---|---|
+| `barge_in` | `QUORUM_BARGE_IN` (default false) | Barge-in: a person starting to talk stops the line the bot is speaking and drops the queued ones (`say` resolves `cancelled:true`, the outbox carries `cancel_speech`); `say.cancel` is the explicit trigger |
+| `text_segments` | `QUORUM_COMPANION_TEXT_SEGMENTS` (default false) | A companion that transcribes on the person's own computer POSTs utterances to `/companion/segments` instead of PCM to `/companion/audio`, so a companion meeting needs no `QUORUM_TRANSCRIBE_URL` |
+
 ## Process model
 
 Quorum runs **inside the hive container** as a child process that hive starts and supervises, the same way hive runs the `spektacular` binary. It listens on loopback only. No extra container, no pod spec change, no hub change.
@@ -9,7 +26,7 @@ Quorum runs **inside the hive container** as a child process that hive starts an
 Quorum also runs **without hive**, as a service any MCP client can consume (README, "Running quorum without hive"): the `POST /mcp` tool endpoint, `GET /events`, `GET /healthz`, `GET /readyz` and `GET /metrics`, the bearer-token file and the per-tenant credential files behave the same whoever starts the process. The child-process model above is how hive runs quorum, not a property of the interface, and the loopback listen is hive's deployment choice (`QUORUM_LISTEN` picks the address; listening off loopback draws a warning log, since the bearer token is then the only thing between that network and the meeting tools). Sections 2 and 3 are hive's own and apply only when hive is the consumer.
 
 - Binary: `quorum serve` (Node 22, published as `@hivecommons/quorum` and baked into the hive image). `quorum probe` is a one-shot operational command (see README, "Join probe"): it joins disposable meetings and asserts live transcript within bounds; it is not part of the interface hive builds against.
-- Listen: `QUORUM_LISTEN` (default `127.0.0.1:8765`). MCP endpoint `POST /mcp` (streamable HTTP). Health `GET /healthz`. Readiness `GET /readyz` (no auth, like `/healthz`): reads the same adapter connectivity probes as `quorum_adapter_connected`, answers `200 {"ready":true,"disconnected":[]}` while every registered adapter reports connected and `503 {"ready":false,"disconnected":["<adapter>",...]}` otherwise, so a supervisor can tell a quorum that cannot serve meetings from one that is down; `/healthz` stays pure liveness so an upstream outage never drives a restart loop. An adapter that is not configured is not in `disconnected`. Metrics `GET /metrics` (bearer, Prometheus text; see Metrics below).
+- Listen: `QUORUM_LISTEN` (default `127.0.0.1:8765`). MCP endpoint `POST /mcp` (streamable HTTP). Health `GET /healthz` (reports the contract version and the capability list above). Readiness `GET /readyz` (no auth, like `/healthz`): reads the same adapter connectivity probes as `quorum_adapter_connected`, answers `200 {"ready":true,"disconnected":[]}` while every registered adapter reports connected and `503 {"ready":false,"disconnected":["<adapter>",...]}` otherwise, so a supervisor can tell a quorum that cannot serve meetings from one that is down; `/healthz` stays pure liveness so an upstream outage never drives a restart loop. An adapter that is not configured is not in `disconnected`. Metrics `GET /metrics` (bearer, Prometheus text; see Metrics below).
 - Auth: bearer token from `QUORUM_TOKEN_FILE`, generated by hive per boot and passed to the child.
 - Vexa: `QUORUM_VEXA_URL` (gateway base URL), `QUORUM_VEXA_API_KEY_FILE` (tenant key; hive writes it from its keystore).
 - Discord: `QUORUM_DISCORD_TOKEN_FILE` (per-hive bot token, optional; Discord tools return `platform_unavailable` without it).
