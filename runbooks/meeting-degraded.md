@@ -69,7 +69,7 @@ mode, the step in [Transcription](#transcription).
 
 If a scraper is added later, these expressions are the user-impact alerts:
 
-````promql
+```promql
 quorum_adapter_connected == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
@@ -77,7 +77,8 @@ sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
 time() - quorum_process_start_time_seconds < 120
-increase(quorum_audio_packets_dropped_total[5m]) > 0```
+increase(quorum_audio_packets_dropped_total[5m]) > 0
+```
 
 The upstream error ratio counts every retry, so it can rise while each segment
 still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
@@ -88,8 +89,9 @@ is intermittent deafness in Discord: each count is one voice connection that
 died silently and was recovered by the watchdog, so a meeting that looks live
 lost its audio for up to the watchdog window. When the rejoin cannot recover
 the connection the meeting ends `failed` with reason `audio_connection_lost`
-instead, counted in `quorum_discord_voice_failures_total`. The restart alert fires for any process that started within
-the last two minutes, so a fresh deploy trips it too; check stderr around the
+instead, counted in `quorum_discord_voice_failures_total`. The restart alert
+fires for any process that started within the last two minutes, so a fresh
+deploy trips it too; check stderr around the
 `quorum listening` line and whatever the host's process supervisor recorded
 for the exit that preceded it — the crash-restarting class in issue #145
 looks, from the counters alone, like a quiet minute.
@@ -160,19 +162,20 @@ Vexa `native_id` they could be routed to.
    ```sh
    kubectl --context hive-oke -n meetings get pods
    KUBE_CONTEXT=hive-oke bash deploy/base/smoke.sh
-````
-
-`smoke.sh` checks the gateway, `/ws`, chat and speak routes with the tenant
-key and cleans up after itself. Fix what it reports in the Vexa deployment
-(see [deploy/hive-oke/README.md](../deploy/hive-oke/README.md)). 4. Running bots survive a quorum restart: a restarted quorum asked to join the
-same meeting adopts the bot. Restarting quorum is safe if the websocket will
-not come back, but it will not fix a gateway that is down. 5. On every reconnect quorum re-reads each live meeting's bot over REST to
-catch what changed while the feed was down. `vexa: resync failed` (one
-retry, `QUORUM_VEXA_RESYNC_RETRY_MS` later) means the gateway answered the
-websocket but not that REST read, and the meeting named in the line keeps
-its old state until the feed or a `meeting.status` reports the truth — a
-meeting stuck `live` long after it ended points at the gateway, not at the
-meeting. Check it as in step 3.
+   ```
+   `smoke.sh` checks the gateway, `/ws`, chat and speak routes with the tenant
+   key and cleans up after itself. Fix what it reports in the Vexa deployment
+   (see [deploy/hive-oke/README.md](../deploy/hive-oke/README.md)).
+4. Running bots survive a quorum restart: a restarted quorum asked to join the
+   same meeting adopts the bot. Restarting quorum is safe if the websocket will
+   not come back, but it will not fix a gateway that is down.
+5. On every reconnect quorum re-reads each live meeting's bot over REST to
+   catch what changed while the feed was down. `vexa: resync failed` (one
+   retry, `QUORUM_VEXA_RESYNC_RETRY_MS` later) means the gateway answered the
+   websocket but not that REST read, and the meeting named in the line keeps
+   its old state until the feed or a `meeting.status` reports the truth — a
+   meeting stuck `live` long after it ended points at the gateway, not at the
+   meeting. Check it as in step 3.
 
 ## Transcription
 
