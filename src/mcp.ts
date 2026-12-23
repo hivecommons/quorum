@@ -131,8 +131,10 @@ export const TOOLS = [
     name: "chat.read",
     description:
       "Chat lines with seq greater than after_seq, the lines people typed in the meeting chat " +
-      "(the chat events of the /events stream). Returns {lines, next_seq}; pass next_seq back as " +
-      "after_seq to continue. Chat lines share the transcript's one seq counter per meeting.",
+      "(the chat events of the /events stream). Returns {lines, next_seq, truncated?}; pass " +
+      "next_seq back as after_seq to continue, and truncated:true says the bounded replay ring " +
+      "dropped chat lines after after_seq. Chat lines share the transcript's one seq counter per " +
+      "meeting.",
     inputSchema: {
       type: "object",
       properties: { meeting_id: meetingId, after_seq: { type: "integer", minimum: 0 } },

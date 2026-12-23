@@ -201,6 +201,11 @@ describe("Meeting", () => {
     }
     expect(m.readChat().lines.map((l) => l.text)).toEqual(["c2", "c3"]);
     expect(m.readChat(2).next_seq).toBe(4);
+    // Evicted chat lines after the cursor answer truncated, like readSegments (#259): c0 and c1
+    // (seq 1 and 2) were dropped, so a cursor below 2 is truncated and one at 2 is not.
+    expect(m.readChat(0).truncated).toBe(true);
+    expect(m.readChat(1).truncated).toBe(true);
+    expect(m.readChat(2).truncated).toBeUndefined();
   });
 
   it("emits state changes, keeps terminal states and records endedAt", () => {

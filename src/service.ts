@@ -509,7 +509,9 @@ export class Quorum {
    * that had no SSE stream open still sees what people typed. Works on an ended meeting while
    * quorum still holds it, like transcript.read.
    */
-  chatRead(raw: unknown): Promise<ToolResult<{ lines: ChatLine[]; next_seq: number }>> {
+  chatRead(
+    raw: unknown,
+  ): Promise<ToolResult<{ lines: ChatLine[]; next_seq: number; truncated?: true }>> {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);
