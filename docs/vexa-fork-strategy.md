@@ -9,6 +9,11 @@ direction decided in [#206](https://github.com/hivecommons/quorum/issues/206):
 build and CI layer, and harden the fork as a first-class project only if
 upstream does not take the patches.**
 
+What the carry means for someone running quorum without hive — which tools a
+self-hosted plain upstream Vexa serves, verified route by route — is recorded in
+[vexa-compatibility.md](vexa-compatibility.md)
+([#255](https://github.com/hivecommons/quorum/issues/255)).
+
 ## Decision
 
 Option A of [#206](https://github.com/hivecommons/quorum/issues/206), taken by
@@ -142,7 +147,11 @@ Ordered by value over effort:
 Each offer is a normal upstream contribution from the fork's contributors; it
 needs no coordination from quorum beyond this queue. When an offer merges
 upstream, the fork's copy collapses at the next daily sync — that is the
-mechanism by which the carry shrinks.
+mechanism by which the carry shrinks. Bucket B's speak and Teams-chat offers are
+also what a standalone consumer still needs the fork for
+([vexa-compatibility.md](vexa-compatibility.md)): once they land upstream, that
+page's table reads "yes" everywhere and the fork stops being a standalone
+requirement.
 
 ## Fallback to a hardened permanent fork
 

@@ -74,6 +74,11 @@ jobs:
       # loads sherpa-onnx-node, and no test imports it.
       - name: parakeet unit tests
         run: node --test tools/parakeet/test/*.test.js
+      # Test-completeness gate (#239): every logic module under these tools needs a test that
+      # imports it, or an explicit allowlist entry in scripts/check-tools-test-coverage.mjs.
+      # Node is preinstalled on the runner, like for the unit-test steps above.
+      - name: tools test-completeness gate (betty-sim, parakeet)
+        run: node scripts/check-tools-test-coverage.mjs betty-sim parakeet
 
   smart-turn:
     runs-on: ubuntu-latest
@@ -128,6 +133,25 @@ jobs:
           echo "healthz never answered; container logs:"
           docker logs smart-turn-sidecar
           exit 1
+      # Test-completeness gate (#239), scoped to this job's tool; the script itself is Node
+      # and needs no dependencies, and Node is preinstalled on the runner.
+      - name: tools test-completeness gate (smart-turn)
+        run: node scripts/check-tools-test-coverage.mjs smart-turn
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # kubectl is preinstalled on the runner; its built-in kustomize renders each overlay.
+      # test/deploy-render.test.ts checks the same renders (and skips without kubectl), so a
+      # broken overlay cannot pass silently even if that test skips.
+      - name: Render the deploy environment overlays
+        run: |
+          kubectl kustomize deploy/base >/dev/null
+          kubectl kustomize deploy/hive-oke >/dev/null
+          kubectl kustomize deploy/lke >/dev/null
 
   build:
     runs-on: ubuntu-latest

@@ -3,21 +3,21 @@ import { describe, expect, it } from "vitest";
 import { LISTENING_TONE_TEXT } from "../src/vexa/adapter.js";
 
 const SHORT_SHA_CHARS = 7;
-/** values.yaml: mcp, gateway, admin-api, meeting-api, runtime, bot, agent-api, agent-worker. */
+/** base/values.yaml: mcp, gateway, admin-api, meeting-api, runtime, bot, agent-api, agent-worker. */
 const VALUES_VEXA_IMAGES = 8;
+/** base/transcription.yaml: the batch server and the GPU realtime server. */
+const BASE_TRANSCRIPTION_IMAGES = 2;
 /**
- * transcriptionImages counts transcription.yaml. hive-oke: the batch server, the realtime
- * fetch-model init and server, and the GPU server. lke: the batch server and the GPU server.
+ * Environments render deploy/base with their own kustomization. hive-oke adds the CPU realtime
+ * tier (the fetch-model init container and the server); lke adds no transcription of its own.
  */
-const DEPLOYMENTS = [
-  { dir: "hive-oke", transcriptionImages: 4 },
-  { dir: "lke", transcriptionImages: 2 },
-];
-/** Files deploy/lke carries as verbatim copies of deploy/hive-oke. */
-const SHARED_FILES = ["namespace.yaml", "prepull.yaml", "searxng.yaml", "smoke.sh", "smoke_api.py"];
+const ENVIRONMENTS = [
+  { dir: "hive-oke", extraTranscription: "transcription-rt-cpu.yaml", extraImages: 2 },
+  { dir: "lke", extraTranscription: null, extraImages: 0 },
+] as const;
 
-function deployFile(dir: string, name: string): string {
-  return readFileSync(new URL(`../deploy/${dir}/${name}`, import.meta.url), "utf8");
+function deployFile(...parts: string[]): string {
+  return readFileSync(new URL(["..", "deploy", ...parts].join("/"), import.meta.url), "utf8");
 }
 
 /** The one value of a `key: value` line in values.yaml, quotes removed; fails unless exactly one. */
@@ -33,9 +33,8 @@ function vexaPins(text: string): string[] {
   return [...text.matchAll(line)].map((m) => m[1] ?? "");
 }
 
-describe.each(DEPLOYMENTS)("deploy/$dir pins", ({ dir, transcriptionImages }) => {
-  const values = deployFile(dir, "values.yaml");
-  const transcription = deployFile(dir, "transcription.yaml");
+describe("deploy/base pins", () => {
+  const values = deployFile("base", "values.yaml");
 
   it("sets the bot's listening-tone trigger to the line the adapter sends", () => {
     expect(valueOf(values, "listeningToneTrigger")).toBe(LISTENING_TONE_TEXT);
@@ -47,19 +46,33 @@ describe.each(DEPLOYMENTS)("deploy/$dir pins", ({ dir, transcriptionImages }) =>
     const tag = `main-${commit.slice(0, SHORT_SHA_CHARS)}-quorum`;
     const pinned = new RegExp(`^${tag}@sha256:[0-9a-f]{64}$`);
     const valuesPins = vexaPins(values);
-    const transcriptionPins = vexaPins(transcription);
     expect(valuesPins).toHaveLength(VALUES_VEXA_IMAGES);
-    expect(transcriptionPins).toHaveLength(transcriptionImages);
-    for (const pin of [...valuesPins, ...transcriptionPins]) expect(pin).toMatch(pinned);
+    for (const pin of valuesPins) expect(pin).toMatch(pinned);
     // No other build is named anywhere, comments included.
-    for (const text of [values, transcription]) {
-      for (const m of text.matchAll(/main-[0-9a-f]{7,40}-quorum/g)) expect(m[0]).toBe(tag);
-    }
+    for (const m of values.matchAll(/main-[0-9a-f]{7,40}-quorum/g)) expect(m[0]).toBe(tag);
   });
 });
 
-describe("deploy/lke shared files", () => {
-  it.each(SHARED_FILES)("keeps %s identical to deploy/hive-oke", (name) => {
-    expect(deployFile("lke", name)).toBe(deployFile("hive-oke", name));
+describe.each(ENVIRONMENTS)("deploy/$dir pins", ({ dir, extraTranscription, extraImages }) => {
+  it("renders the shared base (deploy/base) with its own kustomization", () => {
+    const kustomization = deployFile(dir, "kustomization.yaml");
+    expect(kustomization).toContain("- ../base");
+    expect(kustomization).toContain("kind: Kustomization");
+  });
+
+  it("pins every transcription image in the base and this environment to quorum.vexaCommit", () => {
+    const commit = valueOf(deployFile("base", "values.yaml"), "vexaCommit");
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    const tag = `main-${commit.slice(0, SHORT_SHA_CHARS)}-quorum`;
+    const pinned = new RegExp(`^${tag}@sha256:[0-9a-f]{64}$`);
+    const texts = [deployFile("base", "transcription.yaml")];
+    if (extraTranscription) texts.push(deployFile(dir, extraTranscription));
+    const pins = texts.flatMap(vexaPins);
+    expect(pins).toHaveLength(BASE_TRANSCRIPTION_IMAGES + extraImages);
+    for (const pin of pins) expect(pin).toMatch(pinned);
+    // No other build is named anywhere, comments included.
+    for (const text of texts) {
+      for (const m of text.matchAll(/main-[0-9a-f]{7,40}-quorum/g)) expect(m[0]).toBe(tag);
+    }
   });
 });

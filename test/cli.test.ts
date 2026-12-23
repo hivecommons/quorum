@@ -66,6 +66,20 @@ describe("cli", () => {
     });
     const running = (await main(["serve"], { ...t.io, logger: undefined })) as RunningQuorum;
     await running.close();
+
+    const warns: string[] = [];
+    const t2 = io({
+      QUORUM_LISTEN: "0.0.0.0:0",
+      QUORUM_TOKEN_FILE: writeSecret(tempDir(), "t", TOKEN),
+    });
+    const running2 = (await main(["serve"], {
+      ...t2.io,
+      logger: { ...silentLogger, warn: (msg) => warns.push(msg) },
+    })) as RunningQuorum;
+    await running2.close();
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain("loopback");
+    expect(warns[0]).toContain("reverse proxy");
   });
 
   it("reports a port already in use", async () => {

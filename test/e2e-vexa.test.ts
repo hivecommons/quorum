@@ -540,7 +540,7 @@ describe("log lines name the meeting", () => {
 });
 
 describe("tool surface", () => {
-  it("lists the fourteen tools and rejects unknown ones", async () => {
+  it("lists the sixteen tools and rejects unknown ones", async () => {
     const tools = await h.raw.listTools();
     expect(tools.tools.map((t) => t.name)).toEqual([
       "meeting.join",
@@ -549,7 +549,9 @@ describe("tool surface", () => {
       "schedule.list",
       "schedule.cancel",
       "meeting.status",
+      "meeting.list",
       "transcript.read",
+      "chat.read",
       "chat.post",
       "chat.edit",
       "say",

@@ -18,6 +18,13 @@ The RFC's phase list ends with "Calendar auto-join comes after." The decision on
 - **Calendar auto-join is deferred, not implied-pending.** Full per-tenant calendar integration stays open as a later phase, to be revisited now that scheduled join is in use, if real calendars prove necessary.
 - **Ad-hoc joins remain the manual hand-off:** a person pastes the meeting URL into `meeting.join` (README, "How hive runs it"), or on Discord asks with `/hive join` and hive approves.
 
+## The Vexa a standalone consumer runs
+
+The decision on which Vexa a standalone consumer runs ([#255](https://github.com/hivecommons/quorum/issues/255), following [#209](https://github.com/hivecommons/quorum/issues/209), which left "your Vexa deployment" undefined) is:
+
+- **A self-hosted upstream Vexa is the supported choice.** It serves everything quorum needs except the two gaps below, recorded route by route in [docs/vexa-compatibility.md](vexa-compatibility.md).
+- **Two gaps still need the fork:** spoken replies (`say`, `say.tone`) and in-meeting chat outside Google Meet. The page shrinks as [#206](https://github.com/hivecommons/quorum/issues/206)'s upstreaming queue lands.
+
 ## Release-bundle platform support
 
 The decision on the release bundle's platform matrix ([#248](https://github.com/hivecommons/quorum/issues/248)) is:
@@ -32,3 +39,10 @@ The decision on the speech stack's language posture ([#267](https://github.com/h
 - **English-only for now.** The speech path — Discord and companion audio transcribed through the Whisper service, spoken replies synthesized through Kokoro — runs English-only models: faster-whisper `base.en` for transcription today, the Parakeet replacement decided in [#205](https://github.com/hivecommons/quorum/issues/205) (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3`, benched against `sherpa-onnx-whisper-base.en`) likewise English-only, and Kokoro's English voice set (`kokoro-en-v0_19`, default voice `af_heart`) for `say`. The README's `QUORUM_TRANSCRIBE_LANGUAGE` row is corrected to say the variable only has effect when the backing model is multilingual.
 - **Multilingual support is deferred, not implied-pending.** It is revisited when a consumer needs it — most plausibly the standalone second-consumer direction ([#209](https://github.com/hivecommons/quorum/issues/209)) whose meetings will not all be English — and folds into #205's step-2 model choice if the bench shows a multilingual variant that holds the accuracy bar.
 - **Until then, the posture is stated, not implied:** the README ("Meeting language", under Platforms) and docs/contract.md say the speech path is English-only, so no consumer discovers the limit from a config row that implies otherwise.
+
+## betty-sim, the end-to-end voice harness
+
+betty-sim ([#108](https://github.com/hivecommons/quorum/issues/108)) is the only harness that runs quorum's real voice loop end to end. The decision on its role ([#222](https://github.com/hivecommons/quorum/issues/222)) is:
+
+- **It is the audio-path release check.** Before a release whose changes touch `src/audio.ts`, `src/discord/`, `src/tts.ts`, `src/transcribe.ts` or the transcription, TTS or noise configuration, the realistic batteries run against the candidate build and the scorecard is kept with the release. The procedure is [runbooks/audio-path-release-check.md](../runbooks/audio-path-release-check.md).
+- **It is not a CI gate and it is not retired.** By design it cannot run in CI (it refuses to run without `--confirm` and needs the live `testing-betty` Discord server), and it stays maintained as the only check that would catch a say-quality or transcription-path regression between real meetings. Between audio-path releases it doubles as a dogfood run, so drift in the surrounding services is caught before it is mistaken for a release regression.

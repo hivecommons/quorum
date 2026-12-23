@@ -1,6 +1,8 @@
 # Central meetings service on LKE (hive-ci)
 
-The one central Vexa service for Quorum, serving **every hive spoke on every cluster**:
+This directory is the lke overlay over the shared stack in `../base` (see
+[../base/README.md](../base/README.md)); render it with `kubectl kustomize deploy/lke`. The one
+central Vexa service for Quorum, serving **every hive spoke on every cluster**:
 spokes carry quorum inside their own pods and point `QUORUM_VEXA_URL`,
 `QUORUM_TRANSCRIBE_URL` and `QUORUM_TTS_URL` at its public endpoints. Cluster
 placement is worth ~0.1-0.2 s per turn (text and control cross clusters; audio never
@@ -24,11 +26,11 @@ real speech on the GPU node: ASR 0.07-0.09 s per 3.6 s clip (Ampere A1 CPU tiers
 take their certificates from cert-manager (ClusterIssuer `letsencrypt`), and they differ
 in what they front and in which credential the backing service checks:
 
-| Host                          | Backs                             | Credential (header `X-API-Key`)                                                                     |
-| ----------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `meetings-gw.hivecommons.dev` | Service `vexa-gateway:8000`       | the tenant key in Secret `vexa-tenant-<name>` (scopes `bot`, `tx`), one per consuming hive          |
-| `stt-gw.hivecommons.dev`      | Service `vexa-transcription:8000` | `TRANSCRIPTION_SERVICE_TOKEN` from Secret `vexa-admin` (`transcription.yaml`)                       |
-| `tts-gw.hivecommons.dev`      | Service `vexa-tts:8880`           | `TTS_API_TOKEN` from Secret `vexa-tts` (`tts.yaml`), the same value meeting-api hands to voice bots |
+| Host                          | Backs                             | Credential (header `X-API-Key`)                                                                             |
+| ----------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `meetings-gw.hivecommons.dev` | Service `vexa-gateway:8000`       | the tenant key in Secret `vexa-tenant-<name>` (scopes `bot`, `tx`), one per consuming hive                  |
+| `stt-gw.hivecommons.dev`      | Service `vexa-transcription:8000` | `TRANSCRIPTION_SERVICE_TOKEN` from Secret `vexa-admin` (`../base/transcription.yaml`)                       |
+| `tts-gw.hivecommons.dev`      | Service `vexa-tts:8880`           | `TTS_API_TOKEN` from Secret `vexa-tts` (`../base/tts.yaml`), the same value meeting-api hands to voice bots |
 
 So a spoken turn carries two credentials: the tenant key for `meetings-gw`, and the
 transcription and TTS service tokens for `stt-gw` and `tts-gw`. Quorum reads the latter
@@ -39,7 +41,7 @@ TTS token as `TTS_TOKEN`.
 The transcription and TTS Services carry no NetworkPolicy because the namespace has no
 default-deny, so ingress-nginx reaches them directly. If a default-deny is added, each
 needs an ingress rule from the ingress-nginx namespace (the gateway's is in
-`policy.yaml`).
+`../base/policy.yaml` plus this overlay's patch).
 
 ## The one GPU, two services
 
@@ -63,7 +65,7 @@ store to age: what transfers to the hive is the transcript.
 
 The sweeper runs `python:3.12-alpine` pinned by digest. Docker Hub only answers a digest
 that belongs to the manifest list it holds: a digest copied from another tag (the
-`python:3.12-slim` digest in `smoke.sh` differs by one character) or mistyped by a
+`python:3.12-slim` digest in `../base/smoke.sh` differs by one character) or mistyped by a
 character returns `MANIFEST_UNKNOWN`. The Job then cannot pull its image, retries until
 `activeDeadlineSeconds`, and ends `Failed` with reason `DeadlineExceeded` without listing
 or deleting anything, so the 7-day promise silently stops being enforced. The schedule
@@ -72,8 +74,10 @@ keeps firing, so a failed run looks like activity in `get jobs` unless the statu
 Two tests guard the pin without network access:
 
 - `test/deploy-retention-pin.test.ts` asserts `retention.yaml` carries the verified digest.
-- `test/deploy-pins.test.ts` applies the Vexa-image pin gate to `deploy/lke` as well as
-  `deploy/hive-oke`.
+- `test/deploy-pins.test.ts` applies the Vexa-image pin gate to the shared manifests in
+  `deploy/base` and to `deploy/hive-oke`'s added CPU tier, and `test/deploy-render.test.ts`
+  renders both overlays and pins the per-environment facts (selectors, storage classes,
+  ceilings).
 
 To bump the image, resolve the digest for the `3.12-alpine` manifest list on Docker Hub
 (`GET /v2/library/python/manifests/3.12-alpine` with
@@ -82,8 +86,7 @@ digest for the tag, then change `retention.yaml` and the digest constant in
 `test/deploy-retention-pin.test.ts` in the same commit.
 
 A merged manifest change does not update the running cluster by itself: `install.sh`
-applies `retention.yaml`, so re-run it (or `kubectl apply -f deploy/lke/retention.yaml`)
-after the change. Verify the live CronJob with cluster access:
+applies `retention.yaml`, so re-run it (or `kubectl apply -k deploy/lke`) after the change. Verify the live CronJob with cluster access:
 
 ```bash
 kubectl --context hive-ci -n meetings get cronjob meetings-retention
@@ -105,13 +108,18 @@ Same flow as `deploy/hive-oke` (see that README for the chart, secrets and tenan
 mechanics): namespace, secrets (created once, never rotated), policy + quota,
 versitygw, transcription (GPU realtime first), TTS, searxng, prepull, the helm release,
 capture-signal off, the tenant - plus the three public endpoint ingresses (`ingress.yaml`)
-and the retention sweeper.
-Differences from hive-oke: `linode-block-storage` storage class, all-amd64 node
-selectors, the gateway NetworkPolicy also admits the `ingress-nginx` namespace
-(calico enforces NetworkPolicy; flannel on hive-oke does not), the ResourceQuota
-allows 2 NodePorts (the cert-manager HTTP-01 solver creates a transient NodePort
-service; a 0 quota blocks certificate issuance), and the GPU tiers are the selected
-Services rather than pending fallbacks.
+and the retention sweeper, which this overlay adds to the shared base.
+Differences from hive-oke, all in this directory's `values.yaml` and `patches/`:
+`linode-block-storage` storage class, all-amd64 node selectors, the gateway NetworkPolicy
+also admits the `ingress-nginx` namespace (calico enforces NetworkPolicy; flannel on
+hive-oke does not), the LimitRange container ceiling raised to 10Gi for the GPU pods, and
+the GPU tiers are the selected Services rather than pending fallbacks.
+
+Known gap: the ResourceQuota is written by the shared `../base/install.sh`, not rendered
+from this overlay, and it sets `services.nodeports: "0"` on both environments. The
+cert-manager HTTP-01 solver creates a transient NodePort Service, so a 0 quota can block
+certificate issuance for the public ingresses on a fresh rebuild; allowing 2 needs a change
+to the shared installer.
 
 The spoke-side wiring (per consuming hive): `HIVE_MEETINGS_VEXA_URL`,
 `HIVE_MEETINGS_TRANSCRIBE_URL`, `HIVE_MEETINGS_TTS_URL` pointing at the three

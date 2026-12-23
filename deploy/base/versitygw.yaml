@@ -15,10 +15,11 @@ metadata:
     app.kubernetes.io/part-of: quorum
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: oci-bv
+  # No storageClassName here: each environment overlay patches in its cluster's storage class
+  # (oci-bv on hive-oke, linode-block-storage on lke).
   resources:
     requests:
-      # 50Gi is the OCI block volume minimum.
+      # 50Gi matches the smallest volume either cluster's storage class offers.
       storage: 50Gi
 ---
 apiVersion: apps/v1

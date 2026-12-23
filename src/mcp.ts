@@ -107,11 +107,34 @@ export const TOOLS = [
     },
   },
   {
+    name: "meeting.list",
+    description:
+      "The meetings quorum holds that have not ended, oldest first. Returns " +
+      "{meetings:[{meeting_id, platform, state, schedule_id?}]}. The pull counterpart of the " +
+      "unfiltered /events stream's opening states, so a consumer that lost the stream or " +
+      "restarted can find its meetings again without one.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "transcript.read",
     description:
       "Final transcript segments with seq greater than after_seq. Returns {segments, next_seq, " +
       "truncated?}; pass next_seq back as after_seq to continue. truncated:true when buffer " +
       "eviction dropped final segments after after_seq, so the caller knows it missed history.",
+    inputSchema: {
+      type: "object",
+      properties: { meeting_id: meetingId, after_seq: { type: "integer", minimum: 0 } },
+      required: ["meeting_id"],
+    },
+  },
+  {
+    name: "chat.read",
+    description:
+      "Chat lines with seq greater than after_seq, the lines people typed in the meeting chat " +
+      "(the chat events of the /events stream). Returns {lines, next_seq, truncated?}; pass " +
+      "next_seq back as after_seq to continue, and truncated:true says the bounded replay ring " +
+      "dropped chat lines after after_seq. Chat lines share the transcript's one seq counter per " +
+      "meeting.",
     inputSchema: {
       type: "object",
       properties: { meeting_id: meetingId, after_seq: { type: "integer", minimum: 0 } },
@@ -231,8 +254,12 @@ export function callTool(q: Quorum, name: string, args: unknown): Promise<ToolRe
       return q.scheduleCancel(args);
     case "meeting.status":
       return q.status(args);
+    case "meeting.list":
+      return q.meetingList();
     case "transcript.read":
       return q.readTranscript(args);
+    case "chat.read":
+      return q.chatRead(args);
     case "chat.post":
       return q.chatPost(args);
     case "chat.edit":

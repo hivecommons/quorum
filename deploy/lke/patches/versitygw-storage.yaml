@@ -1,0 +1,8 @@
+# Linode block storage.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: versitygw-data
+  namespace: meetings
+spec:
+  storageClassName: linode-block-storage

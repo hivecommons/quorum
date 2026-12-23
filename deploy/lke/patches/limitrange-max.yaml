@@ -1,0 +1,13 @@
+# The GPU node's pods (CUDA Whisper, Kokoro) need more than the base ceiling (sized for OKE's
+# container limits).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: meetings-defaults
+  namespace: meetings
+spec:
+  limits:
+    - type: Container
+      default: { cpu: 1500m, memory: 2560Mi }
+      defaultRequest: { cpu: 1000m, memory: 1100Mi }
+      max: { cpu: "4", memory: 10Gi }

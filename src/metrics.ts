@@ -1,11 +1,13 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes and status codes, the seven meeting states and five platforms),
- * never from caller input: no meeting ids, user ids, URLs or error strings.
+ * ok/error, the companion routes and status codes, the seven meeting states and five platforms,
+ * the build's own version constants), never from caller input: no meeting ids, user ids, URLs or
+ * error strings.
  */
 
 import type { Meeting } from "./meeting.js";
+import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
@@ -15,9 +17,14 @@ export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
 export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
+/** The two `/events` subscription modes: one meeting's stream, or every meeting's. */
+export type SseScope = "meeting" | "all";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
+
+/** Status codes /mcp refuses a request with before it becomes a tool call; other is `other`. */
+const MCP_STATUSES = new Set(["400", "405", "413"]);
 
 /** Seconds; spans a cached local call to a transcription request that runs into its timeout. */
 export const DURATION_BUCKETS = [
@@ -116,6 +123,46 @@ class HistogramFamily {
   }
 }
 
+class GaugeFamily {
+  private readonly series = new Map<string, { labels: Labels; value: number }>();
+
+  constructor(
+    private readonly name: string,
+    private readonly help: string,
+  ) {}
+
+  /** Creates a series at 0, so a scrape reads 0 rather than a missing series before any inc. */
+  seed(labels: Labels): void {
+    this.add(labels, 0);
+  }
+
+  inc(labels: Labels): void {
+    this.add(labels, 1);
+  }
+
+  dec(labels: Labels): void {
+    this.add(labels, -1);
+  }
+
+  private add(labels: Labels, delta: number): void {
+    const k = keyOf(labels);
+    const s = this.series.get(k);
+    if (s) {
+      s.value += delta;
+    } else {
+      this.series.set(k, { labels, value: delta });
+    }
+  }
+
+  render(): string[] {
+    const lines = [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`];
+    for (const { labels, value } of this.series.values()) {
+      lines.push(`${this.name}${renderLabels(labels)} ${value}`);
+    }
+    return lines;
+  }
+}
+
 export class Metrics {
   private readonly toolCalls = new CounterFamily(
     "quorum_tool_calls_total",
@@ -137,6 +184,14 @@ export class Metrics {
     "quorum_transcript_segments_dropped_total",
     "Speech segments lost from the transcript because transcription failed after every retry.",
   );
+  private readonly audioPacketsDropped = new CounterFamily(
+    "quorum_audio_packets_dropped_total",
+    "Opus packets that could not be decoded, so their speech was lost before transcription.",
+  );
+  private readonly denoiserFallbacks = new CounterFamily(
+    "quorum_audio_denoiser_fallback_total",
+    "Speaker streams whose RNNoise denoiser failed and fell back to the energy gate.",
+  );
   private readonly companionRejections = new CounterFamily(
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
@@ -149,12 +204,34 @@ export class Metrics {
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
   );
+  private readonly discordVoiceRejoins = new CounterFamily(
+    "quorum_discord_voice_rejoins_total",
+    "Discord voice connections the watchdog rejoined after a stall.",
+  );
+  private readonly discordVoiceFailures = new CounterFamily(
+    "quorum_discord_voice_failures_total",
+    "Discord meetings that ended failed/audio_connection_lost because the voice connection died.",
+  );
   private readonly outboxEvictions = new CounterFamily(
     "quorum_companion_outbox_lines_evicted_total",
     "Chat lines evicted from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX.",
   );
+  private readonly mcpRejections = new CounterFamily(
+    "quorum_mcp_requests_rejected_total",
+    "MCP requests rejected at the /mcp transport layer (wrong method, unparseable or oversized body), by status.",
+  );
+  private readonly sseClients = new GaugeFamily(
+    "quorum_sse_clients",
+    "SSE /events streams currently connected, by subscription scope.",
+  );
+  private readonly sseEventsSent = new CounterFamily(
+    "quorum_sse_events_sent_total",
+    "SSE events written to connected /events streams, snapshot and replay included.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   private meetingsProvider: (() => readonly Meeting[]) | undefined;
+  /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
+  private readonly startedAtSec = Math.floor(Date.now() / MS_PER_S);
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
   toolCall(tool: string, outcome: Outcome, durationMs: number): void {
@@ -170,6 +247,19 @@ export class Metrics {
   /** A segment of speech that never reaches the transcript: every transcription try failed. */
   segmentDropped(adapter: TranscribingAdapter): void {
     this.segmentsDropped.inc({ adapter });
+  }
+
+  /**
+   * A Discord Opus packet that could not be decoded: 20 ms of a speaker's speech lost before
+   * transcription was ever attempted (label-free: a per-speaker label would be unbounded).
+   */
+  audioPacketDropped(): void {
+    this.audioPacketsDropped.inc({});
+  }
+
+  /** A speaker stream whose RNNoise failed at runtime and now runs on the energy gate alone. */
+  denoiserFallback(): void {
+    this.denoiserFallbacks.inc({});
   }
 
   /** A companion request quorum refused or failed; `status` is the HTTP status it answered. */
@@ -188,9 +278,51 @@ export class Metrics {
     this.sayDeliveryFailures.inc({ reason });
   }
 
+  /**
+   * The Discord voice watchdog rejoined a channel after a stall. Label-free on purpose: a per-guild
+   * or per-channel label would be unbounded.
+   */
+  discordVoiceRejoin(): void {
+    this.discordVoiceRejoins.inc({});
+  }
+
+  /** A Discord meeting ended failed/audio_connection_lost: the rejoin failed or the voice died again. */
+  discordVoiceFailure(): void {
+    this.discordVoiceFailures.inc({});
+  }
+
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
   companionOutboxEvicted(): void {
     this.outboxEvictions.inc({});
+  }
+
+  /**
+   * An /mcp request quorum refused before it could become a tool call (wrong method, unparseable
+   * or oversized body); `status` is the HTTP status it was answered with.
+   */
+  mcpRejected(status: number): void {
+    const code = String(status);
+    this.mcpRejections.inc({ status: MCP_STATUSES.has(code) ? code : "other" });
+  }
+
+  constructor() {
+    this.sseClients.seed({ scope: "meeting" });
+    this.sseClients.seed({ scope: "all" });
+  }
+
+  /** An SSE /events stream established; `scope` is its subscription mode. */
+  sseClientConnected(scope: SseScope): void {
+    this.sseClients.inc({ scope });
+  }
+
+  /** An SSE /events stream closed, by the consumer or by quorum ending it. */
+  sseClientDisconnected(scope: SseScope): void {
+    this.sseClients.dec({ scope });
+  }
+
+  /** One event written to a connected /events stream: snapshot, replay or live. */
+  sseEventSent(): void {
+    this.sseEventsSent.inc({});
   }
 
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
@@ -222,15 +354,28 @@ export class Metrics {
 
   render(): string {
     const lines = [
+      "# HELP quorum_process_start_time_seconds Unix seconds when this process started; a jump between scrapes means quorum restarted and every counter reset with it.",
+      "# TYPE quorum_process_start_time_seconds gauge",
+      `quorum_process_start_time_seconds ${this.startedAtSec}`,
+      "# HELP quorum_build_info Build and contract version of this process, fixed at 1; the same values GET /healthz reports.",
+      "# TYPE quorum_build_info gauge",
+      `quorum_build_info${renderLabels({ version: VERSION, contract: CONTRACT_VERSION })} 1`,
       ...this.toolCalls.render(),
       ...this.toolDuration.render(),
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
+      ...this.audioPacketsDropped.render(),
+      ...this.denoiserFallbacks.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
+      ...this.discordVoiceRejoins.render(),
+      ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
+      ...this.mcpRejections.render(),
+      ...this.sseClients.render(),
+      ...this.sseEventsSent.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

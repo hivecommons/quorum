@@ -11,6 +11,7 @@ import {
 import type { Logger } from "./log.js";
 import {
   Meeting,
+  type ChatLine,
   type MeetingState,
   type Person,
   type Platform,
@@ -102,11 +103,71 @@ export interface SayResult {
   cancelled?: true;
 }
 
+/** One row of `meeting.list`'s result: a meeting quorum holds that has not ended. */
+export interface MeetingSummary {
+  meeting_id: string;
+  platform: Platform;
+  state: MeetingState;
+  /** Present on a meeting a scheduled join created or returned. */
+  schedule_id?: string;
+}
+
 export class Quorum {
-  constructor(private readonly opts: QuorumOptions) {}
+  /**
+   * Meetings whose join notice was already posted (or attempted): one notice per meeting,
+   * however often the meeting re-reaches live or a consumer re-joins it.
+   */
+  private readonly noticed = new WeakSet<Meeting>();
+
+  constructor(private readonly opts: QuorumOptions) {
+    // The join notice (#240): the moment a meeting first goes live is the earliest a chat line
+    // can reach it, and it is the same moment on every platform, so one hook covers them all.
+    this.opts.registry.onEvent((e) => {
+      if (e.type === "state" && e.state === "live") {
+        void this.postJoinNotice(e.meeting_id);
+      }
+    });
+  }
 
   get registry(): Registry {
     return this.opts.registry;
+  }
+
+  /**
+   * Posts the join notice (QUORUM_JOIN_NOTICE, default DEFAULT_JOIN_NOTICE) in the meeting chat
+   * the first time a meeting goes live: the notice floor any consumer inherits, so a standalone
+   * operator's participants are told an agent transcribes even when no hive exists to say it.
+   * Never part of a tool result: best effort, logged either way, and never re-posted. The
+   * companion is exempt — no bot joins anything, and the desktop app's own consent prompt is the
+   * meeting's consent gate (docs/contract.md, "Companion audio").
+   */
+  private async postJoinNotice(meetingId: string): Promise<void> {
+    const text = this.opts.config.joinNotice;
+    if (!text) {
+      return;
+    }
+    const m = this.opts.registry.get(meetingId);
+    if (!m || m.platform === "companion" || this.noticed.has(m)) {
+      return;
+    }
+    this.noticed.add(m);
+    try {
+      const out = await this.adapter(m.platform).chat(m, text, { confirm: true });
+      if (out.delivery === "confirmed") {
+        this.opts.log.info("join notice posted", { meeting_id: m.id, platform: m.platform });
+      } else {
+        this.opts.log.warn("join notice not confirmed by the platform", {
+          meeting_id: m.id,
+          platform: m.platform,
+        });
+      }
+    } catch (err) {
+      this.opts.log.warn("join notice not posted", {
+        meeting_id: m.id,
+        platform: m.platform,
+        error: err instanceof QuorumError ? err.code : String(err),
+      });
+    }
   }
 
   private async run<T extends object>(fn: () => Promise<T>): Promise<ToolResult<T>> {
@@ -148,6 +209,19 @@ export class Quorum {
       throw new QuorumError("lobby_timeout", LOBBY_TIMEOUT_MESSAGE);
     }
     throw new QuorumError("not_live", `the meeting is ${m.state}, not live`);
+  }
+
+  /** The after_seq cursor transcript.read and chat.read share, 0 when absent. */
+  private afterSeq(args: Args): number {
+    const after = args.after_seq;
+    if (
+      after !== undefined &&
+      after !== null &&
+      (typeof after !== "number" || !Number.isInteger(after) || after < 0)
+    ) {
+      throw new QuorumError("invalid_argument", "after_seq must be a non-negative integer");
+    }
+    return typeof after === "number" ? after : 0;
   }
 
   /**
@@ -407,15 +481,42 @@ export class Quorum {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);
-      const after = args.after_seq;
-      if (
-        after !== undefined &&
-        after !== null &&
-        (typeof after !== "number" || !Number.isInteger(after) || after < 0)
-      ) {
-        throw new QuorumError("invalid_argument", "after_seq must be a non-negative integer");
-      }
-      return m.readSegments(typeof after === "number" ? after : 0);
+      return m.readSegments(this.afterSeq(args));
+    });
+  }
+
+  /**
+   * meeting.list: every meeting quorum holds that has not ended, oldest first — the same
+   * meetings whose current state the unfiltered /events stream opens with, so a consumer that
+   * lost the stream (or restarted) can find its meetings again.
+   */
+  meetingList(): Promise<ToolResult<{ meetings: MeetingSummary[] }>> {
+    return this.run(async () => ({
+      meetings: this.opts.registry
+        .all()
+        .filter((m) => !m.terminal)
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((m) => ({
+          meeting_id: m.id,
+          platform: m.platform,
+          state: m.state,
+          ...(m.scheduleId ? { schedule_id: m.scheduleId } : {}),
+        })),
+    }));
+  }
+
+  /**
+   * chat.read: the meeting's chat lines after a cursor, mirroring transcript.read, so a consumer
+   * that had no SSE stream open still sees what people typed. Works on an ended meeting while
+   * quorum still holds it, like transcript.read.
+   */
+  chatRead(
+    raw: unknown,
+  ): Promise<ToolResult<{ lines: ChatLine[]; next_seq: number; truncated?: true }>> {
+    return this.run(async () => {
+      const args = asArgs(raw);
+      const m = this.meeting(args);
+      return m.readChat(this.afterSeq(args));
     });
   }
 
