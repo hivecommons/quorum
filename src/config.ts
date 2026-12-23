@@ -11,17 +11,17 @@ import { DEFAULT_ZOOM_HOSTED_DOMAINS, parseHostedZoomList } from "./urls.js";
  */
 
 /**
- * Words a meeting with hive's attendant says that Whisper mishears without a hint ("pull request"
- * as "full requests", "Betty leave" as "Betty Lee", "hive queue" as "high school", "Kubernetes"
- * as "Cuba needs"), the hive's repository names and the project's vocabulary. Sent with
- * every transcription request as prompt and hotwords; QUORUM_TRANSCRIBE_HOTWORDS replaces it.
+ * Consumer-neutral words sent with every transcription request as prompt and hotwords;
+ * QUORUM_TRANSCRIBE_HOTWORDS replaces it. Only what every deployment says regardless of who
+ * runs it: the "leave" of the removal phrase ("<bot name> leave", said aloud to the bot) and
+ * general software-meeting vocabulary Whisper misheard in real meetings ("pull request" as
+ * "full requests", "Kubernetes" as "Cuba needs"). A deployment whose meetings carry their own
+ * vocabulary (hive's does: its attendant's name, its repo and project names) sets
+ * QUORUM_TRANSCRIBE_HOTWORDS to it; the bot's display name is always sent as a hint on its own.
  * Order matters: Whisper weighs the first hints most, and with "leave" anywhere but right after
- * the name, "Betty leave." comes back as "Betty Lee".
+ * the name, "<name> leave." comes back as a surname ("Betty leave." as "Betty Lee").
  */
-export const DEFAULT_TRANSCRIBE_HOTWORDS =
-  "Betty, leave, hive, hive queue, pull request, PR, issue, board pressure, crux, dibs, docs, " +
-  "homebrew-hive, hotshot, pluk, promptargs, rationguard, quorum, vexa, quorum-companion, " +
-  "Kubernetes, KubeCon, CNCF, Spektacular, Spek, Plaud, RFC, inbox, spoke, hub";
+export const DEFAULT_TRANSCRIBE_HOTWORDS = "leave, pull request, PR, issue, docs, Kubernetes, RFC";
 
 export const DEFAULTS = {
   listen: "127.0.0.1:8765",
