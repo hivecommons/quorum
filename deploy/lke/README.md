@@ -112,10 +112,14 @@ and the retention sweeper, which this overlay adds to the shared base.
 Differences from hive-oke, all in this directory's `values.yaml` and `patches/`:
 `linode-block-storage` storage class, all-amd64 node selectors, the gateway NetworkPolicy
 also admits the `ingress-nginx` namespace (calico enforces NetworkPolicy; flannel on
-hive-oke does not), the LimitRange container ceiling raised to 10Gi for the GPU pods, the
-ResourceQuota allows 2 NodePorts (the cert-manager HTTP-01 solver creates a transient
-NodePort service; a 0 quota blocks certificate issuance), and the GPU tiers are the selected
-Services rather than pending fallbacks.
+hive-oke does not), the LimitRange container ceiling raised to 10Gi for the GPU pods, and
+the GPU tiers are the selected Services rather than pending fallbacks.
+
+Known gap: the ResourceQuota is written by the shared `../base/install.sh`, not rendered
+from this overlay, and it sets `services.nodeports: "0"` on both environments. The
+cert-manager HTTP-01 solver creates a transient NodePort Service, so a 0 quota can block
+certificate issuance for the public ingresses on a fresh rebuild; allowing 2 needs a change
+to the shared installer.
 
 The spoke-side wiring (per consuming hive): `HIVE_MEETINGS_VEXA_URL`,
 `HIVE_MEETINGS_TRANSCRIBE_URL`, `HIVE_MEETINGS_TTS_URL` pointing at the three

@@ -1,6 +1,7 @@
-# The CPU realtime fallback tier (hive-oke only; added to the shared base by this overlay). NOT
-# selected by the live Service while the GPU tier is deployed - the Service selector patch in
-# patches/ points vexa-transcription back here while the betty-gpu node does not exist. Chosen
+# The CPU realtime fallback tier (hive-oke only; added to the shared base by this overlay).
+# The live Service selects this tier while the betty-gpu node does not exist: the Service selector
+# patch in patches/ points vexa-transcription here (the GPU Deployment is already deployed, its
+# Pods wait for that node). Chosen
 # from an in-cluster benchmark (beam 1, 4 threads, P50 / P95 per clip on 2-6 s spoken questions):
 # tiny.en 0.5 / 0.6 s but misheard words; base.en 0.8-0.9 / 1.0 s; distil-small.en 1.9 / 2.0 s;
 # small.en 2.1-2.3 s / 2.5-2.8 s. 2 threads is about 1.6x slower for every model, so 2 Pods x 4
@@ -72,7 +73,7 @@ spec:
               drop: ["ALL"]
       containers:
         - name: transcription
-          # Same image and digest as the batch tier above.
+          # Same image and digest as the batch tier in deploy/base/transcription.yaml.
           image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
           env:
             - name: WORKER_ID

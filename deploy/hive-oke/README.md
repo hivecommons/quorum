@@ -196,12 +196,12 @@ GET http://searxng.meetings.svc.cluster.local:8080/search?format=json&q=<query>
   replica, Recreate, runs as the image's `searxng` user 977, read-only root filesystem with
   emptyDir `/var/cache/searxng` and `/tmp`, all capabilities dropped, probes on `/healthz`),
   Service `searxng` (ClusterIP, 8080).
-- Settings: upstream defaults with `engines.keep_only` duckduckgo, brave, wikipedia, github,
-  stackoverflow (the `stackexchange` engine). `search.formats` adds `json`. `limiter`,
+- Settings: upstream defaults with `engines.keep_only` wikipedia, wikidata, mwmbl, github,
+  stackoverflow, mdn, hackernews (duckduckgo and brave are left out on purpose: both block the egress address). `search.formats` adds `json`. `limiter`,
   `public_instance` and `image_proxy` are off: the Service is ClusterIP only, so no valkey is
   needed. `general.contact_url` is set because the wikipedia engine refuses to load without
-  it. A plain query uses category `general` (duckduckgo, brave, wikipedia); github and
-  stackoverflow answer `&categories=it` (or `!gh` / `!st` in `q`).
+  it. A plain query uses category `general` (wikipedia, wikidata, mwmbl); github,
+  stackoverflow, mdn and hackernews answer `&categories=it`.
 - Secret `searxng-secret` (key `SEARXNG_SECRET`, the `server.secret_key`) is created by
   `install.sh` with a random value if it does not exist.
 - Startup logs two harmless lines: `/etc/searxng` and `/var/cache/searxng` "not owned by
@@ -237,8 +237,8 @@ The smoke Pod takes a bot slot while it runs.
 ## Limits
 
 - `quorum.maxConcurrentBots: 4` in `../base/values.yaml` is the single source. It is enforced in two places:
-  - ResourceQuota `meetings-quota` sets `pods` = `controlPlanePods` (15, including vexa-tts, searxng
-    and the three transcription Pods) + 4.
+  - ResourceQuota `meetings-quota` sets `pods` = `controlPlanePods` (18 in `../base/values.yaml`, including vexa-tts, searxng
+    and the five transcription Pods) + 4.
     A quota cannot select only bot Pods, so while a rollout surges or an ops Pod runs, that Pod uses a bot slot, and
     a rollout waits for a free slot.
   - The tenant user's `max_concurrent_bots` in admin-api, set to the same value.

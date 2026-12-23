@@ -7,7 +7,7 @@
 #
 # Checks: gateway and transcription health; the TTS service returns 24 kHz PCM for a short
 # sentence with the key (and 401 without it); a voice bot for a Meet code that does not exist is
-# scheduled on arm64 and starts (no exec format error); /ws connects and sends a meeting.status
+# scheduled on the environment's node architecture (arm64 on hive-oke, amd64 on lke) and starts (no exec format error); /ws connects and sends a meeting.status
 # frame for that bot; the chat route answers a 4xx about the bot's state (never a missing-route
 # 404) and /speak a 409 "not in the meeting"; DELETE stops the bot; no bot Pods linger; the
 # bucket holds no objects (recording and the captured-signal tape are off); the captured-signal
