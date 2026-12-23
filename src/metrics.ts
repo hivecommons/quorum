@@ -147,6 +147,10 @@ export class Metrics {
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
   );
+  private readonly outboxEvictions = new CounterFamily(
+    "quorum_companion_outbox_lines_evicted_total",
+    "Chat lines evicted from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
 
   /** `tool` must already be bounded to the contract list (see boundedToolName in mcp.ts). */
@@ -181,6 +185,11 @@ export class Metrics {
     this.sayDeliveryFailures.inc({ reason });
   }
 
+  /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
+  companionOutboxEvicted(): void {
+    this.outboxEvictions.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -213,6 +222,7 @@ export class Metrics {
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
+      ...this.outboxEvictions.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
