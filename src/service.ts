@@ -16,6 +16,7 @@ import {
   type Platform,
   type Registry,
   type Segment,
+  transcriptEvictLogger,
 } from "./meeting.js";
 import { parseScheduleAt, type ScheduledJoin, type Scheduler } from "./schedule.js";
 import { parseMeetingUrl } from "./urls.js";
@@ -277,6 +278,26 @@ export class Quorum {
     });
   }
 
+  /**
+   * A new Meeting with its transcript buffer's overflow wired to the log (#259) through the
+   * shared transcriptEvictLogger, so a consumer that stopped tracking the discussion is
+   * distinguishable from a quiet meeting.
+   */
+  private newMeeting(platform: Platform, displayName: string): Meeting {
+    const meeting: Meeting = new Meeting({
+      platform,
+      displayName,
+      bufferSize: this.opts.config.transcriptBuffer,
+      log: this.opts.log,
+      onEvict: transcriptEvictLogger(
+        this.opts.log,
+        () => meeting.id,
+        this.opts.config.transcriptBuffer,
+      ),
+    });
+    return meeting;
+  }
+
   private urlMeeting(
     args: Args,
     platformArg: string | undefined,
@@ -302,12 +323,7 @@ export class Quorum {
     if (existing) {
       return { meeting: existing, created: false, extra: {} };
     }
-    const meeting = new Meeting({
-      platform: parsed.platform,
-      bufferSize: this.opts.config.transcriptBuffer,
-      displayName,
-      log: this.opts.log,
-    });
+    const meeting = this.newMeeting(parsed.platform, displayName);
     meeting.nativeId = parsed.nativeId;
     const extra: Record<string, string> = {};
     if (parsed.passcode) extra.passcode = parsed.passcode;
@@ -329,12 +345,7 @@ export class Quorum {
       );
     }
     this.adapter("companion");
-    const meeting = new Meeting({
-      platform: "companion",
-      bufferSize: this.opts.config.transcriptBuffer,
-      displayName,
-      log: this.opts.log,
-    });
+    const meeting = this.newMeeting("companion", displayName);
     return { meeting, created: true, extra: hostName ? { hostName } : {} };
   }
 
@@ -358,14 +369,7 @@ export class Quorum {
       return { meeting: existing, created: false, extra: {} };
     }
     // A pending /hive join request for this channel: approving it keeps its meeting_id.
-    const meeting =
-      existing ??
-      new Meeting({
-        platform: "discord",
-        bufferSize: this.opts.config.transcriptBuffer,
-        displayName,
-        log: this.opts.log,
-      });
+    const meeting = existing ?? this.newMeeting("discord", displayName);
     meeting.guildId = guildId;
     meeting.channelId = channelId;
     return { meeting, created: true, extra: {} };
@@ -397,7 +401,9 @@ export class Quorum {
     });
   }
 
-  readTranscript(raw: unknown): Promise<ToolResult<{ segments: Segment[]; next_seq: number }>> {
+  readTranscript(
+    raw: unknown,
+  ): Promise<ToolResult<{ segments: Segment[]; next_seq: number; truncated?: true }>> {
     return this.run(async () => {
       const args = asArgs(raw);
       const m = this.meeting(args);

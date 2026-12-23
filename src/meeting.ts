@@ -53,6 +53,40 @@ export interface StateEvent {
 
 export type QuorumEvent = SegmentEvent | ChatEvent | StateEvent;
 
+/**
+ * A bounded transcript buffer overflowed and dropped its oldest entry (#259). Emitted on the
+ * first eviction of each overflow episode, not per evicted entry, so a long overflow is one
+ * signal. Nothing at or below `seq` is served by that buffer any more.
+ */
+export interface TranscriptEviction {
+  /** Which buffer overflowed: the final segments `transcript.read` serves, or the SSE replay list. */
+  buffer: "segments" | "replay";
+  /** Seq of the entry the episode first dropped. */
+  seq: number;
+}
+
+/**
+ * The onEvict callback every Meeting construction site shares (#259), so the documented log line
+ * fires no matter who created the meeting: the service for the meetings it creates, and the
+ * Discord adapter for `/hive join` requests, whose meeting the service deliberately reuses once
+ * approved. One info line per overflowing buffer per episode, naming the meeting and the seq the
+ * drop started from.
+ */
+export function transcriptEvictLogger(
+  log: Logger,
+  meetingId: () => string,
+  bufferSize: number,
+): (eviction: TranscriptEviction) => void {
+  return (eviction) => {
+    log.info("transcript buffer overflow: oldest history dropped", {
+      meeting_id: meetingId(),
+      buffer: eviction.buffer,
+      from_seq: eviction.seq,
+      buffer_size: bufferSize,
+    });
+  };
+}
+
 /** A segment as an adapter hands it over, before quorum numbers it. */
 export interface SegmentInput {
   /** Upstream identity of the utterance; a re-send with the same key updates it in place. */
@@ -113,6 +147,12 @@ export class Meeting {
   private readonly people = new Map<string, Person>();
   private readonly emitter = new EventEmitter();
   private readonly log: Logger | undefined;
+  private readonly onEvict: ((eviction: TranscriptEviction) => void) | undefined;
+  /** Highest final-segment seq evicted from the segments buffer; 0 when nothing was evicted. */
+  private evictedSeq = 0;
+  /** Whether each buffer is mid-overflow-episode (every add evicts while it stays full). */
+  private evictingSegments = false;
+  private evictingReplay = false;
 
   constructor(opts: {
     platform: Platform;
@@ -121,6 +161,8 @@ export class Meeting {
     displayName?: string;
     id?: string;
     log?: Logger;
+    /** Called on the first eviction of each buffer overflow episode (see TranscriptEviction). */
+    onEvict?: (eviction: TranscriptEviction) => void;
   }) {
     this.id = opts.id ?? newMeetingId();
     this.platform = opts.platform;
@@ -128,6 +170,7 @@ export class Meeting {
     this.bufferSize = opts.bufferSize;
     this.displayName = opts.displayName ?? "";
     this.log = opts.log;
+    this.onEvict = opts.onEvict;
     this.emitter.setMaxListeners(0);
   }
 
@@ -148,7 +191,14 @@ export class Meeting {
     if (e.type !== "state") {
       this.replay.push(e);
       if (this.replay.length > this.bufferSize) {
-        this.replay.shift();
+        // The replay list only holds segment and chat events, so the evicted entry has a seq.
+        const evicted = this.replay.shift() as SegmentEvent | ChatEvent;
+        if (!this.evictingReplay) {
+          this.evictingReplay = true;
+          this.onEvict?.({ buffer: "replay", seq: evicted.seq });
+        }
+      } else {
+        this.evictingReplay = false;
       }
     }
     this.emitter.emit("event", e);
@@ -238,7 +288,14 @@ export class Meeting {
       }
       this.segments.push({ key: input.key, segment });
       if (this.segments.length > this.bufferSize) {
-        this.segments.shift();
+        const evicted = this.segments.shift() as { key: string; segment: Segment };
+        this.evictedSeq = evicted.segment.seq;
+        if (!this.evictingSegments) {
+          this.evictingSegments = true;
+          this.onEvict?.({ buffer: "segments", seq: evicted.segment.seq });
+        }
+      } else {
+        this.evictingSegments = false;
       }
     }
     this.emit({ type: "segment", ...segment });
@@ -264,11 +321,19 @@ export class Meeting {
     return event;
   }
 
-  /** Final segments with seq greater than afterSeq. next_seq is the cursor for the next call. */
-  readSegments(afterSeq = 0): { segments: Segment[]; next_seq: number } {
+  /**
+   * Final segments with seq greater than afterSeq. next_seq is the cursor for the next call.
+   * truncated is true when buffer eviction dropped final segments after afterSeq (#259), so a
+   * reader telling a truncated history from a quiet meeting does not have to guess.
+   */
+  readSegments(afterSeq = 0): { segments: Segment[]; next_seq: number; truncated?: true } {
     const segments = this.segments.map((s) => s.segment).filter((s) => s.seq > afterSeq);
     const last = segments.at(-1);
-    return { segments, next_seq: last ? last.seq : Math.max(afterSeq, 0) };
+    return {
+      segments,
+      next_seq: last ? last.seq : Math.max(afterSeq, 0),
+      ...(this.evictedSeq > Math.max(afterSeq, 0) ? { truncated: true } : {}),
+    };
   }
 
   /** Buffered segment and chat events after afterSeq, for SSE replay. */
@@ -281,6 +346,9 @@ export class Meeting {
     this.segments.length = 0;
     this.replay.length = 0;
     this.seen.clear();
+    this.evictedSeq = 0;
+    this.evictingSegments = false;
+    this.evictingReplay = false;
   }
 }
 
