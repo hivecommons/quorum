@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -15,7 +16,7 @@ import { until } from "./helpers/harness.js";
 const SCRIPT = fileURLToPath(new URL("../scripts/dev-fake-vexa.mjs", import.meta.url));
 const KEY = "dev-fake-vexa-test-key";
 
-let child: ChildProcessWithoutNullStreams;
+let child: ChildProcessByStdio<null, Readable, Readable>;
 let port = 0;
 
 beforeAll(async () => {
@@ -109,7 +110,7 @@ describe("scripts/dev-fake-vexa.mjs", () => {
       }),
     );
 
-    await until(() => frames.some((f) => f.type === "active"));
+    await until(() => frames.some((f) => f.type === "meeting.status" && (f.payload as { status: string }).status === "active"));
     expect(frames[0]).toEqual({
       type: "subscribed",
       meetings: [{ platform: "google_meet", native_id: "abc-defg-hij" }],
