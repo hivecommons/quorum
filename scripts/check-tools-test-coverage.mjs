@@ -62,8 +62,11 @@ function modulesIn(tool, dir) {
 /** The concatenated text of every file under the tool's test/ directory. */
 function testContent(tool) {
   const absolute = join(repoRoot, "tools", tool, "test");
-  return readdirSync(absolute)
-    .map((name) => readFileSync(join(absolute, name), "utf8"))
+  // Files only: the smart-turn job runs `python -m unittest discover` before this gate, which
+  // leaves a test/__pycache__/ directory behind, and readFileSync on it fails with EISDIR.
+  return readdirSync(absolute, { withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => readFileSync(join(absolute, e.name), "utf8"))
     .join("\n");
 }
 
