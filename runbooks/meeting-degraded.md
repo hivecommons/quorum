@@ -105,9 +105,9 @@ deploy trips it too; check stderr around the
 `quorum listening` line and whatever the host's process supervisor recorded
 for the exit that preceded it — the crash-restarting class in issue #145
 looks, from the counters alone, like a quiet minute.
-The VAD-drop threshold mirrors the warn quorum
-itself logs (10 utterances a minute on one channel): noise bursts stay under it,
-a gate tuned above the speaker's level does not.
+The VAD-drop threshold sits just above the warn quorum
+itself logs (10 utterances a minute on one channel; the alert needs an 11th):
+noise bursts stay under it, a gate tuned above the speaker's level does not.
 
 ## Meetings
 
@@ -228,7 +228,7 @@ Vexa `native_id` they could be routed to.
 
 Logs: `discord: transcription failed; segment dropped`,
 `companion: transcription failed; segment dropped`,
-`companion: VAD noise gate dropped many utterances`,
+`companion: VAD noise gate dropped many utterances; speech may be missing from the transcript`,
 `transcript buffer overflow: oldest history dropped`. All carry `meeting_id`.
 
 Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
@@ -276,7 +276,7 @@ replayed later.
    and logged at debug (`companion: utterance dropped by the VAD noise gate`,
    with its speech and duration ms). Noise bursts are normal — the gate is doing
    its job on them — so only a rate means missing speech: quorum summarizes one
-   warn a minute at most (`companion: VAD noise gate dropped many utterances`)
+   warn a minute at most (`companion: VAD noise gate dropped many utterances; speech may be missing from the transcript`)
    once a channel drops 10 utterances in a window. A sustained rise with healthy
    transcription means the gate, not the service, is eating speech: lower
    `QUORUM_COMPANION_VAD_THRESHOLD` (500 by default, on the int16 RMS scale) or
