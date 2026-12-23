@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|say_delivery_failures_total|tool_calls_total|process_start_time_seconds|build_info)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -41,6 +41,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | Signal                                                                            | What people see                                                          | Go to                           |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
 | `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
+| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport) |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
@@ -49,6 +50,8 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent | [TTS](#tts)                     |
 | `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy  | [TTS](#tts)                     |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                              | [Discord](#discord)             |
+| `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy          | [Discord](#discord)             |
+| `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy       | [Discord](#discord)             |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                       | [Tool errors](#tool-errors)     |
 | `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it              | the process supervisor's logs   |
 
@@ -70,15 +73,18 @@ sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 time() - quorum_process_start_time_seconds < 120
+increase(quorum_audio_packets_dropped_total[5m]) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
 still succeeds on a later try. A rising `quorum_transcript_segments_dropped_total`
-is speech that is actually lost. A restart alert fires when the start-time
-gauge moves: check stderr around the `quorum listening` line and whatever the
-host's process supervisor recorded for the exit that preceded it — the
-crash-restarting class in issue #145 looks, from the counters alone, like a
-quiet minute.
+is speech that is actually lost, and so is a rising
+`quorum_audio_packets_dropped_total`: speech that never even reached
+transcription. The restart alert fires for any process that started within
+the last two minutes, so a fresh deploy trips it too; check stderr around the
+`quorum listening` line and whatever the host's process supervisor recorded
+for the exit that preceded it — the crash-restarting class in issue #145
+looks, from the counters alone, like a quiet minute.
 
 ## Auth
 
@@ -100,6 +106,33 @@ requests, and every other signal in this runbook reads flat.
    that survives a quorum restart is a hive-side change, so fix it there.
 3. Quorum reads the file once, at start, so after fixing the file restart
    quorum (hive supervises and restarts it).
+
+## MCP transport
+
+Logs: `mcp request rejected` (at most one line a minute while it continues),
+with the method and status, never any body content.
+
+These requests passed the bearer check but were refused at the `/mcp`
+transport layer before they could become tool calls, so every other signal
+reads flat: no tool call counter moves and `quorum_tool_calls_total` with
+`outcome="error"` does not rise, because the request never reached a tool. The
+status names the refusal:
+
+- `405` — the request was not a POST. A proxy in front of the port rewriting
+  the method does this; quorum serves stateless MCP, POST only.
+- `413` — the body was past `QUORUM_MAX_BODY_BYTES` (1 MiB by default).
+- `400` — the body was not parseable JSON: a broken client serializer, or the
+  same proxy mangling the body.
+
+1. A rising `quorum_mcp_requests_rejected_total` with flat
+   `quorum_tool_calls_total` means the MCP client — hive, Spektacular or a
+   research agent — or an intermediary in front of the port is sending
+   requests quorum cannot parse. Check the client version and any proxy in
+   front of the port.
+2. The client sees the refusal inline (a JSON-RPC error with code `-32000`
+   for a 405, `-32700` for a 400 or 413), so its own logs name the same
+   moment; quorum's warn line is what tells the two apart from an idle
+   client.
 
 ## Vexa
 
@@ -223,7 +256,10 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
 `discord: gateway down past the grace period; reporting disconnected`,
 `discord: gateway connection re-established`,
 `discord: voice connection stalled; rejoining the channel`,
-`discord: meeting failed, the audio connection was lost`.
+`discord: meeting failed, the audio connection was lost`,
+`discord: dropping undecodable packets; speech is being lost` (at most one line
+per speaker per minute), `discord: RNNoise failed; this stream falls back to
+the energy gate`.
 
 1. A failed login is almost always the token in `QUORUM_DISCORD_TOKEN_FILE`
    (revoked, rotated, or the file is empty). Discord login only happens at
@@ -256,6 +292,26 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    A gauge that flaps 1-0-1 within the grace window is a brief disconnect that
    recovered on its own; a sustained 0 with repeated `gateway connection lost`
    lines points at the network path or the bot token rather than quorum.
+6. `quorum_audio_packets_dropped_total` counts Opus packets quorum could not
+   decode — each 20 ms of a speaker's speech lost before transcription is ever
+   attempted, so it rises while
+   `quorum_upstream_requests_total{service="transcribe"}` stays flat and every
+   other signal is green. A few packets on a flaky connection cost a syllable;
+   a counter that keeps rising through a live meeting means that meeting's
+   transcript is quietly missing stretches of speech, and quorum warns once per
+   speaker per minute while it continues (each single drop is logged at debug
+   only). Nothing to fix on quorum's side: the loss is on the receive path
+   between Discord and the bot. If the connection died outright, the watchdog
+   in step 4 takes over instead.
+7. `quorum_audio_denoiser_fallback_total` counts speaker streams whose RNNoise
+   denoiser failed and now run on the energy gate alone. The audio keeps
+   flowing, but the gate cannot carry a noisy room, so room noise reaches
+   transcription: the transcript gains false or garbled segments while every
+   signal is green. The warn line names the failure; a stream that falls back
+   needs no immediate action, but a speaker who keeps appearing there needs a
+   quieter capture (a headset, a closer mic). The same fallback for every
+   stream at once is a load failure, which logs
+   `discord: RNNoise failed to load` once at start and is not counted here.
 
 ## Tool errors
 

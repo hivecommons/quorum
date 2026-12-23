@@ -19,6 +19,9 @@ export type CompanionRoute = "audio" | "segments" | "outbox" | "speech";
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
 
+/** Status codes /mcp refuses a request with before it becomes a tool call; other is `other`. */
+const MCP_STATUSES = new Set(["400", "405", "413"]);
+
 /** Seconds; spans a cached local call to a transcription request that runs into its timeout. */
 export const DURATION_BUCKETS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
@@ -137,6 +140,14 @@ export class Metrics {
     "quorum_transcript_segments_dropped_total",
     "Speech segments lost from the transcript because transcription failed after every retry.",
   );
+  private readonly audioPacketsDropped = new CounterFamily(
+    "quorum_audio_packets_dropped_total",
+    "Opus packets that could not be decoded, so their speech was lost before transcription.",
+  );
+  private readonly denoiserFallbacks = new CounterFamily(
+    "quorum_audio_denoiser_fallback_total",
+    "Speaker streams whose RNNoise denoiser failed and fell back to the energy gate.",
+  );
   private readonly companionRejections = new CounterFamily(
     "quorum_companion_requests_rejected_total",
     "Companion requests answered with a 4xx or 5xx status, by route and status.",
@@ -152,6 +163,10 @@ export class Metrics {
   private readonly outboxEvictions = new CounterFamily(
     "quorum_companion_outbox_lines_evicted_total",
     "Chat lines evicted from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX.",
+  );
+  private readonly mcpRejections = new CounterFamily(
+    "quorum_mcp_requests_rejected_total",
+    "MCP requests rejected at the /mcp transport layer (wrong method, unparseable or oversized body), by status.",
   );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
@@ -173,6 +188,19 @@ export class Metrics {
     this.segmentsDropped.inc({ adapter });
   }
 
+  /**
+   * A Discord Opus packet that could not be decoded: 20 ms of a speaker's speech lost before
+   * transcription was ever attempted (label-free: a per-speaker label would be unbounded).
+   */
+  audioPacketDropped(): void {
+    this.audioPacketsDropped.inc({});
+  }
+
+  /** A speaker stream whose RNNoise failed at runtime and now runs on the energy gate alone. */
+  denoiserFallback(): void {
+    this.denoiserFallbacks.inc({});
+  }
+
   /** A companion request quorum refused or failed; `status` is the HTTP status it answered. */
   companionRejected(route: CompanionRoute, status: number): void {
     const code = String(status);
@@ -192,6 +220,15 @@ export class Metrics {
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
   companionOutboxEvicted(): void {
     this.outboxEvictions.inc({});
+  }
+
+  /**
+   * An /mcp request quorum refused before it could become a tool call (wrong method, unparseable
+   * or oversized body); `status` is the HTTP status it was answered with.
+   */
+  mcpRejected(status: number): void {
+    const code = String(status);
+    this.mcpRejections.inc({ status: MCP_STATUSES.has(code) ? code : "other" });
   }
 
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
@@ -229,10 +266,13 @@ export class Metrics {
       ...this.upstreamRequests.render(),
       ...this.upstreamDuration.render(),
       ...this.segmentsDropped.render(),
+      ...this.audioPacketsDropped.render(),
+      ...this.denoiserFallbacks.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
       ...this.outboxEvictions.render(),
+      ...this.mcpRejections.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];

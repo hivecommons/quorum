@@ -163,6 +163,23 @@ describe("HTTP surface", () => {
     expect(r.status).toBeGreaterThanOrEqual(400);
   });
 
+  it("logs one warn a minute at most for refused /mcp requests, and never the body", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      // Two refusals inside one minute: one warn line, on the first of them.
+      expect((await rawRequest("GET", "/mcp", undefined, true, h2)).status).toBe(405);
+      expect((await rawRequest("POST", "/mcp", "{not json", true, h2)).status).toBe(400);
+      const warns = lines.filter((l) => l.msg === "mcp request rejected");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", method: "GET", status: 405 });
+      expect(JSON.stringify(warns[0])).not.toContain("not json");
+    } finally {
+      await h2.close();
+    }
+  });
+
   it("sends heartbeats and pending Discord requests on the global stream", async () => {
     const m = new Meeting({ platform: "discord", bufferSize: 5 });
     m.guildId = "111111";
