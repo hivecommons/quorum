@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { Meeting, Registry, newMeetingId, type QuorumEvent } from "../src/meeting.js";
+import {
+  Meeting,
+  Registry,
+  newMeetingId,
+  type QuorumEvent,
+  type TranscriptEviction,
+} from "../src/meeting.js";
 
 const alice = { id: "alice", name: "Alice" };
 
@@ -73,6 +79,72 @@ describe("Meeting", () => {
     }
     expect(m.readSegments().segments.map((s) => s.text)).toEqual(["t2", "t3"]);
     expect(m.replayAfter(0).length).toBe(2);
+  });
+
+  it("flags reads whose cursor asks for evicted history (#259)", () => {
+    const { m } = meeting(2);
+    for (let i = 0; i < 4; i++) {
+      m.addSegment({
+        key: String(i),
+        speaker: alice,
+        text: `t${i}`,
+        start: i,
+        end: i,
+        final: true,
+      });
+    }
+    // Seqs 1 and 2 were evicted: a reader from the start, or holding only seq 1, missed history.
+    expect(m.readSegments(0).truncated).toBe(true);
+    expect(m.readSegments(1).truncated).toBe(true);
+    // A reader whose cursor is at or past the last evicted seq missed nothing.
+    expect(m.readSegments(2).truncated).toBeUndefined();
+    expect(m.readSegments(4).truncated).toBeUndefined();
+  });
+
+  it("reports each overflow episode once, not per evicted segment (#259)", () => {
+    const evictions: TranscriptEviction[] = [];
+    const m = new Meeting({
+      platform: "google_meet",
+      bufferSize: 2,
+      displayName: "Hive",
+      onEvict: (e) => evictions.push(e),
+    });
+    for (let i = 0; i < 4; i++) {
+      m.addSegment({
+        key: String(i),
+        speaker: alice,
+        text: `t${i}`,
+        start: i,
+        end: i,
+        final: true,
+      });
+    }
+    // Both buffers overflow on the same adds: one signal each, not one per evicted segment.
+    expect(evictions).toEqual([
+      { buffer: "segments", seq: 1 },
+      { buffer: "replay", seq: 1 },
+    ]);
+    // A corrected final replaces its entry without evicting, so the episode ends...
+    m.addSegment({ key: "2", speaker: alice, text: "t2 fixed", start: 2, end: 2, final: true });
+    expect(evictions).toHaveLength(2);
+    // ...and the next overflow is a new episode, reported again.
+    m.addSegment({ key: "9", speaker: alice, text: "t9", start: 9, end: 9, final: true });
+    expect(evictions).toEqual([
+      { buffer: "segments", seq: 1 },
+      { buffer: "replay", seq: 1 },
+      { buffer: "segments", seq: 4 },
+    ]);
+  });
+
+  it("clears the truncation signal with the transcript (#259)", () => {
+    const { m } = meeting(1);
+    m.addSegment({ key: "a", speaker: alice, text: "one", start: 0, end: 1, final: true });
+    m.addSegment({ key: "b", speaker: alice, text: "two", start: 1, end: 2, final: true });
+    expect(m.readSegments().truncated).toBe(true);
+    m.clearTranscript();
+    expect(m.readSegments()).toEqual({ segments: [], next_seq: 0 });
+    m.addSegment({ key: "c", speaker: alice, text: "three", start: 2, end: 3, final: true });
+    expect(m.readSegments().truncated).toBeUndefined();
   });
 
   it("reads after a cursor and keeps the cursor when nothing is new", () => {

@@ -74,6 +74,12 @@ export type CompanionChannel = (typeof COMPANION_CHANNELS)[number];
 
 const BYTES_PER_SAMPLE = 2;
 const MS_PER_S = 1000;
+/**
+ * At most one outbox-overflow warn per window: an outbox that has overflowed stays full for the
+ * rest of the meeting (fetching does not remove lines), so a burst is rate-limited by time, not
+ * by waiting for it to end. Each warn names every seq evicted since the previous one.
+ */
+const OUTBOX_WARN_INTERVAL_MS = 60_000;
 /** The speaker every `call` segment is attributed to: the meeting client mixes everyone else. */
 export const CALL_SPEAKER: Person = { id: "call", name: "Call" };
 export const DEFAULT_HOST_NAME = "Host";
@@ -108,6 +114,11 @@ export interface OutboxSpeech {
 export interface CompanionOutbox {
   lines: OutboxLine[];
   next_seq: number;
+  /**
+   * The oldest seq still buffered (the next seq to be assigned when the outbox is empty). A window
+   * whose cursor is below `first_seq - 1` has missed lines: the outbox was full and evicted them.
+   */
+  first_seq: number;
   /** Play the listening tone now (once per tone asked for). */
   tone: boolean;
   /** Play this line now; present once per say, only on meetings joined with speech allowed. */
@@ -231,6 +242,11 @@ interface Live {
   channels: Map<CompanionChannel, ChannelState>;
   outbox: OutboxLine[];
   outboxSeq: number;
+  /** First and last seq evicted since the last overflow warn (undefined: none yet). */
+  outboxEvictedFirst: number | undefined;
+  outboxEvictedLast: number | undefined;
+  /** When the last overflow warn was written (undefined: never). */
+  outboxWarnAt: number | undefined;
   /** Highest outbox seq the companion has fetched. */
   readSeq: number;
   /** When the companion last fetched its outbox (undefined: never). */
@@ -321,6 +337,9 @@ export class CompanionAdapter implements PlatformAdapter {
       channels,
       outbox: [],
       outboxSeq: 0,
+      outboxEvictedFirst: undefined,
+      outboxEvictedLast: undefined,
+      outboxWarnAt: undefined,
       readSeq: 0,
       polledAt: undefined,
       toneAt: undefined,
@@ -664,7 +683,13 @@ export class CompanionAdapter implements PlatformAdapter {
     if (last && last.seq > live.readSeq) {
       live.readSeq = last.seq;
     }
-    const out: CompanionOutbox = { lines, next_seq: last ? last.seq : Math.max(after, 0), tone };
+    const first = live.outbox.at(0);
+    const out: CompanionOutbox = {
+      lines,
+      next_seq: last ? last.seq : Math.max(after, 0),
+      first_seq: first ? first.seq : live.outboxSeq + 1,
+      tone,
+    };
     const speech = live.speech;
     if (speech && !speech.fetched) {
       speech.fetched = true;
@@ -799,7 +824,25 @@ export class CompanionAdapter implements PlatformAdapter {
     const seq = live.outboxSeq;
     live.outbox.push({ seq, text, at: new Date().toISOString() });
     if (live.outbox.length > config.companionOutboxMax) {
-      live.outbox.shift();
+      const evicted = live.outbox.shift();
+      if (evicted) {
+        this.opts.metrics?.companionOutboxEvicted();
+        const from = live.outboxEvictedFirst ?? evicted.seq;
+        live.outboxEvictedFirst = from;
+        live.outboxEvictedLast = evicted.seq;
+        const now = this.now();
+        if (live.outboxWarnAt === undefined || now - live.outboxWarnAt >= OUTBOX_WARN_INTERVAL_MS) {
+          live.outboxWarnAt = now;
+          this.opts.log.warn("companion: chat outbox full; evicting oldest lines", {
+            evicted_from_seq: from,
+            evicted_to_seq: evicted.seq,
+            evicted: evicted.seq - from + 1,
+            kept: config.companionOutboxMax,
+          });
+          live.outboxEvictedFirst = undefined;
+          live.outboxEvictedLast = undefined;
+        }
+      }
     }
     if (!opts?.confirm) {
       return { delivery: "unconfirmed" };

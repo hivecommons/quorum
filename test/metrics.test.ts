@@ -96,6 +96,17 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
   });
 
+  it("counts evicted companion outbox lines in one label-free series", () => {
+    const m = new Metrics();
+    m.companionOutboxEvicted();
+    m.companionOutboxEvicted();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_outbox_lines_evicted_total counter");
+    expect(text).toContain("quorum_companion_outbox_lines_evicted_total 2");
+    // No meeting or route label: an outbox overflow is one number, not one per meeting.
+    expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -105,6 +116,8 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_transcript_segments_dropped_total{");
     expect(text).toContain("# TYPE quorum_say_delivery_failures_total counter");
     expect(text).not.toContain("quorum_say_delivery_failures_total{");
+    expect(text).toContain("# TYPE quorum_companion_outbox_lines_evicted_total counter");
+    expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {
