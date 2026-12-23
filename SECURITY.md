@@ -1,5 +1,13 @@
 # Security Policy
 
+## Data Handling and Participant Privacy
+
+Quorum records and transcribes meetings. What data it touches, how long each hop
+keeps it, what `meeting.delete` cannot erase, and the join notice every consumer
+inherits are documented in [docs/data-handling.md](docs/data-handling.md) —
+read that before deploying against a consent regime. This page covers
+vulnerability reporting only.
+
 ## Reporting a Vulnerability
 
 Please do not report security vulnerabilities through public GitHub issues,

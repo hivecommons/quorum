@@ -35,6 +35,10 @@ export async function startHarness(
   const config = loadConfig({
     QUORUM_LISTEN: "127.0.0.1:0",
     QUORUM_TOKEN_FILE: writeSecret(dir, "token", TOKEN),
+    // Most tests assert exact chat traffic; the join notice has its own file
+    // (test/join-notice.test.ts). A test that wants it passes QUORUM_JOIN_NOTICE (a text, or
+    // undefined for the default notice).
+    QUORUM_JOIN_NOTICE: "off",
     ...env,
   });
   const q = await startQuorum(config, log, adapters);

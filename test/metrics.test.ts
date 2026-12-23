@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TtsClient } from "../src/tts.js";
 import { Transcriber } from "../src/transcribe.js";
 import { TOOLS, boundedToolName } from "../src/mcp.js";
+import { CONTRACT_VERSION, VERSION } from "../src/version.js";
 import { DURATION_BUCKETS, Metrics, timedUpstream } from "../src/metrics.js";
 import { VexaClient } from "../src/vexa/client.js";
 import { TOKEN, startHarness, type Harness } from "./helpers/harness.js";
@@ -105,6 +106,25 @@ describe("Metrics", () => {
     expect(text).toContain("quorum_companion_outbox_lines_evicted_total 2");
     // No meeting or route label: an outbox overflow is one number, not one per meeting.
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
+  });
+
+  it("renders the process start time and build info as constant series", () => {
+    const before = Math.floor(Date.now() / 1000);
+    const m = new Metrics();
+    const after = Math.floor(Date.now() / 1000);
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_process_start_time_seconds gauge");
+    const start = text.match(/^quorum_process_start_time_seconds (\d+)$/m);
+    expect(start).not.toBeNull();
+    expect(Number(start?.[1])).toBeGreaterThanOrEqual(before);
+    expect(Number(start?.[1])).toBeLessThanOrEqual(after);
+    // A second instance starts later: the gauge follows the process, not the module.
+    const again = new Metrics().render().match(/^quorum_process_start_time_seconds (\d+)$/m);
+    expect(Number(again?.[1])).toBeGreaterThanOrEqual(Number(start?.[1]));
+    expect(text).toContain("# TYPE quorum_build_info gauge");
+    expect(text).toContain(
+      `quorum_build_info{version="${VERSION}",contract="${CONTRACT_VERSION}"} 1`,
+    );
   });
 
   it("counts undecodable packets and denoiser fallbacks in label-free series", () => {
@@ -381,6 +401,14 @@ describe("GET /metrics", () => {
     expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain('adapter="vexa"');
     expect(text).not.toContain('adapter="discord"');
+  });
+
+  it("serves the process baseline: start time and build info", async () => {
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(text).toMatch(/^quorum_process_start_time_seconds \d+$/m);
+    expect(text).toContain(
+      `quorum_build_info{version="${VERSION}",contract="${CONTRACT_VERSION}"} 1`,
+    );
   });
 });
 
