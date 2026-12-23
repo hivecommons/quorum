@@ -47,14 +47,29 @@ describe("docs/vexa-compatibility.md", () => {
       timeoutMs: 1000,
       fetchImpl,
     });
-    await c.createBot({ platform: PLATFORM, native_meeting_id: NATIVE });
-    await c.stopBot(PLATFORM, NATIVE);
-    await c.postChat(PLATFORM, NATIVE, "line");
-    await c.chatStatus(PLATFORM, NATIVE, REQUEST);
-    await c.speak(PLATFORM, NATIVE, "line");
-    await c.speakStatus(PLATFORM, NATIVE, REQUEST);
-    await c.deleteMeeting(PLATFORM, NATIVE);
-    await c.listBots(PLATFORM);
+    // One call per route-making method. The table is checked against the client's own
+    // prototype below, so a method added to VexaClient without a row here fails the test
+    // instead of slipping past the doc.
+    const routeCalls: Record<string, () => Promise<unknown>> = {
+      createBot: () => c.createBot({ platform: PLATFORM, native_meeting_id: NATIVE }),
+      stopBot: () => c.stopBot(PLATFORM, NATIVE),
+      postChat: () => c.postChat(PLATFORM, NATIVE, "line"),
+      chatStatus: () => c.chatStatus(PLATFORM, NATIVE, REQUEST),
+      speak: () => c.speak(PLATFORM, NATIVE, "line"),
+      speakStatus: () => c.speakStatus(PLATFORM, NATIVE, REQUEST),
+      deleteMeeting: () => c.deleteMeeting(PLATFORM, NATIVE),
+      listBots: () => c.listBots(PLATFORM),
+    };
+    // Every method on the prototype that is not the constructor, an accessor, or a transport
+    // helper (`request`, `send`) must be exercised above.
+    const methods = Object.getOwnPropertyNames(VexaClient.prototype).filter((name) => {
+      if (name === "constructor" || name === "request" || name === "send") return false;
+      return (
+        typeof Object.getOwnPropertyDescriptor(VexaClient.prototype, name)?.value === "function"
+      );
+    });
+    expect(methods.sort()).toEqual(Object.keys(routeCalls).sort());
+    for (const call of Object.values(routeCalls)) await call();
 
     const template = (path: string): string =>
       path
@@ -80,7 +95,7 @@ describe("docs/vexa-compatibility.md", () => {
     expect(start, "src/vexa/adapter.ts has no 'switch (frame.type)'").toBeGreaterThan(-1);
     const stop = src.indexOf("\n  private ", start);
     const body = src.slice(start, stop === -1 ? undefined : stop);
-    const cases = [...body.matchAll(/case "([a-z_.]+)":/g)].map((m) => m[1] ?? "");
+    const cases = [...body.matchAll(/case "([A-Za-z0-9_.]+)":/g)].map((m) => m[1] ?? "");
     const frames = [...new Set(cases)].sort();
     expect(frames.length).toBeGreaterThan(0);
     expect(firstColumn(docSection("The /ws feed"))).toEqual(frames);

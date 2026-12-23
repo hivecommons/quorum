@@ -5,7 +5,8 @@ The standalone story ([README, "Running quorum without hive"](../README.md#runni
 `QUORUM_VEXA_URL` at "your Vexa deployment". This page is what that sentence means, decided in
 [#255](https://github.com/hivecommons/quorum/issues/255): **a self-hosted
 [Vexa-ai/vexa](https://github.com/Vexa-ai/vexa) is the supported gateway for a standalone
-consumer, for everything except spoken replies and in-meeting chat outside Google Meet — those
+consumer, for everything except spoken replies and in-meeting chat outside Google Meet (and `chat.edit`,
+which no Vexa serves) — those
 need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until the upstreaming queue
 ([vexa-fork-strategy.md](vexa-fork-strategy.md)) lands them.** The shared deployment the project
 itself runs is that fork; an operator who does not want a hive-built deployment layer runs
@@ -27,14 +28,19 @@ and are unaffected):
 | `chat.post`                  | Google Meet   | Meet, Teams      |
 | `say`                        | no            | yes              |
 | `say.tone`                   | no            | yes              |
+| `chat.edit`                  | no            | no               |
 | `meeting.delete`             | yes           | yes              |
+
+`chat.edit` is served by no Vexa: Vexa's request id is not a message id and it has no edit route,
+so quorum has no edit method on the Vexa adapter and answers `platform_unavailable` ([contract.md](contract.md)). It does not depend on which Vexa you run.
 
 Zoom chat is served by neither: no Vexa bot has a Zoom chat sender, so `chat.post` on Zoom
 answers `platform_unavailable` on upstream and on the fork alike.
 
 Every "no" degrades the same way, by design: `say` answers `platform_unavailable` ("speak is not
 available"), `say.tone` answers `{played:false}`, `chat.post` answers `platform_unavailable`
-naming the platform. A standalone consumer on upstream Vexa never sees a hang or a broken
+naming the platform, `chat.edit` answers `platform_unavailable` ("editing a chat line is not
+available on <platform>"). A standalone consumer on upstream Vexa never sees a hang or a broken
 transcript — only tools that say they are not served.
 
 ## What quorum asks of Vexa
@@ -72,7 +78,8 @@ keyed by `{platform, native_id}`, and these frames:
 | `meeting.status`        | `meeting`, `payload.status`                    |
 | `error`                 | `error`                                        |
 
-Statuses quorum maps: `requested`, `joining`, `awaiting_admission`, `needs_help`, `active`,
+Statuses quorum maps: `requested` (also `scheduled`), `joining`, `awaiting_admission`,
+`needs_help` (also `needs_human_help`, both to a lobby with reason `needs_help`), `active`,
 `stopping`, `completed`, `failed`; completion reasons `platform_join_refused` and
 `auth_session_missing` map to `blocked`, `awaiting_admission_timeout` to `lobby_timeout`.
 
