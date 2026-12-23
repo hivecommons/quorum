@@ -129,6 +129,11 @@ class GaugeFamily {
     private readonly help: string,
   ) {}
 
+  /** Creates a series at 0, so a scrape reads 0 rather than a missing series before any inc. */
+  seed(labels: Labels): void {
+    this.add(labels, 0);
+  }
+
   inc(labels: Labels): void {
     this.add(labels, 1);
   }
@@ -274,6 +279,11 @@ export class Metrics {
   mcpRejected(status: number): void {
     const code = String(status);
     this.mcpRejections.inc({ status: MCP_STATUSES.has(code) ? code : "other" });
+  }
+
+  constructor() {
+    this.sseClients.seed({ scope: "meeting" });
+    this.sseClients.seed({ scope: "all" });
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */

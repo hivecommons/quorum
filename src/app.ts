@@ -148,8 +148,10 @@ export async function startQuorum(
       stream?.stop();
       const unique = new Set(Object.values(adapters));
       await Promise.all([...unique].map((a) => a?.close?.()));
+      // Stop listening first: SSE streams the close destroys then read as quorum's own close.
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closed;
     },
   };
 }

@@ -283,8 +283,22 @@ describe("HTTP surface", () => {
       expect(disconnects).toHaveLength(1);
       expect(disconnects[0]).toMatchObject({ level: "info", scope: "all" });
       one.close();
-    } finally {
+      // A stream still open at shutdown is destroyed by quorum's own close: no disconnect line.
+      const late = await openSse(`${h2.q.url}/events`);
+      for (
+        let i = 0;
+        i < 150 && lines.filter((l) => l.msg === "sse client connected").length < 3;
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(lines.filter((l) => l.msg === "sse client connected")).toHaveLength(3);
       await h2.close();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(1);
+      late.close();
+    } finally {
+      await h2.close().catch(() => undefined);
     }
   });
 

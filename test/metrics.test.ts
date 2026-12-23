@@ -173,7 +173,9 @@ describe("Metrics", () => {
     expect(text).toContain("# TYPE quorum_audio_packets_dropped_total counter");
     expect(text).toContain("# TYPE quorum_audio_denoiser_fallback_total counter");
     expect(text).toContain("# TYPE quorum_sse_clients gauge");
-    expect(text).not.toContain("quorum_sse_clients{");
+    // Seeded at 0 so "no consumer attached" reads 0, not a missing series.
+    expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+    expect(text).toContain('quorum_sse_clients{scope="all"} 0');
     expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
     expect(text).not.toContain("quorum_sse_events_sent_total{");
   });

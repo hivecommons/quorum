@@ -231,7 +231,9 @@ export function createHttpServer(opts: HttpOptions): Server {
       metrics?.sseClientDisconnected(scope);
       // A stream quorum ended itself (the meeting was removed) is the normal end; any other
       // close is the consumer going away, which nothing else records.
-      if (!res.writableEnded) {
+      // A shutdown (the server has stopped listening) destroys the socket too, so it is quorum's
+      // own close and not logged either.
+      if (!res.writableEnded && server.listening) {
         log.info("sse client disconnected", { scope });
       }
     });
@@ -478,7 +480,7 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://quorum.local");
     if (url.pathname === "/healthz") {
       sendJson(res, HTTP_OK, {
@@ -559,4 +561,5 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
     sendJson(res, HTTP_NOT_FOUND, { error: "not found" });
   });
+  return server;
 }

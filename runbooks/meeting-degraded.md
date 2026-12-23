@@ -331,14 +331,19 @@ one reads.
 1. `quorum_sse_clients{scope="meeting"}` counts streams for one meeting
    (`?meeting_id=`), `{scope="all"}` the shared stream of every meeting. Hive
    holds one `meeting` stream per meeting it follows. `0` while meetings are
-   live means no consumer is attached at all — a hive-side misconfiguration or
-   a hive that never subscribed, not a quorum outage; `quorum_tool_calls_total`
+   live means no consumer is attached at all (both scopes are exported at `0`
+   from start, so this is a reading, not a missing series) — a hive-side
+   misconfiguration or a hive that never subscribed, not a quorum outage; `quorum_tool_calls_total`
    still moves in that state, because hive talks MCP over `/mcp`.
-2. `quorum_sse_events_sent_total` rising between two reads a minute apart
-   confirms the feed is actively delivering, not just attached. Flat while a
-   meeting transcribes (the transcript signals above are healthy) means the
-   consumer stopped reading: quorum cannot see through a half-dead connection,
-   it just fills the socket buffer. Restarting the consumer is safe — it
+2. `quorum_sse_events_sent_total` counts events quorum wrote, not events a
+   consumer read, so it cannot expose a half-dead consumer: quorum cannot see
+   through that connection, it just fills the socket buffer and the counter keeps
+   rising. Rising with the gauge at `1` only shows quorum is producing and
+   writing events; a stalled consumer is found on its side (it logs no events)
+   or by `sse client disconnected` lines when the socket finally breaks. Flat
+   while the gauge is above `0` and a meeting transcribes (the transcript
+   signals above are healthy) means events are not reaching the stream at all:
+   a quorum-side break, not the consumer. Restarting the consumer is safe — it
    reconnects with `after_seq` and replays what it missed, as far back as the
    bounded replay buffer holds (see `QUORUM_TRANSCRIPT_BUFFER`).
 3. A flapping consumer shows as repeated `sse client connected` /
