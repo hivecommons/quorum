@@ -38,6 +38,11 @@ const packets = (value: number): Sample => ({
   labels: {},
   value,
 });
+const rejoin = (value: number): Sample => ({
+  name: "quorum_discord_voice_rejoins_total",
+  labels: {},
+  value,
+});
 const snap = (t: number, samples: Sample[]): Snapshot => ({ t, samples });
 
 describe("parseExposition", () => {
@@ -178,6 +183,25 @@ describe("evaluateAlerts", () => {
     });
   });
 
+  it("fires once for label-less watchdog rejoins, not while the counter is flat", () => {
+    const firing = evaluateAlerts([snap(0, [rejoin(2)]), snap(300_000, [rejoin(3)])]);
+    expect(firing.get("voice:rejoins")).toMatchObject({
+      what: "discord voice watchdog rejoins",
+      fields: { rejoined: 1, runbook: "runbooks/meeting-degraded.md#discord" },
+    });
+    expect(
+      evaluateAlerts([snap(0, [rejoin(4)]), snap(300_000, [rejoin(4)])]).has("voice:rejoins"),
+    ).toBe(false);
+  });
+
+  it("does not evaluate the restart expression: a young process is a deploy, not an incident", () => {
+    // time() - quorum_process_start_time_seconds < 120 is the runbook's one deliberate exception:
+    // in process it would warn on every boot, and the supervisor already sees the restart.
+    const start: Sample = { name: "quorum_process_start_time_seconds", labels: {}, value: 30 };
+    const firing = evaluateAlerts([snap(0, [start]), snap(30_000, [start])]); // time() - start = 0
+    expect(firing.size).toBe(0);
+  });
+
   it("skips samples without the label their expression groups by", () => {
     const unlabeled: Sample[] = [
       { name: "quorum_upstream_requests_total", labels: {}, value: 9 },
@@ -210,6 +234,7 @@ describe("evaluateAlerts", () => {
         dropped("discord", 1),
         sayFailure("synthesize_skip", 1),
         sayFailure("playback_error", 1),
+        rejoin(1),
         packets(1),
       ]),
     ]);
@@ -223,6 +248,7 @@ describe("evaluateAlerts", () => {
       "upstream:transcribe",
       "upstream:tts",
       "upstream:vexa",
+      "voice:rejoins",
     ]);
     const runbook = readFileSync(
       new URL("../runbooks/meeting-degraded.md", import.meta.url),
@@ -308,12 +334,14 @@ describe("UserImpactAlerts", () => {
     m.upstream("tts", "error", 10); // 2 of 6 requests error
     m.segmentDropped("discord");
     m.sayDeliveryFailed("synthesize_skip");
+    m.discordVoiceRejoin();
     m.audioPacketDropped();
     tick();
     expect(lines.filter((l) => l.level === "warn").map((l) => l.msg)).toEqual([
       "metrics alert: upstream error ratio above 20%",
       "metrics alert: transcript segments dropped",
       "metrics alert: say delivery failures",
+      "metrics alert: discord voice watchdog rejoins",
       "metrics alert: audio packets dropped",
     ]);
     expect(
@@ -329,6 +357,9 @@ describe("UserImpactAlerts", () => {
       reason: "synthesize_skip",
       failed: 1,
     });
+    expect(
+      lines.find((l) => l.msg === "metrics alert: discord voice watchdog rejoins"),
+    ).toMatchObject({ rejoined: 1, runbook: "runbooks/meeting-degraded.md#discord" });
     expect(lines.find((l) => l.msg === "metrics alert: audio packets dropped")).toMatchObject({
       dropped: 1,
     });

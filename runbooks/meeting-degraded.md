@@ -71,15 +71,20 @@ all. The series never reflects the transcription service's health; for the
 companion use the `transcribe` and `tts` counters instead, or, in text-segment
 mode, the step in [Transcription](#transcription).
 
-These expressions are the user-impact alerts. Quorum evaluates them itself,
-every `QUORUM_METRICS_WATCH_S` (30 s by default, `0` turns the watcher off): it
-renders the same text `/metrics` serves, keeps a five-minute window of
-snapshots (the window grows to the watch interval when that is longer), and
-logs a `metrics alert: …` warn line when one trips and a
-`metrics alert cleared: …` info line when it ends, each naming the section of
-this runbook to open. The tick after boot only records a baseline, so an
-adapter still logging in is not flagged. An external scraper is still welcome
-to pull `/metrics`; nothing is pushed anywhere.
+These expressions are the user-impact alerts. Quorum evaluates them itself —
+all but the restart check — every `QUORUM_METRICS_WATCH_S` (30 s by default,
+`0` turns the watcher off): it renders the same text `/metrics` serves, keeps
+a five-minute window of snapshots (the window grows to the watch interval
+when that is longer), and logs a `metrics alert: …` warn line when one trips
+and a `metrics alert cleared: …` info line when it ends, each naming the
+section of this runbook to open. The restart expression is the exception on
+purpose: a freshly started process is young by definition, so in process it
+would warn on every deploy instead of reporting the exit that preceded it,
+and the process supervisor already sees the restart — read
+`quorum_process_start_time_seconds` between two scrapes for that one. The
+tick after boot only records a baseline, so an adapter still logging in is
+not flagged. An external scraper is still welcome to pull `/metrics`;
+nothing is pushed anywhere.
 
 ```promql
 quorum_adapter_connected == 0
@@ -101,8 +106,9 @@ is intermittent deafness in Discord: each count is one voice connection that
 died silently and was recovered by the watchdog, so a meeting that looks live
 lost its audio for up to the watchdog window. When the rejoin cannot recover
 the connection the meeting ends `failed` with reason `audio_connection_lost`
-instead, counted in `quorum_discord_voice_failures_total`. The restart alert
-fires for any process that started within the last two minutes, so a fresh
+instead, counted in `quorum_discord_voice_failures_total`. The restart alert —
+the one expression above quorum does not evaluate itself — fires for any
+process that started within the last two minutes, so a fresh
 deploy trips it too; check stderr around the
 `quorum listening` line and whatever the host's process supervisor recorded
 for the exit that preceded it — the crash-restarting class in issue #145

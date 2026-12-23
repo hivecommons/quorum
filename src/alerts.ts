@@ -8,14 +8,21 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Every expression the runbook lists, over a window fixed at five minutes:
+ * Every expression the runbook lists except the restart check, over a window fixed at five
+ * minutes:
  *
  *     quorum_adapter_connected == 0
  *     sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
  *       / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
  *     sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
  *     sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
+ *     sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
  *     increase(quorum_audio_packets_dropped_total[5m]) > 0
+ *
+ * The restart expression (time() - quorum_process_start_time_seconds < 120) is the one deliberate
+ * exception, left to the external reader: a freshly started process is young by definition, so in
+ * process it would warn on every deploy rather than report the exit that preceded it, and the
+ * process supervisor already sees the restart.
  *
  * A missing series is a configuration question, not an outage: an adapter that is not
  * configured exports no gauge at all (#313), so only a configured adapter can read 0.
@@ -128,7 +135,8 @@ function counterIncreases(
 /**
  * Evaluates the runbook's expressions over a window of snapshots (oldest first, newest last) and
  * returns the alerts firing now, keyed stably (`adapter:vexa`, `upstream:tts`, `dropped:discord`,
- * `say:synthesize_skip`, `audio:packets`). The gauge is read from the newest snapshot alone; each
+ * `say:synthesize_skip`, `voice:rejoins`, `audio:packets`). The gauge is read from the newest
+ * snapshot alone; each
  * counter is differenced against the oldest snapshot in the window (a ratio of rates over one
  * window is the ratio of increases).
  */
@@ -209,6 +217,13 @@ export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
     out.set(`say:${reason}`, {
       what: "say delivery failures",
       fields: { reason, failed, runbook: `${RUNBOOK}#tts` },
+    });
+  }
+  const rejoins = counterIncreases(prev, current, "quorum_discord_voice_rejoins_total").get("");
+  if (rejoins !== undefined) {
+    out.set("voice:rejoins", {
+      what: "discord voice watchdog rejoins",
+      fields: { rejoined: rejoins, runbook: `${RUNBOOK}#discord` },
     });
   }
   const packets = counterIncreases(prev, current, "quorum_audio_packets_dropped_total").get("");
