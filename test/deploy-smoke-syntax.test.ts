@@ -3,8 +3,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-/** The deploy trees an operator smoke-tests by hand mid-incident (runbooks/meeting-degraded.md). */
-const DEPLOY_DIRS = [{ dir: "hive-oke" }, { dir: "lke" }];
+/**
+ * The smoke scripts an operator runs by hand mid-incident (runbooks/meeting-degraded.md). Both
+ * deploy trees render from one shared kustomize base (#292), so a single copy of the scripts in
+ * deploy/base serves hive-oke and lke; parsing it once covers both trees.
+ */
+const SMOKE_DIR = "base";
 /** Python heredocs embedded in smoke.sh: the TTS check and the capture_signal setting read. */
 const SMOKE_PY_HEREDOCS = 2;
 /** A `python3 - <<'PY' … PY` block in smoke.sh; the first capture is the embedded python body. */
@@ -26,27 +30,30 @@ function expectPass(label: string, cmd: string, args: string[], input?: string):
 // The deploy smoke scripts only ever run by hand against a live cluster, so nothing else parses
 // them: without these checks a shell or python syntax error would surface for the first time
 // mid-incident, in both deploy trees at once (#260).
-describe.each(DEPLOY_DIRS)("deploy/$dir smoke scripts parse", ({ dir }) => {
+describe(`deploy/${SMOKE_DIR} smoke scripts parse`, () => {
   it("smoke.sh passes bash -n", () => {
-    expectPass(`bash -n deploy/${dir}/smoke.sh`, "bash", ["-n", deployPath(dir, "smoke.sh")]);
+    expectPass(`bash -n deploy/${SMOKE_DIR}/smoke.sh`, "bash", [
+      "-n",
+      deployPath(SMOKE_DIR, "smoke.sh"),
+    ]);
   });
 
   it("smoke_api.py compiles under python3", () => {
-    expectPass(`python3 -m py_compile deploy/${dir}/smoke_api.py`, "python3", [
+    expectPass(`python3 -m py_compile deploy/${SMOKE_DIR}/smoke_api.py`, "python3", [
       "-m",
       "py_compile",
-      deployPath(dir, "smoke_api.py"),
+      deployPath(SMOKE_DIR, "smoke_api.py"),
     ]);
   });
 
   it("compiles every python heredoc embedded in smoke.sh", () => {
-    const blocks = [...readFileSync(deployPath(dir, "smoke.sh"), "utf8").matchAll(PY_HEREDOC)].map(
-      (m) => m[1] ?? "",
-    );
+    const blocks = [
+      ...readFileSync(deployPath(SMOKE_DIR, "smoke.sh"), "utf8").matchAll(PY_HEREDOC),
+    ].map((m) => m[1] ?? "");
     expect(blocks).toHaveLength(SMOKE_PY_HEREDOCS);
     for (const [i, block] of blocks.entries()) {
       expectPass(
-        `python heredoc #${i + 1} in deploy/${dir}/smoke.sh`,
+        `python heredoc #${i + 1} in deploy/${SMOKE_DIR}/smoke.sh`,
         "python3",
         ["-c", PY_COMPILE_STDIN],
         block,
