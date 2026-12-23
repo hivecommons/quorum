@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { VexaClient } from "../src/vexa/client.js";
+import { routeOf, VexaClient } from "../src/vexa/client.js";
 
 // docs/vexa-compatibility.md tells a standalone consumer what quorum asks of Vexa, route by
 // route (#255). The tables there are hand-maintained; these checks hold them to the routes
@@ -30,15 +30,16 @@ function firstColumn(section: string): string[] {
 
 describe("docs/vexa-compatibility.md", () => {
   it("lists every Vexa REST route the client calls, and nothing else", async () => {
+    // Arbitrary ids: routeOf() maps them to the {platform}/{native_id}/{request_id} templates.
     const PLATFORM = "pform";
     const NATIVE = "natid";
     const REQUEST = "reqid";
     const calls: Array<[string, string]> = [];
+    const queries: string[] = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
-      calls.push([
-        init?.method ?? "GET",
-        new URL(url instanceof Request ? url.url : url.toString()).pathname,
-      ]);
+      const u = new URL(url instanceof Request ? url.url : url.toString());
+      calls.push([init?.method ?? "GET", u.pathname]);
+      if (u.search) queries.push(`${u.pathname}${u.search}`);
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
     const c = new VexaClient({
@@ -72,22 +73,12 @@ describe("docs/vexa-compatibility.md", () => {
     expect(methods.sort()).toEqual(Object.keys(routeCalls).sort());
     for (const call of Object.values(routeCalls)) await call();
 
-    const template = (path: string): string =>
-      path
-        .split("/")
-        .map((seg) =>
-          seg === PLATFORM
-            ? "{platform}"
-            : seg === NATIVE
-              ? "{native_id}"
-              : seg === REQUEST
-                ? "{request_id}"
-                : seg,
-        )
-        .join("/");
-    const called = [...new Set(calls.map(([m, p]) => `${m} ${template(p)}`))].sort();
+    const called = [...new Set(calls.map(([m, p]) => `${m} ${routeOf(p)}`))].sort();
     expect(called.length).toBeGreaterThan(0);
     expect(firstColumn(docSection("REST routes"))).toEqual(called);
+    // The route table cannot see query strings, but the doc's prose relies on listBots'
+    // platform filter and its 100-row cap, so pin them here: a change must revisit the page.
+    expect(queries).toEqual([`/bots?platform=${PLATFORM}&limit=100`]);
   });
 
   it("lists every ws frame the adapter routes on, and nothing else", () => {

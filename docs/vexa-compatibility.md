@@ -120,8 +120,8 @@ Vexa-ai/vexa.
   anywhere in `api.v1`. The bot itself can speak (`capture-bridge.ts`, gated on
   `voiceAgentEnabled`) — what is missing is the route that triggers it and the record that
   reports it. The fork carries both (hivecommons/vexa#3, #13), which is why `say` and `say.tone`
-  work on the shared deployment. Upstream's declared `DELETE …/speak` (stop) is waived the same
-  way, so on upstream `say.cancel` still drops lines queued at quorum but cannot stop a line
+  work on the shared deployment. Upstream's declared `DELETE …/speak` (stop) is not served either
+  (it is absent from `routes.v1.json`), so on upstream `say.cancel` still drops lines queued at quorum but cannot stop a line
   the bot already started (the adapter logs the failed stop).
 
 The required-patches list for full parity on upstream Vexa is therefore short: the speak route
@@ -150,6 +150,8 @@ git rev-parse HEAD          # the snapshot this page names
 less core/gateway/contracts/api.v1/api.schema.json    # the sealed surface quorum's routes must be in
 less core/meetings/routes.v1.json                     # the scope rows (bot, tx)
 grep -rn CHAT_PLATFORMS core/meetings/services/meeting-api/src/meeting_api/lifecycle/chat_router.py
-grep -rln speak core/meetings/services/meeting-api/src/meeting_api/ | grep -v test
-# ^ an empty answer here is the speak gap: declared at the edge, not served downstream
+grep -rnE '@[a-z_]+\.(post|get|delete|put)\(.*speak' core/meetings/services/meeting-api/src/meeting_api/
+# ^ an empty answer here is the speak gap: declared at the edge, not served downstream. The
+#   pattern is a route decorator on purpose: a bare `grep speak` also matches speaker,
+#   speaker_key and the live-bot guard table in regime.py, so it never comes back empty.
 ```
