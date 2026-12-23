@@ -38,6 +38,8 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1000;
 /** Least time between two `unauthorized request` warn lines. */
 const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
+/** Least time between two `mcp request rejected` warn lines. */
+const MCP_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
@@ -111,6 +113,7 @@ export function createHttpServer(opts: HttpOptions): Server {
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== "POST") {
+      warnMcpRejected(req, HTTP_METHOD_NOT_ALLOWED);
       sendJson(
         res,
         HTTP_METHOD_NOT_ALLOWED,
@@ -128,7 +131,9 @@ export function createHttpServer(opts: HttpOptions): Server {
       body = await readJson(req, config.maxBodyBytes);
     } catch (err) {
       const tooLarge = err instanceof BodyTooLarge;
-      sendJson(res, tooLarge ? HTTP_TOO_LARGE : HTTP_BAD_REQUEST, {
+      const status = tooLarge ? HTTP_TOO_LARGE : HTTP_BAD_REQUEST;
+      warnMcpRejected(req, status);
+      sendJson(res, status, {
         jsonrpc: "2.0",
         error: { code: -32700, message: tooLarge ? "request body too large" : "parse error" },
         id: null,
@@ -247,6 +252,38 @@ export function createHttpServer(opts: HttpOptions): Server {
         metrics.companionRejected(route, res.statusCode);
       }
     });
+  }
+
+  /**
+   * Counts an /mcp request quorum answers with a 4xx or 5xx. A request refused at the transport
+   * layer (wrong method, unparseable or oversized body) never becomes a tool call, so without
+   * this an operator cannot tell an MCP client whose requests are rejected at the door from one
+   * that stopped calling tools.
+   */
+  function countMcpRejected(res: ServerResponse): void {
+    if (!metrics) {
+      return;
+    }
+    res.on("finish", () => {
+      if (res.statusCode >= HTTP_BAD_REQUEST) {
+        metrics.mcpRejected(res.statusCode);
+      }
+    });
+  }
+
+  /**
+   * One warn line a minute at most while /mcp refuses requests before they become tool calls: a
+   * client whose requests are rejected retries every request, so one line is enough to see it in
+   * stderr. Only the method and status are logged, never any body content.
+   */
+  let lastMcpRejectedWarnMs = 0;
+  function warnMcpRejected(req: IncomingMessage, status: number): void {
+    const now = Date.now();
+    if (now - lastMcpRejectedWarnMs < MCP_REJECTED_WARN_INTERVAL_MS) {
+      return;
+    }
+    lastMcpRejectedWarnMs = now;
+    log.warn("mcp request rejected", { method: req.method, status });
   }
 
   /**
@@ -453,6 +490,7 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     if (url.pathname === "/mcp") {
+      countMcpRejected(res);
       handleMcp(req, res).catch((err: unknown) => {
         log.error("mcp request failed", { error: String(err) });
         if (!res.headersSent) {
