@@ -110,7 +110,11 @@ describe("scripts/dev-fake-vexa.mjs", () => {
       }),
     );
 
-    await until(() => frames.some((f) => f.type === "meeting.status" && (f.payload as { status: string }).status === "active"));
+    await until(() =>
+      frames.some(
+        (f) => f.type === "meeting.status" && (f.payload as { status: string }).status === "active",
+      ),
+    );
     expect(frames[0]).toEqual({
       type: "subscribed",
       meetings: [{ platform: "google_meet", native_id: "abc-defg-hij" }],
