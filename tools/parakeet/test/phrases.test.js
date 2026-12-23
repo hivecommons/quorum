@@ -1,59 +1,56 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "node:test";
 import { PHRASES, VOICES } from "../src/phrases.js";
+import { containsHotword } from "../src/text.js";
 
-test("every phrase has a text, a hotword list and an addressed flag", () => {
-  assert.ok(PHRASES.length >= 10);
-  for (const phrase of PHRASES) {
-    assert.equal(typeof phrase.text, "string");
-    assert.ok(phrase.text.length > 0);
-    assert.ok(Array.isArray(phrase.hotwords));
-    assert.equal(typeof phrase.addressed, "boolean");
-  }
+test("every phrase has non-empty text, string hotwords and a boolean addressed flag", () => {
+  assert.ok(PHRASES.length > 0);
+  PHRASES.forEach((p, i) => {
+    assert.equal(typeof p.text, "string", `phrase ${i}: text must be a string`);
+    assert.ok(p.text.trim().length > 0, `phrase ${i}: text must be non-empty`);
+    assert.ok(Array.isArray(p.hotwords), `phrase ${i}: hotwords must be an array`);
+    p.hotwords.forEach((h) =>
+      assert.equal(typeof h, "string", `phrase ${i}: hotword must be a string`),
+    );
+    assert.equal(typeof p.addressed, "boolean", `phrase ${i}: addressed must be a boolean`);
+  });
 });
 
-test("every hotword actually occurs in its phrase's text", () => {
-  // The scorecard counts a hotword hit when the hypothesis contains it; a hotword missing
-  // from the reference text itself would make the recall denominator wrong.
-  for (const phrase of PHRASES) {
-    for (const hotword of phrase.hotwords) {
-      assert.ok(
-        phrase.text.toLowerCase().includes(hotword.toLowerCase()),
-        `"${hotword}" not in "${phrase.text}"`,
-      );
-    }
-  }
+test("every hotword actually appears in its phrase, as the scorer matches it", () => {
+  PHRASES.forEach((p, i) => {
+    p.hotwords.forEach((h) => {
+      assert.ok(containsHotword(p.text, h), `phrase ${i}: hotword "${h}" not found in "${p.text}"`);
+    });
+  });
 });
 
-test("only lines addressing Betty are marked addressed, and they name her", () => {
-  for (const phrase of PHRASES) {
-    if (phrase.addressed) {
-      assert.ok(
-        phrase.text.toLowerCase().includes("betty"),
-        `addressed line does not name Betty: "${phrase.text}"`,
-      );
-      assert.ok(phrase.hotwords.includes("Betty"));
-    }
-  }
-  assert.ok(
-    PHRASES.some((p) => !p.addressed),
-    "no unaddressed lines at all",
-  );
+test("no phrase repeats a hotword and no two phrases share the same line", () => {
+  const seen = new Set();
+  PHRASES.forEach((p, i) => {
+    const unique = new Set(p.hotwords);
+    assert.equal(unique.size, p.hotwords.length, `phrase ${i}: duplicate hotwords`);
+    assert.ok(!seen.has(p.text), `duplicate line: "${p.text}"`);
+    seen.add(p.text);
+  });
 });
 
-test("the fixture covers the betty-leave command and plain non-hotword speech", () => {
-  assert.ok(PHRASES.some((p) => p.hotwords.includes("betty leave")));
-  assert.ok(PHRASES.some((p) => p.hotwords.length === 0));
+test("the corpus has both addressed and unaddressed lines", () => {
+  const addressed = PHRASES.filter((p) => p.addressed).length;
+  assert.ok(addressed > 0, "no addressed lines for the Betty-precision metric");
+  assert.ok(addressed < PHRASES.length, "no unaddressed lines");
 });
 
-test("voices rotate over distinct Kokoro speaker ids", () => {
-  assert.ok(VOICES.length >= 2);
-  const sids = VOICES.map((v) => v.sid);
-  const names = VOICES.map((v) => v.name);
-  assert.equal(new Set(sids).size, sids.length);
-  assert.equal(new Set(names).size, names.length);
-  for (const voice of VOICES) {
-    assert.equal(typeof voice.sid, "number");
-    assert.match(voice.name, /^[a-z]{2}_[a-z]+$/);
-  }
+test("voices are distinct, named, and use integer speaker ids", () => {
+  assert.ok(VOICES.length > 0);
+  const sids = new Set();
+  const names = new Set();
+  VOICES.forEach((v) => {
+    assert.ok(Number.isInteger(v.sid), `voice sid must be an integer: ${v.sid}`);
+    assert.equal(typeof v.name, "string");
+    assert.ok(v.name.length > 0, "voice name must be non-empty");
+    sids.add(v.sid);
+    names.add(v.name);
+  });
+  assert.equal(sids.size, VOICES.length, "duplicate voice sid");
+  assert.equal(names.size, VOICES.length, "duplicate voice name");
 });

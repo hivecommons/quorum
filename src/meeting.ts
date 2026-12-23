@@ -53,6 +53,9 @@ export interface StateEvent {
 
 export type QuorumEvent = SegmentEvent | ChatEvent | StateEvent;
 
+/** A chat line as `chat.read` returns it: the `chat` event without `type`. */
+export type ChatLine = Omit<ChatEvent, "type">;
+
 /**
  * A bounded transcript buffer overflowed and dropped its oldest entry (#259). Emitted on the
  * first eviction of each overflow episode, not per evicted entry, so a long overflow is one
@@ -149,6 +152,8 @@ export class Meeting {
   private readonly onEvict: ((eviction: TranscriptEviction) => void) | undefined;
   /** Highest final-segment seq evicted from the segments buffer; 0 when nothing was evicted. */
   private evictedSeq = 0;
+  /** Highest chat-line seq evicted from the replay ring; 0 when no chat line was evicted. */
+  private evictedChatSeq = 0;
   /** Whether each buffer is mid-overflow-episode (every add evicts while it stays full). */
   private evictingSegments = false;
   private evictingReplay = false;
@@ -190,6 +195,9 @@ export class Meeting {
       if (this.replay.length > this.bufferSize) {
         // The replay list only holds segment and chat events, so the evicted entry has a seq.
         const evicted = this.replay.shift() as SegmentEvent | ChatEvent;
+        if (evicted.type === "chat") {
+          this.evictedChatSeq = evicted.seq;
+        }
         if (!this.evictingReplay) {
           this.evictingReplay = true;
           this.onEvict?.({ buffer: "replay", seq: evicted.seq });
@@ -327,17 +335,46 @@ export class Meeting {
     };
   }
 
+  /**
+   * Chat lines with seq greater than afterSeq, oldest first, from the same bounded replay ring
+   * the SSE stream replays from. next_seq is the cursor for the next call; chat lines share the
+   * meeting's one seq counter with segments, so a cursor from readSegments also fits here.
+   * truncated is true when the replay ring evicted chat lines after afterSeq, mirroring
+   * readSegments (#259), so a reader can tell a truncated history from a quiet meeting.
+   */
+  readChat(afterSeq = 0): { lines: ChatLine[]; next_seq: number; truncated?: true } {
+    const lines: ChatLine[] = [];
+    for (const e of this.replay) {
+      if (e.type === "chat" && e.seq > afterSeq) {
+        lines.push({
+          meeting_id: e.meeting_id,
+          seq: e.seq,
+          author: e.author,
+          text: e.text,
+          at: e.at,
+        });
+      }
+    }
+    const last = lines.at(-1);
+    return {
+      lines,
+      next_seq: last ? last.seq : Math.max(afterSeq, 0),
+      ...(this.evictedChatSeq > Math.max(afterSeq, 0) ? { truncated: true } : {}),
+    };
+  }
+
   /** Buffered segment and chat events after afterSeq, for SSE replay. */
   replayAfter(afterSeq: number): QuorumEvent[] {
     return this.replay.filter((e) => "seq" in e && e.seq > afterSeq);
   }
 
-  /** Drops every transcript line quorum holds for this meeting (meeting.delete). */
+  /** Drops every transcript and chat line quorum holds for this meeting (meeting.delete). */
   clearTranscript(): void {
     this.segments.length = 0;
     this.replay.length = 0;
     this.seen.clear();
     this.evictedSeq = 0;
+    this.evictedChatSeq = 0;
     this.evictingSegments = false;
     this.evictingReplay = false;
   }
