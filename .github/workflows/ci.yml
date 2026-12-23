@@ -101,13 +101,26 @@ jobs:
         run: docker build -t smart-turn-sidecar tools/smart-turn
       # Exercises the ENTRYPOINT with SMART_TURN_MODEL set: /healthz only answers after
       # server.py has constructed the Detector, which loads the fetched ONNX model.
+      # server.py refuses to start without a token (#286), so the container gets a
+      # throwaway one and the probe sends it; a probe without it must get 401. The image
+      # binds loopback inside the container by default (#245), which a published port
+      # cannot reach, so the smoke container binds 0.0.0.0; the host side of the publish
+      # stays on 127.0.0.1, and the EXIT trap removes the container.
       - name: Smoke-test the container health endpoint
+        env:
+          SMART_TURN_TOKEN: ci-smoke
         run: |
-          docker run -d --name smart-turn-sidecar -e SMART_TURN_TOKEN=ci-smoke-token -e SMART_TURN_HOST=0.0.0.0 -p 127.0.0.1:8081:8081 smart-turn-sidecar
+          docker run -d --name smart-turn-sidecar -p 127.0.0.1:8081:8081 \
+            -e SMART_TURN_TOKEN -e SMART_TURN_HOST=0.0.0.0 smart-turn-sidecar
           trap 'docker rm -f smart-turn-sidecar' EXIT
           for _ in $(seq 1 60); do
-            if curl -fsS -H 'X-API-Key: ci-smoke-token' http://127.0.0.1:8081/healthz; then
+            if curl -fsS -H "X-API-Key: $SMART_TURN_TOKEN" http://127.0.0.1:8081/healthz; then
               echo "healthz answered"
+              status=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/healthz)
+              if [ "$status" != "401" ]; then
+                echo "healthz without X-API-Key answered $status, want 401"
+                exit 1
+              fi
               exit 0
             fi
             sleep 1
