@@ -89,6 +89,8 @@ export interface Config {
   vexaApiKeyFile: string | undefined;
   discordTokenFile: string | undefined;
   discordCommands: DiscordCommandScope;
+  /** Name of the Discord slash command (QUORUM_DISCORD_COMMAND_NAME, default `hive`). */
+  discordCommandName: string;
   vexaVoiceDefault: boolean;
   transcribeUrl: string | undefined;
   transcribeTokenFile: string | undefined;
@@ -302,6 +304,20 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/** Discord's rule for a slash command name: 1-32 lowercase letters, digits, `-` or `_`. */
+const DISCORD_COMMAND_NAME = /^[-_a-z0-9]{1,32}$/;
+
+function commandName(env: Env): string {
+  const v = optional(env, "QUORUM_DISCORD_COMMAND_NAME") ?? "hive";
+  if (DISCORD_COMMAND_NAME.test(v)) {
+    return v;
+  }
+  throw new Error(
+    "QUORUM_DISCORD_COMMAND_NAME must be 1-32 lowercase letters, digits, - or _, got " +
+      JSON.stringify(v),
+  );
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const { host, port } = parseListen(optional(env, "QUORUM_LISTEN") ?? DEFAULTS.listen);
   return {
@@ -312,6 +328,7 @@ export function loadConfig(env: Env = process.env): Config {
     vexaApiKeyFile: optional(env, "QUORUM_VEXA_API_KEY_FILE"),
     discordTokenFile: optional(env, "QUORUM_DISCORD_TOKEN_FILE"),
     discordCommands: commandScope(env),
+    discordCommandName: commandName(env),
     vexaVoiceDefault: bool(env, "QUORUM_VEXA_VOICE"),
     transcribeUrl: optional(env, "QUORUM_TRANSCRIBE_URL")?.replace(/\/+$/, ""),
     transcribeTokenFile: optional(env, "QUORUM_TRANSCRIBE_TOKEN_FILE"),

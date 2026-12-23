@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DiscordAdapter, HIVE_COMMAND } from "../src/discord/adapter.js";
+import { DiscordAdapter, HIVE_COMMAND, discordCommand } from "../src/discord/adapter.js";
 import { discordAdapters } from "../src/discord/index.js";
 import { loadConfig } from "../src/config.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
@@ -1504,7 +1504,7 @@ describe("/hive slash commands", () => {
     });
     expect(i1.replies[0]).toMatchObject({
       flags: 64,
-      content: expect.stringContaining("once hive approves"),
+      content: expect.stringContaining("Asked hive to join"),
     });
 
     const again = interaction({ sub: "join" });
@@ -1530,6 +1530,61 @@ describe("/hive slash commands", () => {
     expect(H().q.quorum.registry.get(req?.meeting_id as string)?.reason).toBe("leave_command");
     expect(rt.connections[0]?.destroyed).toBe(true);
     all.close();
+  });
+
+  it("logs transcript buffer overflow on a meeting born from /hive join (#259)", async () => {
+    const lines: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      debug: () => undefined,
+      info: (msg, fields) => lines.push({ msg, fields }),
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    await boot({ QUORUM_TRANSCRIPT_BUFFER: "2" }, log);
+    // The slash command creates the Meeting; approving it reuses that exact instance, so the
+    // eviction wiring has to live on the adapter's construction too, not only the service's.
+    rt.client.emit("interactionCreate", interaction({ sub: "join" }));
+    await until(() =>
+      H()
+        .q.quorum.registry.all()
+        .some((m) => m.state === "requested"),
+    );
+    const requested = H()
+      .q.quorum.registry.all()
+      .find((m) => m.state === "requested");
+    const approved = await H().call("meeting.join", {
+      platform: "discord",
+      guild_id: GUILD,
+      channel_id: CHANNEL,
+    });
+    expect(approved).toMatchObject({ ok: true, meeting_id: requested?.id, state: "live" });
+
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    const speakers = ["500010", "500011", "500012"];
+    for (const userId of speakers) {
+      channel.members.set(userId, member(userId, `Sim ${userId.slice(-1)}`, true));
+      conn.speaking.emit("start", userId);
+      const stream = conn.streams.get(userId);
+      for (let i = 0; i < 25; i++) stream?.emit("data", pcm48(20));
+      stream?.emit("end");
+    }
+    await until(() => H().q.quorum.registry.get(requested?.id as string)?.lastSeq === 3);
+
+    // Seq 1 was evicted from both bounded buffers (QUORUM_TRANSCRIPT_BUFFER=2).
+    const tr = await H().call("transcript.read", { meeting_id: requested?.id as string });
+    expect(tr).toMatchObject({ ok: true, next_seq: 3, truncated: true });
+    const overflows = lines.filter(
+      (l) => l.msg === "transcript buffer overflow: oldest history dropped",
+    );
+    expect(overflows.map((l) => l.fields?.buffer).sort()).toEqual(["replay", "segments"]);
+    for (const line of overflows) {
+      expect(line.fields).toMatchObject({
+        meeting_id: requested?.id,
+        from_seq: 1,
+        buffer_size: 2,
+      });
+    }
   });
 
   it("lets hive decline a request, expires stale ones, and answers misuse", async () => {
@@ -1630,6 +1685,41 @@ describe("DiscordAdapter lifecycle", () => {
     const { a: g4, lines: l4 } = adapter(r4, { QUORUM_DISCORD_COMMANDS: "global" });
     await g4.start("t");
     expect(l4.some((l) => l.includes("global refused"))).toBe(true);
+  });
+
+  it("registers and answers the command under QUORUM_DISCORD_COMMAND_NAME", async () => {
+    const r = fakeRuntime();
+    const g = new FakeGuild("777777");
+    r.client.guildMap.set(g.id, g);
+    const { a } = adapter(r, { QUORUM_DISCORD_COMMAND_NAME: "notes" });
+    await a.start("t");
+    expect(g.commandSets).toEqual([[discordCommand("notes")]]);
+    expect(discordCommand("notes").description).toBe(
+      "Ask notes to take notes in your voice channel",
+    );
+
+    const old = interaction({ sub: "join", command: "hive" });
+    r.client.emit("interactionCreate", old);
+    const cases = [
+      [interaction({ sub: "join", command: "notes", guildId: null }), "Use /notes in a server."],
+      [
+        interaction({ sub: "join", command: "notes", channelId: null }),
+        "Join a voice channel first, then run /notes join.",
+      ],
+      [interaction({ sub: "leave", command: "notes" }), "Notes is not in a voice channel here."],
+      [
+        interaction({ sub: "join", command: "notes" }),
+        "Asked notes to join this voice channel. It joins once approved.",
+      ],
+      [interaction({ sub: "join", command: "notes" }), "Notes is already waiting for approval."],
+    ] as const;
+    for (const [i, msg] of cases) {
+      r.client.emit("interactionCreate", i);
+      await until(() => i.replies.length === 1);
+      expect(i.replies[0]?.content).toBe(msg);
+    }
+    expect(old.replies).toEqual([]);
+    await a.close();
   });
 
   it("answers platform_unavailable before login completes and ends live meetings on close", async () => {
