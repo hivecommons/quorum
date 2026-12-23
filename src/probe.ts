@@ -3,12 +3,13 @@ import { createLogger, type Logger } from "./log.js";
 import { sleep } from "./sleep.js";
 import { parseMeetingUrl, type ParsedMeeting } from "./urls.js";
 import {
-  VexaClient,
-  VexaHttpError,
-  VEXA_STATUS,
-  type CreateBotRequest,
-  type VexaMeeting,
-} from "./vexa/client.js";
+  buildCreateBotRequest,
+  frameMeetingRef,
+  frameSegments,
+  mapVexaStatus,
+  str,
+} from "./vexa/adapter.js";
+import { VexaClient, VexaHttpError, VEXA_STATUS, type VexaMeeting } from "./vexa/client.js";
 import { VexaStream, type VexaFrame } from "./vexa/stream.js";
 
 /**
@@ -52,11 +53,12 @@ export interface JoinProbeOptions {
   apiKey: () => string;
   targets: ProbeTarget[];
   /**
-   * Bound for the bot to go live, also given to Vexa as the bot's own admission bound so a
-   * lobby-stuck bot leaves on its own (ms; default PROBE_DEFAULTS.activeTimeoutMs).
+   * Bound for the bot to go live, also given to Vexa as the bot's own admission bound (in ms,
+   * Vexa's unit for `automatic_leave.max_wait_for_admission`) so a lobby-stuck bot leaves on its
+   * own (ms; default PROBE_DEFAULTS.activeTimeoutMs).
    */
   activeTimeoutMs?: number;
-  /** Bound for the first transcript segment after the join request (ms). */
+  /** Bound for the first transcript segment after the bot goes live (ms). */
   segmentTimeoutMs?: number;
   log: Logger;
   fetchImpl?: typeof fetch;
@@ -77,27 +79,20 @@ const PROBE_BOT_NAME = "quorum-join-probe";
 /** Vexa statuses that end a bot for good: nothing after them can make it live. */
 const ENDED_VEXA = new Set(["completed", "failed", "stopping"]);
 
-function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : typeof v === "number" ? String(v) : undefined;
-}
-
-/** True when the frame is about this meeting, routed the way the adapter routes: by platform and
- * native id, else by Vexa's numeric meeting id. */
+/** True when the frame is about this meeting, routed by the adapter's shared frame-ref parser:
+ * by platform and native id, else by Vexa's numeric meeting id. */
 function aboutMeeting(
   frame: VexaFrame,
   platform: string,
   nativeId: string,
   vexaId: number,
 ): boolean {
-  const ref = (frame.meeting ?? {}) as Record<string, unknown>;
-  const framePlatform = str(ref.platform) ?? str(frame.platform);
-  const frameNativeId = str(ref.native_id) ?? str(frame.native) ?? str(frame.native_meeting_id);
-  const frameId = Number(ref.id ?? frame.meeting_id);
+  const ref = frameMeetingRef(frame);
   return (
-    (frameNativeId !== undefined &&
-      frameNativeId === nativeId &&
-      (!framePlatform || framePlatform === platform)) ||
-    (Number.isFinite(frameId) && frameId === vexaId)
+    (ref.nativeId !== undefined &&
+      ref.nativeId === nativeId &&
+      (!ref.platform || ref.platform === platform)) ||
+    (ref.vexaId !== undefined && ref.vexaId === vexaId)
   );
 }
 
@@ -112,15 +107,7 @@ function segmentHasText(v: unknown): boolean {
 
 /** The transcript evidence the probe waits for: any segment with text, confirmed or pending. */
 function carriesSegment(frame: VexaFrame): boolean {
-  if (frame.type === "transcript") {
-    const confirmed = Array.isArray(frame.confirmed) ? frame.confirmed : [];
-    const pending = Array.isArray(frame.pending) ? frame.pending : [];
-    return confirmed.some(segmentHasText) || pending.some(segmentHasText);
-  }
-  if (frame.type === "transcription_segment") {
-    return segmentHasText(frame);
-  }
-  return false;
+  return frameSegments(frame).some(({ seg }) => segmentHasText(seg));
 }
 
 interface Progress {
@@ -171,19 +158,19 @@ async function probeTarget(
     };
   }
   const result: ProbeTargetResult = { label: target.label, platform: parsed.platform, ok: false };
-  const body: CreateBotRequest = {
+  const body = buildCreateBotRequest({
     platform: parsed.platform,
-    native_meeting_id: parsed.nativeId,
-    bot_name: PROBE_BOT_NAME,
-    recording_enabled: false,
-    automatic_leave: { max_wait_for_admission: Math.round(activeTimeoutMs / 1000) },
+    nativeId: parsed.nativeId,
+    botName: PROBE_BOT_NAME,
+    lobbyTimeoutMs: activeTimeoutMs,
     ...(parsed.passcode ? { passcode: parsed.passcode } : {}),
-    ...(parsed.meetingUrl ? { meeting_url: parsed.meetingUrl } : {}),
-    ...(parsed.teamsBaseHost ? { teams_base_host: parsed.teamsBaseHost } : {}),
-  };
+    ...(parsed.meetingUrl ? { meetingUrl: parsed.meetingUrl } : {}),
+    ...(parsed.teamsBaseHost ? { teamsBaseHost: parsed.teamsBaseHost } : {}),
+  });
   const started = Date.now();
   opts.log.info("probe: joining", { target: target.label, platform: parsed.platform });
   let row: VexaMeeting;
+  let retriedAfterLeftover = false;
   try {
     row = await client.createBot(body);
   } catch (err) {
@@ -197,6 +184,7 @@ async function probeTarget(
       await client.stopBot(parsed.platform, parsed.nativeId).catch(() => undefined);
       try {
         row = await client.createBot(body);
+        retriedAfterLeftover = true;
       } catch (retry) {
         result.error = (retry as Error).message;
         return result;
@@ -207,9 +195,27 @@ async function probeTarget(
     }
   }
 
+  // The bot's current row, read the way the adapter's findRow reads it: by Vexa's numeric id,
+  // else by native meeting id.
+  const findRow = (): Promise<VexaMeeting | undefined> =>
+    client
+      .listBots(parsed.platform)
+      .then(
+        (rows) =>
+          rows.find((r) => r.id === row.id) ??
+          rows.find((r) => r.native_meeting_id === parsed.nativeId),
+      )
+      .catch(() => undefined);
+
   // What the probe has seen for this meeting. The listener is attached before subscribing, so
   // no frame between the join and the subscription is missed.
   const seen: { status?: string; segment: boolean } = { status: row.status, segment: false };
+  // After a 409 retry, frames for the leftover's own shutdown (stopping/completed for the same
+  // platform and native id) must not fail the retried bot: ended statuses are ignored until any
+  // non-ended status arrives, which only the new bot can report — a stopped bot never moves back
+  // to joining. The cost of missing a new bot that fails with no prior status frame is a timeout
+  // at the active bound, the same safe (false-alarm) direction as before.
+  let ignoreEnded = retriedAfterLeftover;
   const onFrame = (f: VexaFrame): void => {
     if (!aboutMeeting(f, parsed.platform, parsed.nativeId, row.id)) {
       return;
@@ -218,13 +224,34 @@ async function probeTarget(
       const payload = (f.payload ?? {}) as Record<string, unknown>;
       const status = str(payload.status) ?? str(f.status);
       if (status) {
+        if (ignoreEnded) {
+          if (ENDED_VEXA.has(status)) {
+            return;
+          }
+          ignoreEnded = false;
+        }
         seen.status = status;
       }
     } else if (carriesSegment(f)) {
       seen.segment = true;
     }
   };
+  // The gateway does not replay frames a dropped /ws missed, so the probe re-reads the bot's
+  // status over REST on every reconnect — the same compensation the server's adapter makes. The
+  // read only ever moves the observation forward (out of a pre-live status into active or an
+  // ended one): a frame that arrived after the read was taken must win, so the resync cannot
+  // move it back from a definitive state. A missed transcript frame cannot be recovered this
+  // way, but a room with continuous audio produces new segments; the one-shot "active" status
+  // is what this resync protects.
+  const resync = (): void => {
+    void findRow().then((rowNow) => {
+      if (rowNow?.status && seen.status !== "active" && !ENDED_VEXA.has(seen.status ?? "")) {
+        seen.status = rowNow.status;
+      }
+    });
+  };
   stream.on("frame", onFrame);
+  stream.on("open", resync);
   try {
     stream.subscribe(parsed.platform, parsed.nativeId);
     const live = await awaitProgress(activeTimeoutMs, pollMs, () =>
@@ -239,7 +266,16 @@ async function probeTarget(
       return result;
     }
     if (live.fail) {
-      result.error = live.fail;
+      // Name why the bot ended, the way the adapter does: the row's completion_reason mapped
+      // through mapVexaStatus gives the runbook its platform_join_refused vs lobby_timeout
+      // distinction; without a readable row the raw status stands.
+      const rowNow = await findRow();
+      const reason = mapVexaStatus(
+        seen.status ?? "",
+        rowNow?.completion_reason,
+        rowNow?.failure_stage,
+      ).reason;
+      result.error = `${live.fail}${reason ? ` (${reason})` : ""}`;
       return result;
     }
     result.activeMs = Date.now() - started;
@@ -247,7 +283,7 @@ async function probeTarget(
       seen.segment ? { done: true } : {},
     );
     if (segment === "timeout") {
-      result.error = `no transcript segment within ${Math.round(segmentTimeoutMs / 1000)}s of joining (the bot was live; was anything audible in the room?)`;
+      result.error = `no transcript segment within ${Math.round(segmentTimeoutMs / 1000)}s of going live (the bot was live; was anything audible in the room?)`;
       return result;
     }
     result.segmentMs = Date.now() - started;
@@ -255,6 +291,7 @@ async function probeTarget(
     return result;
   } finally {
     stream.off("frame", onFrame);
+    stream.off("open", resync);
     // Leave and erase are best effort whatever happened: a probe failure must not leave a bot
     // or a transcript behind, but a cleanup hiccup is not drift, so it is reported, not fatal.
     try {
@@ -420,13 +457,15 @@ export async function runProbe(argv: string[], io: ProbeIo): Promise<number> {
   });
   for (const r of report.results) {
     const where = r.platform ? ` (${r.platform})` : "";
+    // The cleanup note rides both verdicts: a failed target that could not leave has a stuck bot
+    // the operator needs to know about, exactly as on a passing one.
+    const cleanup = r.cleanupError ? ` (cleanup: ${r.cleanupError})` : "";
     if (r.ok) {
-      const cleanup = r.cleanupError ? ` (cleanup: ${r.cleanupError})` : "";
       io.out(
         `probe ${r.label}${where}: ok - live in ${describeMs(r.activeMs)}, first segment in ${describeMs(r.segmentMs)}${cleanup}\n`,
       );
     } else {
-      io.out(`probe ${r.label}${where}: FAILED - ${r.error}\n`);
+      io.out(`probe ${r.label}${where}: FAILED - ${r.error}${cleanup}\n`);
     }
   }
   const okCount = report.results.filter((r) => r.ok).length;

@@ -15,18 +15,18 @@ The run's log ends with one line per target:
 
 ```
 probe meet (google_meet): ok - live in 4.6s, first segment in 38.9s
-probe zoom (zoom): FAILED - no transcript segment within 240s of joining (the bot was live; was anything audible in the room?)
+probe zoom (zoom): FAILED - no transcript segment within 240s of going live (the bot was live; was anything audible in the room?)
 join probe: 1/2 targets ok
 ```
 
-| Failure text                                                           | Meaning                                                                | Go to                             |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------- |
-| `not a meeting URL: ...`                                               | The `JOIN_PROBE_<PLATFORM>_URL` secret is wrong                        | [Setup](#setup)                   |
-| `the bot ended as failed before going live` / `blocked`-shaped reasons | The platform refused the guest bot, or Vexa's bot failed while joining | [One platform](#one-platform)     |
-| `the bot never went live within Ns (last status: ...)`                 | The bot stuck before live — lobby, or a join that never completed      | [One platform](#one-platform)     |
-| `no transcript segment within Ns of joining (the bot was live; ...)`   | The bot joined but nothing it heard became a segment                   | [Silent room](#silent-room-first) |
-| Vexa answered 401/403 on the join                                      | The API key or its permissions changed                                 | [Setup](#setup)                   |
-| Every target failed, including the room that never changes             | Not platform drift: the deployment or the credentials                  | [All platforms](#all-platforms)   |
+| Failure text                                                            | Meaning                                                                                                                                                                                          | Go to                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `not a meeting URL: ...`                                                | The `JOIN_PROBE_<PLATFORM>_URL` secret is wrong                                                                                                                                                  | [Setup](#setup)                   |
+| `the bot ended as ... before going live (...)`                          | The bot finished before live; the parenthesized reason names the shape — `platform_join_refused` (the platform refused the guest bot), `lobby_timeout` (never admitted), or a Vexa failure stage | [One platform](#one-platform)     |
+| `the bot never went live within Ns (last status: ...)`                  | The bot stuck before live — lobby, or a join that never completed                                                                                                                                | [One platform](#one-platform)     |
+| `no transcript segment within Ns of going live (the bot was live; ...)` | The bot joined but nothing it heard became a segment                                                                                                                                             | [Silent room](#silent-room-first) |
+| Vexa answered 401/403 on the join                                       | The API key or its permissions changed                                                                                                                                                           | [Setup](#setup)                   |
+| Every target failed, including the room that never changes              | Not platform drift: the deployment or the credentials                                                                                                                                            | [All platforms](#all-platforms)   |
 
 ## Silent room first
 
@@ -77,7 +77,7 @@ The probe needs, as repository secrets in hivecommons/quorum:
 | Secret | Value |
 | --- |
 | `JOIN_PROBE_VEXA_URL` | The shared Vexa gateway's base URL, reachable from GitHub runners |
-| `JOIN_PROBE_VEXA_API_KEY` | A Vexa API key allowed to create bots on that gateway |
+| `JOIN_PROBE_VEXA_API_KEY` | A **probe-dedicated** Vexa API key allowed to create bots on that gateway — not the tenant key the production deployment serves meetings with. The probe stops bots and deletes transcripts for whatever meeting its target URLs name, so a key shared with production would let one wrong `JOIN_PROBE_<PLATFORM>_URL` destroy a real same-tenant meeting's bot and transcript |
 | `JOIN_PROBE_MEET_URL`, `JOIN_PROBE_TEAMS_URL`, `JOIN_PROBE_ZOOM_URL` | One standing test-room URL per platform (passcode included where the room has one); each room needs an audible participant at probe time |
 
 Until these are set, the nightly job skips with a notice instead of failing.

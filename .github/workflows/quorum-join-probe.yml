@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$VEXA_URL" ] || [ -z "$VEXA_KEY" ] || { [ -z "$MEET_URL" ] && [ -z "$TEAMS_URL" ] && [ -z "$ZOOM_URL" ]; }; then
-            echo "::notice ::join probe not configured: set JOIN_PROBE_VEXA_URL, JOIN_PROBE_VEXA_API_KEY and the JOIN_PROBE_<PLATFORM>_URL secrets (runbooks/join-probe.md). Skipping."
+            echo "::notice::join probe not configured: set JOIN_PROBE_VEXA_URL, JOIN_PROBE_VEXA_API_KEY and the JOIN_PROBE_<PLATFORM>_URL secrets (runbooks/join-probe.md). Skipping."
             exit 0
           fi
           printf '%s' "$VEXA_KEY" > "$RUNNER_TEMP/vexa-key"

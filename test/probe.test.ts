@@ -98,6 +98,9 @@ describe("quorum probe", () => {
     expect(join.meeting_url).toBe(ZOOM);
     expect(join.bot_name).toBe("quorum-join-probe");
     expect(join.recording_enabled).toBe(false);
+    // The admission bound is milliseconds, the unit Vexa's waitingRoomTimeout consumes: the
+    // default 180 s bound must reach the gateway as 180000, not 180.
+    expect(join.automatic_leave).toEqual({ max_wait_for_admission: 180_000 });
     v.broadcast(status(meeting("zoom", "12345678901"), "active"));
     // A standalone transcription_segment frame is transcript evidence too.
     v.broadcast({
@@ -141,6 +144,12 @@ describe("quorum probe", () => {
     const t = io();
     const run = main(probeArgs(v, [`meet=${MEET}`], ["--active-timeout-s", "1"]), t.io);
     expect(await run).toBe(1);
+    // A custom bound rides the join as milliseconds too: 1 s -> 1000.
+    const join = v.requests.find((r) => r.method === "POST" && r.path === "/bots")?.body as Record<
+      string,
+      unknown
+    >;
+    expect(join.automatic_leave).toEqual({ max_wait_for_admission: 1_000 });
     expect(t.text()).toContain("probe meet (google_meet): FAILED");
     expect(t.text()).toContain("never went live within 1s");
     // Even a failed target leaves and erases.
@@ -233,6 +242,83 @@ describe("quorum probe", () => {
     v.broadcast(segment(meeting("google_meet", "abc-defg-hij")));
     expect(await run).toBe(0);
     expect(t.text()).toContain("cleanup: transcript delete failed");
+    await v.stop();
+  });
+
+  it("reports a cleanup failure on a failed target's line too", async () => {
+    const v = new FakeVexa();
+    v.on("DELETE", /^\/meetings\//, { status: 500, body: { detail: "boom" } });
+    await v.start();
+    const t = io();
+    const run = main(probeArgs(v, [`meet=${MEET}`], ["--active-timeout-s", "1"]), t.io);
+    expect(await run).toBe(1);
+    expect(t.text()).toContain("probe meet (google_meet): FAILED");
+    // A failed target that could not leave has a stuck bot: the note must reach the reader.
+    expect(t.text()).toContain("cleanup: transcript delete failed");
+    await v.stop();
+  });
+
+  it("ignores the stopped leftover's ended frames after a 409 retry", async () => {
+    const v = new FakeVexa();
+    let refused = false;
+    v.on("POST", /^\/bots$/, () => {
+      if (refused) {
+        return undefined;
+      }
+      refused = true;
+      return { status: 409, body: { detail: "bot already exists" } };
+    });
+    await v.start();
+    const t = io();
+    const run = main(probeArgs(v, [`meet=${MEET}`]), t.io);
+    await v.waitFor(
+      () => v.requests.filter((r) => r.method === "POST" && r.path === "/bots").length === 2,
+    );
+    await subscribed(v);
+    // The leftover's asynchronous shutdown frames arrive for the same platform and native id...
+    v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "stopping"));
+    v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "completed"));
+    // ...yet the retried bot still goes live and passes.
+    v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "active"));
+    v.broadcast(segment(meeting("google_meet", "abc-defg-hij")));
+    expect(await run).toBe(0);
+    expect(t.text()).toContain("join probe: 1/1 targets ok");
+    await v.stop();
+  });
+
+  it("recovers the live status a dropped connection missed, over REST", async () => {
+    const v = new FakeVexa();
+    await v.start();
+    const t = io();
+    const run = main(probeArgs(v, [`meet=${MEET}`]), t.io);
+    await subscribed(v);
+    // The connection drops before the "active" frame is sent; only the REST row knows the bot
+    // went live, so the reconnect resync must recover it or the target fails red.
+    v.dropSockets();
+    const row = v.rows[0];
+    if (row) {
+      row.status = "active";
+    }
+    await v.waitFor(() => v.subscribeFrames.length >= 2, 10_000);
+    v.broadcast(segment(meeting("google_meet", "abc-defg-hij")));
+    expect(await run).toBe(0);
+    expect(t.text()).toContain("probe meet (google_meet): ok");
+    await v.stop();
+  });
+
+  it("names the completion reason when the bot ends before going live", async () => {
+    const v = new FakeVexa();
+    await v.start();
+    const t = io();
+    const run = main(probeArgs(v, [`meet=${MEET}`]), t.io);
+    await subscribed(v);
+    const row = v.rows[0];
+    if (row) {
+      row.completion_reason = "platform_join_refused";
+    }
+    v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "failed"));
+    expect(await run).toBe(1);
+    expect(t.text()).toContain("the bot ended as failed before going live (platform_join_refused)");
     await v.stop();
   });
 
