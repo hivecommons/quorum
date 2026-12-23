@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CAPABILITIES } from "../src/capabilities.js";
+import { DEFAULT_JOIN_NOTICE } from "../src/config.js";
 import { TOOLS } from "../src/mcp.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
@@ -39,6 +41,9 @@ beforeEach(async () => {
     QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
     QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
     QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
+    // The standalone path ships as documented: the join notice is on (its default), exactly
+    // what a consumer without hive inherits (#240).
+    QUORUM_JOIN_NOTICE: undefined,
   });
 });
 afterEach(() => h.close());
@@ -67,10 +72,15 @@ async function call(
 
 describe("a second consumer without hive", () => {
   it("healthz, then drives /mcp and /events with a stock MCP client and its own bearer", async () => {
-    // 1. Health needs no auth and names the contract the consumer builds against.
+    // 1. Health needs no auth and names the contract the consumer builds against, with the
+    // capability keys it feature-detects on instead of tracking quorum versions.
     const health = await fetch(`${h.q.url}/healthz`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
+    const reported = (await health.json()) as Record<string, unknown>;
+    expect(reported).toMatchObject({ ok: true, contract: "quorum.contract/v1" });
+    const capabilities = reported.capabilities as Record<string, boolean>;
+    expect(Object.keys(capabilities).sort()).toEqual([...CAPABILITIES].sort());
+    expect(capabilities.barge_in).toBe(false);
 
     // 2. The bearer is the only auth: without it the MCP endpoint refuses the client.
     const anon = await fetch(`${h.q.url}/mcp`, {
@@ -104,6 +114,14 @@ describe("a second consumer without hive", () => {
         payload: { status: "active" },
       });
       await until(() => h.q.quorum.registry.get(id)?.state === "live");
+
+      // 4b. With no hive to post a consent notice, the participant-facing floor is quorum's own:
+      //     the join notice is posted in the meeting chat without the consumer asking for it.
+      await until(() => fake.requests.some((r) => r.method === "POST" && /\/chat$/.test(r.path)));
+      const notices = fake.requests
+        .filter((r) => r.method === "POST" && /\/chat$/.test(r.path))
+        .map((r) => r.body as { text?: string });
+      expect(notices).toEqual([{ text: DEFAULT_JOIN_NOTICE }]);
 
       // 5. It follows the meeting on /events, same bearer.
       const sse = await openSse(`${h.q.url}/events?meeting_id=${id}`);
@@ -160,10 +178,46 @@ describe("a second consumer without hive", () => {
         },
       );
 
+      // 7b. A chat line typed while it had no stream open is not lost either: chat.read pulls
+      // it with the same cursor discipline (chat and segments share the seq counter).
+      fake.broadcast({
+        type: "chat_message",
+        meeting: { id: 100 },
+        sender: "Alice",
+        text: "typed while offline",
+        timestamp: 1783728000000,
+      });
+      await until(() => h.q.quorum.registry.get(id)?.lastSeq === 3);
+      const cr = await call(client, "chat.read", { meeting_id: id });
+      expect(cr).toMatchObject({ ok: true, next_seq: 3 });
+      expect(cr.lines).toEqual([
+        {
+          meeting_id: id,
+          seq: 3,
+          author: { id: "Alice", name: "Alice" },
+          text: "typed while offline",
+          at: new Date(1783728000000).toISOString(),
+        },
+      ]);
+      expect(await call(client, "chat.read", { meeting_id: id, after_seq: 3 })).toMatchObject({
+        ok: true,
+        lines: [],
+        next_seq: 3,
+      });
+
+      // 7c. And it can enumerate the meetings without a stream: meeting.list.
+      const ml = await call(client, "meeting.list", {});
+      expect(ml).toMatchObject({ ok: true });
+      expect(ml.meetings).toEqual([{ meeting_id: id, platform: "google_meet", state: "live" }]);
+
       // 8. And leaves, like any consumer that is done with the meeting.
       expect(await call(client, "meeting.leave", { meeting_id: id })).toMatchObject({
         ok: true,
         state: "ended",
+      });
+      expect(await call(client, "meeting.list", {})).toMatchObject({
+        ok: true,
+        meetings: [],
       });
     } finally {
       await client.close();

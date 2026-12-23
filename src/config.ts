@@ -11,17 +11,29 @@ import { DEFAULT_ZOOM_HOSTED_DOMAINS, parseHostedZoomList } from "./urls.js";
  */
 
 /**
- * Words a meeting with hive's attendant says that Whisper mishears without a hint ("pull request"
- * as "full requests", "Betty leave" as "Betty Lee", "hive queue" as "high school", "Kubernetes"
- * as "Cuba needs"), the hive's repository names and the project's vocabulary. Sent with
- * every transcription request as prompt and hotwords; QUORUM_TRANSCRIBE_HOTWORDS replaces it.
+ * Consumer-neutral words sent with every transcription request as prompt and hotwords;
+ * QUORUM_TRANSCRIBE_HOTWORDS replaces it. Only what every deployment says regardless of who
+ * runs it: the "leave" of the removal phrase ("<bot name> leave", said aloud to the bot) and
+ * general software-meeting vocabulary Whisper misheard in real meetings ("pull request" as
+ * "full requests", "Kubernetes" as "Cuba needs"). A deployment whose meetings carry their own
+ * vocabulary (hive's does: its attendant's name, its repo and project names) sets
+ * QUORUM_TRANSCRIBE_HOTWORDS to it; the bot's display name is always sent as a hint on its own.
  * Order matters: Whisper weighs the first hints most, and with "leave" anywhere but right after
- * the name, "Betty leave." comes back as "Betty Lee".
+ * the name, "<name> leave." comes back as a surname ("Betty leave." as "Betty Lee").
  */
-export const DEFAULT_TRANSCRIBE_HOTWORDS =
-  "Betty, leave, hive, hive queue, pull request, PR, issue, board pressure, crux, dibs, docs, " +
-  "homebrew-hive, hotshot, pluk, promptargs, rationguard, quorum, vexa, quorum-companion, " +
-  "Kubernetes, KubeCon, CNCF, Spektacular, Spek, Plaud, RFC, inbox, spoke, hub";
+export const DEFAULT_TRANSCRIBE_HOTWORDS = "leave, pull request, PR, issue, docs, Kubernetes, RFC";
+
+/**
+ * The join notice (#240): the participant-facing floor every consumer inherits. Posted in the
+ * meeting chat when a meeting first goes live, so a person who never saw a consent prompt still
+ * learns that an agent joined and transcribes. QUORUM_JOIN_NOTICE replaces the text; set to an
+ * off word (off/none/false/no/0) or empty it is suppressed, which is what a consumer that posts
+ * its own notice (hive, meetings.consent_text) does.
+ */
+export const DEFAULT_JOIN_NOTICE =
+  "Note: an AI assistant has joined this meeting. It transcribes what is said and shares the " +
+  "transcript with its operator. Ask for it to leave, or for its transcript to be erased, at " +
+  "any time.";
 
 export const DEFAULTS = {
   listen: "127.0.0.1:8765",
@@ -89,6 +101,8 @@ export interface Config {
   vexaApiKeyFile: string | undefined;
   discordTokenFile: string | undefined;
   discordCommands: DiscordCommandScope;
+  /** Name of the Discord slash command (QUORUM_DISCORD_COMMAND_NAME, default `hive`). */
+  discordCommandName: string;
   vexaVoiceDefault: boolean;
   transcribeUrl: string | undefined;
   transcribeTokenFile: string | undefined;
@@ -202,6 +216,11 @@ export interface Config {
    * not a measured one: raise it once headroom numbers exist (#247).
    */
   maxMeetings: number;
+  /**
+   * The join notice text (QUORUM_JOIN_NOTICE, default DEFAULT_JOIN_NOTICE; #240). Undefined means
+   * no notice: the operator (or a consumer that posts its own, like hive) suppressed it.
+   */
+  joinNotice: string | undefined;
   logLevel: string | undefined;
 }
 
@@ -302,8 +321,46 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/** Discord's rule for a slash command name: 1-32 lowercase letters, digits, `-` or `_`. */
+const DISCORD_COMMAND_NAME = /^[-_a-z0-9]{1,32}$/;
+
+function commandName(env: Env): string {
+  const v = optional(env, "QUORUM_DISCORD_COMMAND_NAME") ?? "hive";
+  if (DISCORD_COMMAND_NAME.test(v)) {
+    return v;
+  }
+  throw new Error(
+    "QUORUM_DISCORD_COMMAND_NAME must be 1-32 lowercase letters, digits, - or _, got " +
+      JSON.stringify(v),
+  );
+}
+
+/** Set to one of these (or empty), QUORUM_JOIN_NOTICE posts no notice: the consumer's own stands. */
+const NOTICE_OFF = new Set(["", "off", "none", "false", "no", "0"]);
+
+/**
+ * The join notice text. Unset: the default floor. An off word or empty: suppressed — what a
+ * consumer that posts its own notice (hive, meetings.consent_text) configures. Any other value:
+ * that text, in place of the default.
+ */
+function joinNotice(env: Env): string | undefined {
+  const raw = env["QUORUM_JOIN_NOTICE"];
+  if (raw === undefined) {
+    return DEFAULT_JOIN_NOTICE;
+  }
+  const v = raw.trim();
+  return NOTICE_OFF.has(v.toLowerCase()) ? undefined : v;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const { host, port } = parseListen(optional(env, "QUORUM_LISTEN") ?? DEFAULTS.listen);
+  const chatMaxChars = positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars);
+  const notice = joinNotice(env);
+  if (notice !== undefined && notice.length > chatMaxChars) {
+    throw new Error(
+      `QUORUM_JOIN_NOTICE is ${notice.length} characters; the limit is QUORUM_CHAT_MAX_CHARS=${chatMaxChars}`,
+    );
+  }
   return {
     host,
     port,
@@ -312,6 +369,7 @@ export function loadConfig(env: Env = process.env): Config {
     vexaApiKeyFile: optional(env, "QUORUM_VEXA_API_KEY_FILE"),
     discordTokenFile: optional(env, "QUORUM_DISCORD_TOKEN_FILE"),
     discordCommands: commandScope(env),
+    discordCommandName: commandName(env),
     vexaVoiceDefault: bool(env, "QUORUM_VEXA_VOICE"),
     transcribeUrl: optional(env, "QUORUM_TRANSCRIBE_URL")?.replace(/\/+$/, ""),
     transcribeTokenFile: optional(env, "QUORUM_TRANSCRIBE_TOKEN_FILE"),
@@ -336,7 +394,8 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_SAY_PREWARM_MAX_LINES",
       DEFAULTS.sayPrewarmMaxLines,
     ),
-    chatMaxChars: positiveInt(env, "QUORUM_CHAT_MAX_CHARS", DEFAULTS.chatMaxChars),
+    chatMaxChars,
+    joinNotice: notice,
     chatConfirmTimeoutMs: positiveInt(
       env,
       "QUORUM_CHAT_CONFIRM_TIMEOUT_MS",

@@ -14,6 +14,7 @@ import type { Meeting, MeetingState, Registry } from "../meeting.js";
 import {
   VexaHttpError,
   VEXA_STATUS,
+  type CreateBotRequest,
   type SpeakRecord,
   type VexaClient,
   type VexaMeeting,
@@ -108,7 +109,7 @@ interface VexaSegment {
   absolute_start_time?: unknown;
 }
 
-function str(v: unknown): string | undefined {
+export function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : typeof v === "number" ? String(v) : undefined;
 }
 
@@ -192,6 +193,81 @@ interface VexaLine {
   settle: () => void;
 }
 
+/** The meeting reference a frame carries: platform and native id, else Vexa's numeric id. */
+export interface FrameMeetingRef {
+  platform?: string;
+  nativeId?: string;
+  vexaId?: number;
+}
+
+/**
+ * Reads the meeting reference out of a frame the way every consumer of the /ws stream must: the
+ * nested `meeting` object first, each field falling back to the frame's own copy. Shared by the
+ * adapter's routing and the join probe so the two cannot drift apart on what a frame names.
+ */
+export function frameMeetingRef(frame: VexaFrame): FrameMeetingRef {
+  const ref = (frame.meeting ?? {}) as Record<string, unknown>;
+  const vexaId = Number(ref.id ?? frame.meeting_id);
+  return {
+    platform: str(ref.platform) ?? str(frame.platform),
+    nativeId: str(ref.native_id) ?? str(frame.native) ?? str(frame.native_meeting_id),
+    ...(Number.isFinite(vexaId) ? { vexaId } : {}),
+  };
+}
+
+/**
+ * The transcript segments a frame carries, with their finality; `[]` for frames that carry none.
+ * A `transcript` frame batches `confirmed` and `pending` segments; a standalone
+ * `transcription_segment` frame is one segment. Shared by the adapter and the join probe.
+ */
+export function frameSegments(frame: VexaFrame): { seg: VexaSegment; final: boolean }[] {
+  if (frame.type === "transcript") {
+    const confirmed = Array.isArray(frame.confirmed) ? (frame.confirmed as VexaSegment[]) : [];
+    const pending = Array.isArray(frame.pending) ? (frame.pending as VexaSegment[]) : [];
+    return [
+      ...confirmed.map((seg) => ({ seg, final: true })),
+      ...pending.map((seg) => ({ seg, final: false })),
+    ];
+  }
+  if (frame.type === "transcription_segment") {
+    return [{ seg: frame as VexaSegment, final: frame.completed !== false }];
+  }
+  return [];
+}
+
+/** The join every consumer sends to `POST /bots`; the adapter's `meeting.join` and the probe alike. */
+export interface JoinBotSpec {
+  platform: string;
+  nativeId: string;
+  botName: string;
+  /**
+   * The bot's own admission bound in **milliseconds**: Vexa resolves it into the invocation's
+   * `waitingRoomTimeout`, which the bot consumes as `waitingRoomTimeoutMs` (join-driver.ts), so a
+   * lobby-stuck bot leaves on its own after this long.
+   */
+  lobbyTimeoutMs: number;
+  passcode?: string;
+  meetingUrl?: string;
+  teamsBaseHost?: string;
+  /** Ask for the voice agent (the adapter's `voice` join argument). */
+  voice?: boolean;
+}
+
+/** Builds the `POST /bots` body, so the probe exercises byte-for-byte the join meetings depend on. */
+export function buildCreateBotRequest(spec: JoinBotSpec): CreateBotRequest {
+  return {
+    platform: spec.platform,
+    native_meeting_id: spec.nativeId,
+    bot_name: spec.botName,
+    recording_enabled: false,
+    automatic_leave: { max_wait_for_admission: spec.lobbyTimeoutMs },
+    ...(spec.voice ? { voice_agent_enabled: true } : {}),
+    ...(spec.passcode ? { passcode: spec.passcode } : {}),
+    ...(spec.meetingUrl ? { meeting_url: spec.meetingUrl } : {}),
+    ...(spec.teamsBaseHost ? { teams_base_host: spec.teamsBaseHost } : {}),
+  };
+}
+
 export class VexaAdapter implements PlatformAdapter {
   private readonly echoes = new Map<string, number>();
   private readonly chatSeen = new WeakMap<Meeting, Set<string>>();
@@ -223,17 +299,16 @@ export class VexaAdapter implements PlatformAdapter {
 
   async join(meeting: Meeting, args: JoinArgs): Promise<void> {
     const nativeId = meeting.nativeId as string;
-    const body = {
+    const body = buildCreateBotRequest({
       platform: meeting.platform,
-      native_meeting_id: nativeId,
-      bot_name: args.displayName,
-      recording_enabled: false,
-      automatic_leave: { max_wait_for_admission: this.opts.lobbyTimeoutS * MS_PER_S },
-      ...(args.voice ? { voice_agent_enabled: true } : {}),
+      nativeId,
+      botName: args.displayName,
+      lobbyTimeoutMs: this.opts.lobbyTimeoutS * MS_PER_S,
+      ...(args.voice ? { voice: true } : {}),
       ...(args.passcode ? { passcode: args.passcode } : {}),
-      ...(args.meetingUrl ? { meeting_url: args.meetingUrl } : {}),
-      ...(args.teamsBaseHost ? { teams_base_host: args.teamsBaseHost } : {}),
-    };
+      ...(args.meetingUrl ? { meetingUrl: args.meetingUrl } : {}),
+      ...(args.teamsBaseHost ? { teamsBaseHost: args.teamsBaseHost } : {}),
+    });
     let row: VexaMeeting | undefined;
     try {
       row = await this.opts.client.createBot(body);
@@ -773,39 +848,31 @@ export class VexaAdapter implements PlatformAdapter {
 
   /** Finds the meeting a frame is about: by platform and native id, else by Vexa's numeric id. */
   private route(frame: VexaFrame): Meeting[] {
-    const ref = (frame.meeting ?? {}) as Record<string, unknown>;
-    const platform = str(ref.platform) ?? str(frame.platform);
-    const nativeId = str(ref.native_id) ?? str(frame.native) ?? str(frame.native_meeting_id);
-    const vexaId = Number(ref.id ?? frame.meeting_id);
+    const { platform, nativeId, vexaId } = frameMeetingRef(frame);
     return this.live().filter(
       (m) =>
         (nativeId !== undefined &&
           m.nativeId === nativeId &&
           (!platform || m.platform === platform)) ||
-        (Number.isFinite(vexaId) && m.vexaId === vexaId),
+        (vexaId !== undefined && m.vexaId === vexaId),
     );
   }
 
   async onFrame(frame: VexaFrame): Promise<void> {
     switch (frame.type) {
-      case "transcript": {
-        const confirmed = Array.isArray(frame.confirmed) ? frame.confirmed : [];
-        const pending = Array.isArray(frame.pending) ? frame.pending : [];
+      case "transcript":
+      case "transcription_segment": {
+        const segs = frameSegments(frame);
+        if (segs.length === 0) {
+          return;
+        }
         for (const m of this.route(frame)) {
-          for (const seg of confirmed as VexaSegment[]) {
-            this.addSegment(m, seg, true);
-          }
-          for (const seg of pending as VexaSegment[]) {
-            this.addSegment(m, seg, false);
+          for (const { seg, final } of segs) {
+            this.addSegment(m, seg, final);
           }
         }
         return;
       }
-      case "transcription_segment":
-        for (const m of this.route(frame)) {
-          this.addSegment(m, frame as VexaSegment, frame.completed !== false);
-        }
-        return;
       case "chat_message":
         for (const m of this.route(frame)) {
           this.addChat(m, frame.sender, frame.text, frame.timestamp);

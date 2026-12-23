@@ -74,6 +74,11 @@ jobs:
       # loads sherpa-onnx-node, and no test imports it.
       - name: parakeet unit tests
         run: node --test tools/parakeet/test/*.test.js
+      # Test-completeness gate (#239): every logic module under these tools needs a test that
+      # imports it, or an explicit allowlist entry in scripts/check-tools-test-coverage.mjs.
+      # Node is preinstalled on the runner, like for the unit-test steps above.
+      - name: tools test-completeness gate (betty-sim, parakeet)
+        run: node scripts/check-tools-test-coverage.mjs betty-sim parakeet
 
   smart-turn:
     runs-on: ubuntu-latest
@@ -128,6 +133,10 @@ jobs:
           echo "healthz never answered; container logs:"
           docker logs smart-turn-sidecar
           exit 1
+      # Test-completeness gate (#239), scoped to this job's tool; the script itself is Node
+      # and needs no dependencies, and Node is preinstalled on the runner.
+      - name: tools test-completeness gate (smart-turn)
+        run: node scripts/check-tools-test-coverage.mjs smart-turn
 
   deploy:
     runs-on: ubuntu-latest

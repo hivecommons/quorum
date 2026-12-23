@@ -5,6 +5,13 @@ A scriptable Discord "simulated participant" for end-to-end testing of Betty in 
 Kokoro TTS gateway, and posts scripted chat lines, so one-, two- and three-person conversations
 can be run against the real hive/Quorum stack.
 
+It is also the repository's audio-path release check: before a release whose changes touch
+`src/audio.ts`, `src/discord/`, `src/tts.ts`, `src/transcribe.ts` or the transcription, TTS or
+noise configuration, the realistic batteries are run against the candidate build and the
+scorecard is kept with the release. That procedure — when it runs, how to record the result and
+what a failure blocks — is defined in
+[`runbooks/audio-path-release-check.md`](../../runbooks/audio-path-release-check.md).
+
 It is a standalone Node tool with its own `package.json`. It never imports quorum's bundle or
 alters `src/`. The small helpers it shares with quorum (PCM upsampling and framing, the
 opusscript buffer fix) are copied into [`src/audio.js`](src/audio.js) and
