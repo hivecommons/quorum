@@ -24,7 +24,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|tool_calls_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|mcp_requests_rejected_total|tool_calls_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -38,6 +38,7 @@ its own `meeting.join failed` line logs the id quorum minted for it.
 | Signal                                                                            | What people see                                                          | Go to                           |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
 | `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green             | [Auth](#auth)                   |
+| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls | [MCP transport](#mcp-transport) |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                   | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail            | [Vexa](#vexa)                   |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                    | [Transcription](#transcription) |
@@ -96,6 +97,33 @@ requests, and every other signal in this runbook reads flat.
    that survives a quorum restart is a hive-side change, so fix it there.
 3. Quorum reads the file once, at start, so after fixing the file restart
    quorum (hive supervises and restarts it).
+
+## MCP transport
+
+Logs: `mcp request rejected` (at most one line a minute while it continues),
+with the method and status, never any body content.
+
+These requests passed the bearer check but were refused at the `/mcp`
+transport layer before they could become tool calls, so every other signal
+reads flat: no tool call counter moves and `quorum_tool_calls_total` with
+`outcome="error"` does not rise, because the request never reached a tool. The
+status names the refusal:
+
+- `405` — the request was not a POST. A proxy in front of the port rewriting
+  the method does this; quorum serves stateless MCP, POST only.
+- `413` — the body was past `QUORUM_MAX_BODY_BYTES` (1 MiB by default).
+- `400` — the body was not parseable JSON: a broken client serializer, or the
+  same proxy mangling the body.
+
+1. A rising `quorum_mcp_requests_rejected_total` with flat
+   `quorum_tool_calls_total` means the MCP client — hive, Spektacular or a
+   research agent — or an intermediary in front of the port is sending
+   requests quorum cannot parse. Check the client version and any proxy in
+   front of the port.
+2. The client sees the refusal inline (a JSON-RPC error with code `-32000`
+   for a 405, `-32700` for a 400 or 413), so its own logs name the same
+   moment; quorum's warn line is what tells the two apart from an idle
+   client.
 
 ## Vexa
 

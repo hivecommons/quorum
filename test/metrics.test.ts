@@ -122,6 +122,23 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_audio_denoiser_fallback_total{");
   });
 
+  it("counts rejected /mcp requests by a bounded status", () => {
+    const m = new Metrics();
+    m.mcpRejected(405);
+    m.mcpRejected(405);
+    m.mcpRejected(413);
+    m.mcpRejected(400);
+    m.mcpRejected(500);
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_mcp_requests_rejected_total counter");
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="405"} 2');
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="413"} 1');
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="400"} 1');
+    // A status outside the fixed set cannot add a series of its own.
+    expect(text).toContain('quorum_mcp_requests_rejected_total{status="other"} 1');
+    expect(text).not.toContain('status="500"');
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");
@@ -281,6 +298,40 @@ describe("GET /metrics", () => {
     expect((await scrape(`Bearer ${TOKEN}`)).status).toBe(200);
     const text = await (await scrape(`Bearer ${TOKEN}`)).text();
     expect(text).toContain("quorum_http_unauthorized_total 2");
+  });
+
+  it("counts /mcp requests refused at the transport layer, which never become tool calls", async () => {
+    const auth = { Authorization: `Bearer ${TOKEN}` };
+    // The harness's own MCP client opens a standalone GET /mcp stream, which quorum answers 405,
+    // so the series already has a count before this test sends anything: assert on the delta.
+    const count = (text: string, status: string): number => {
+      const m = new RegExp(
+        `quorum_mcp_requests_rejected_total\\{status="${status}"\\} (\\d+)`,
+      ).exec(text);
+      return m ? Number(m[1]) : 0;
+    };
+    const before = await (await scrape(`Bearer ${TOKEN}`)).text();
+    // A non-POST, a body past the default 1 MiB limit, and unparseable JSON: each is
+    // answered inline and none reaches CallToolRequestSchema, so no tool counter moves.
+    const wrongMethod = await fetch(h.q.url + "/mcp", { method: "GET", headers: auth });
+    expect(wrongMethod.status).toBe(405);
+    const tooLarge = await fetch(h.q.url + "/mcp", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: "x".repeat(2 * 1024 * 1024),
+    });
+    expect(tooLarge.status).toBe(413);
+    const unparseable = await fetch(h.q.url + "/mcp", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(unparseable.status).toBe(400);
+    const text = await (await scrape(`Bearer ${TOKEN}`)).text();
+    expect(count(text, "405") - count(before, "405")).toBe(1);
+    expect(count(text, "413") - count(before, "413")).toBe(1);
+    expect(count(text, "400") - count(before, "400")).toBe(1);
+    expect(text).not.toContain('tool="unknown"');
   });
 
   it("answers GET only", async () => {
