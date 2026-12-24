@@ -157,6 +157,13 @@ of memory on the host's laptop.
 
 ## Bench against the deployed tier (adoption step 1)
 
+The [`parakeet-bench`](../../.github/workflows/parakeet-bench.yml) workflow does this step: the
+owner adds the `TRANSCRIPTION_SERVICE_URL` and `TRANSCRIPTION_SERVICE_TOKEN` repository secrets
+once, then runs it from the Actions tab (default branch only). It runs `bench-http.js` and
+`score.js` and posts the scorecard to the job summary and on
+[quorum#205](https://github.com/hivecommons/quorum/issues/205). The rest of this section is the
+same bench by hand.
+
 Step 1 above needs no new data, only the service token: the same fixture through the same client
 against the deployed realtime tier — the faster-whisper `base.en` (float16, GPU) behind
 `https://stt-gw.hivecommons.dev` ([deploy/lke](../../deploy/lke/README.md)). The client is

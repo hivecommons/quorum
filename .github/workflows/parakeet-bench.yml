@@ -1,0 +1,78 @@
+# parakeet-bench: step 1 of the Parakeet adoption decision (#205). Benches the deployed realtime
+# transcription tier on the spike's synthetic fixture (tools/parakeet/bench-http.js), scores the
+# local Parakeet and base.en engines on the same fixture (score.js), and posts both to the job
+# summary and as a comment on #205. It decides nothing and switches nothing.
+#
+# Setup (owner, once): the repository secrets TRANSCRIPTION_SERVICE_URL (the deployed tier's base
+# URL) and TRANSCRIPTION_SERVICE_TOKEN (its X-API-Key). Then run it from the Actions tab.
+#
+# workflow_dispatch is the only trigger, and the job runs only from the default branch: the token
+# must never reach pull-request or unmerged code.
+name: parakeet-bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parakeet-bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # Fail in seconds, not after the model download.
+      - name: Require the service secrets
+        env:
+          SERVICE_URL: ${{ secrets.TRANSCRIPTION_SERVICE_URL }}
+          TRANSCRIPTION_SERVICE_TOKEN: ${{ secrets.TRANSCRIPTION_SERVICE_TOKEN }}
+        run: |
+          if [ -z "$SERVICE_URL" ] || [ -z "$TRANSCRIPTION_SERVICE_TOKEN" ]; then
+            echo "::error::set the TRANSCRIPTION_SERVICE_URL and TRANSCRIPTION_SERVICE_TOKEN repository secrets"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build quorum's transcription client
+        run: |
+          npm ci
+          npm run build
+      - name: Fetch the models and build the fixture
+        working-directory: tools/parakeet
+        run: |
+          npm install --no-audit --no-fund
+          ./fetch-models.sh ./models
+          node make-fixture.js
+      - name: Bench the deployed tier
+        working-directory: tools/parakeet
+        env:
+          SERVICE_URL: ${{ secrets.TRANSCRIPTION_SERVICE_URL }}
+          TRANSCRIPTION_SERVICE_TOKEN: ${{ secrets.TRANSCRIPTION_SERVICE_TOKEN }}
+        run: node bench-http.js --url "$SERVICE_URL" --condition all > "$RUNNER_TEMP/bench.json"
+      - name: Score the local engines
+        working-directory: tools/parakeet
+        run: node score.js > "$RUNNER_TEMP/score.md"
+      - name: Write the scorecard
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node tools/parakeet/src/report.js "$RUNNER_TEMP/bench.json" "$RUNNER_TEMP/score.md" \
+            "$RUN_URL" "$GITHUB_SHA" > "$RUNNER_TEMP/scorecard.md"
+          cat "$RUNNER_TEMP/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the decision issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment 205 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/scorecard.md"
