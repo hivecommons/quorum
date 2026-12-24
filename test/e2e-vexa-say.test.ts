@@ -233,6 +233,9 @@ describe("say", () => {
   });
 
   it("reports first audio, synthesis time and cache use from the playback record", async () => {
+    await h.close(); // a longer confirm timeout, for the slow read sequence below
+    await fresh();
+    h = await start({ QUORUM_SAY_CONFIRM_TIMEOUT_MS: "5000" });
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);
     if (live) live.voice = true;
@@ -274,7 +277,8 @@ describe("say", () => {
     // Without the bot's own figure: the time until the record first read speaking, not until
     // it read spoken. Fields of the wrong type are left out.
     const queuedReads = 2;
-    const speakingReads = 3;
+    // Enough reads that "spoken" comes well after the slack below, even on a busy runner.
+    const speakingReads = 20;
     let reads = 0;
     let speakingAt = 0;
     fake.on("GET", /\/speak\/f3$/, () => {
@@ -293,7 +297,7 @@ describe("say", () => {
     const r = await h.call("say", { meeting_id: id, text: "Here it is." });
     const total = Date.now() - started;
     expect(r).toEqual({ ok: true, queued: true, first_audio_ms: expect.any(Number) });
-    const slackMs = 15;
+    const slackMs = 100;
     expect(r.first_audio_ms as number).toBeLessThanOrEqual(speakingAt - started + slackMs);
     expect(r.first_audio_ms as number).toBeLessThan(total);
     expect(reads).toBe(queuedReads + speakingReads + 1);

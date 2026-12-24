@@ -307,6 +307,11 @@ describe("meeting.leave, meeting.delete and status", () => {
     await h.call("meeting.leave", { meeting_id: id });
     fake.on("DELETE", /^\/meetings\//, { status: 404, body: { detail: "none" } });
     expect(await h.call("meeting.delete", { meeting_id: id })).toEqual({ ok: true, deleted: true });
+    // Deleting the only meeting closes the feed: wait for it to go before joining again, or
+    // goLive sends its frame to the dying socket.
+    await fresh();
+    fake.requests.length = 0;
+    feedSynced = false;
     id = await goLive();
     fake.on("DELETE", /^\/meetings\//, { status: 500, body: { detail: "db down" } });
     expect(await h.call("meeting.delete", { meeting_id: id })).toMatchObject({
