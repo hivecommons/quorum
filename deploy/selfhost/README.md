@@ -49,7 +49,11 @@ Environment=QUORUM_TTS_TOKEN_FILE=/etc/quorum/tts-token
 `STT_TOKEN` goes in `/etc/quorum/stt-token`; the TTS token (the one entry of `TTS_API_KEYS`)
 goes in `/etc/quorum/tts-token`. Both services check the `X-API-Key` header and nothing else,
 so keep them on loopback or a network you trust those tokens with, or behind a TLS-terminating
-reverse proxy — the same guidance quorum's own `QUORUM_LISTEN` carries.
+reverse proxy — the same guidance quorum's own `QUORUM_LISTEN` carries. The recipe follows that
+guidance by itself: both ports bind `127.0.0.1` (`STT_BIND` / `TTS_BIND` in `.env`), which is
+the same-host deployment above. To serve another host, override the bind and put a
+TLS-terminating reverse proxy in front — and note that Docker's published ports go around host
+firewalls such as ufw, so a published port is reachable whatever the firewall says.
 
 ## The contract any replacement must satisfy
 

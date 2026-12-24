@@ -78,10 +78,7 @@ describe.each(ENVIRONMENTS)("deploy/$dir pins", ({ dir, extraTranscription, extr
 });
 
 describe("deploy/selfhost pins", () => {
-  const compose = readFileSync(
-    new URL("../deploy/selfhost/docker-compose.yml", import.meta.url),
-    "utf8",
-  );
+  const compose = deployFile("selfhost", "docker-compose.yml");
 
   it("runs the same transcription build as the cluster trees", () => {
     // The recipe must not become a third tree pinning its own Vexa build (#220, #263): it runs
@@ -103,5 +100,9 @@ describe("deploy/selfhost pins", () => {
     );
     expect(clusterTts).toHaveLength(1);
     expect(compose).toContain(clusterTts?.[0] ?? "");
+    // No other build is named anywhere, comments included.
+    for (const m of compose.matchAll(/ghcr\.io\/remsky\/kokoro-fastapi-cpu:\S+/g)) {
+      expect(m[0]).toBe(clusterTts?.[0] ?? "");
+    }
   });
 });

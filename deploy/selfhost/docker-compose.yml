@@ -12,6 +12,12 @@
 # Point quorum at the result (README, "Running quorum without hive"): set
 # QUORUM_TRANSCRIBE_URL=http://<host>:$STT_PORT and QUORUM_TTS_URL=http://<host>:$TTS_PORT, with
 # the tokens in the files QUORUM_TRANSCRIBE_TOKEN_FILE and QUORUM_TTS_TOKEN_FILE name.
+#
+# Both services bind 127.0.0.1 by default ($STT_BIND / $TTS_BIND in .env), the same-host
+# deployment quorum's own loopback guidance describes: with the tokens unset they serve every
+# request unauthenticated, so they must not be reachable from a network. Docker's published
+# ports go around host firewalls such as ufw, so overriding the bind to reach another host is a
+# decision to trust that network with unauthenticated audio services, not a routing detail.
 services:
   # faster-whisper `small` (int8, CPU) behind POST /v1/audio/transcriptions - the same CPU build
   # the cluster's batch tier runs, `hotwords` and `prompt` included (it is the hivecommons/vexa
@@ -25,7 +31,7 @@ services:
       HF_HUB_OFFLINE: "1"
       CPU_THREADS: ${STT_CPU_THREADS:-0}
     ports:
-      - "${STT_PORT:-8000}:8000"
+      - "${STT_BIND:-127.0.0.1}:${STT_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 10s
@@ -47,7 +53,7 @@ services:
       ENABLE_VOICE_TAGS: "false"
       ENABLE_SSML: "false"
     ports:
-      - "${TTS_PORT:-8880}:8880"
+      - "${TTS_BIND:-127.0.0.1}:${TTS_PORT:-8880}:8880"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8880/health"]
       interval: 10s

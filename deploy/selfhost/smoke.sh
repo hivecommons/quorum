@@ -10,6 +10,8 @@ cd "$(dirname "$0")"
 
 fail() {
   echo "selfhost smoke: FAIL $*" >&2
+  # The EXIT trap tears the project down, so this is the last chance to see why it failed.
+  docker compose -p "${PROJECT:-quorum-selfhost-smoke}" logs --no-color >&2 2>/dev/null || true
   exit 1
 }
 
@@ -19,7 +21,11 @@ STT_TOKEN="smoke-stt-$(rand)"
 TTS_TOKEN="smoke-tts-$(rand)"
 STT_PORT=$((18000 + RANDOM % 1000))
 TTS_PORT=$((19000 + RANDOM % 1000))
-export STT_TOKEN STT_PORT TTS_PORT
+# Pin the bind so a developer's own .env cannot move the ports off the curled address; the
+# recipe's default is the same loopback.
+STT_BIND=127.0.0.1
+TTS_BIND=127.0.0.1
+export STT_TOKEN STT_PORT TTS_TOKEN TTS_PORT STT_BIND TTS_BIND
 export TTS_API_KEYS="[\"$TTS_TOKEN\"]"
 
 PROJECT=quorum-selfhost-smoke
@@ -63,7 +69,7 @@ make_wav() {
 }
 
 echo "selfhost smoke: bringing the recipe up (stt :$STT_PORT, tts :$TTS_PORT)"
-docker compose -p "$PROJECT" up -d --wait || fail "compose up --wait; see: docker compose -p $PROJECT logs"
+docker compose -p "$PROJECT" up -d --wait || fail "compose up --wait (service logs follow)"
 
 make_wav "$out/silence.wav"
 
