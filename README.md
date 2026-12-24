@@ -26,7 +26,7 @@ Hive is quorum's first consumer, not a requirement. The same server runs standal
 
 Which Vexa to point quorum at is recorded in [docs/vexa-compatibility.md](docs/vexa-compatibility.md): a self-hosted [upstream Vexa](https://github.com/Vexa-ai/vexa) is the supported choice — it serves every tool except spoken replies (`say`, `say.tone`) and in-meeting chat outside Google Meet, which need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until its patches are upstreamed; editing a posted chat line (`chat.edit`) is served by no Vexa. The tools a deployment lacks answer `platform_unavailable` (`say.tone` answers `{played:false}`), never hang or corrupt a transcript.
 
-1. **Get the server.** Node 22 or later and the [release bundle](#release-bundle) (or `npm i @hivecommons/quorum`). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
+1. **Get the server.** Node 22 or later and the [release bundle](#release-bundle). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
 2. **Write the credentials to files** quorum can read: the bearer token your client will present (`QUORUM_TOKEN_FILE`), the tenant Vexa API key (`QUORUM_VEXA_API_KEY_FILE`, with `QUORUM_VEXA_URL` pointing at your Vexa deployment — see [docs/vexa-compatibility.md](docs/vexa-compatibility.md) for what each choice serves), and for Discord or spoken replies the Discord bot token and the transcription and TTS tokens (`QUORUM_DISCORD_TOKEN_FILE`, `QUORUM_TRANSCRIBE_TOKEN_FILE`, `QUORUM_TTS_TOKEN_FILE`). The [Configuration](#configuration) table below is the same whichever consumer drives the server; secrets are only ever read from files, on use.
 3. **Pick `QUORUM_LISTEN`.** Loopback (the default) when the client runs on the same host. Quorum serves plain HTTP where the bearer token is the only authentication — it never terminates TLS itself — so an off-loopback listener belongs behind a TLS-terminating reverse proxy or tunnel before any client reaches it over a network you do not fully trust; quorum logs a warning saying so when it listens off loopback. See [Putting quorum on a network](#putting-quorum-on-a-network).
 4. **Run it as a service.** With the bundle at `/opt/quorum` and the secret files under `/etc/quorum` (root-owned, readable by the service user):
@@ -208,11 +208,13 @@ node dist/quorum.mjs probe --vexa-url http://127.0.0.1:18056 --vexa-key-file "$k
 Each release attaches `quorum.mjs` (one ESM file, Node 22 or later, on Linux amd64 and arm64) and `quorum.mjs.sha256`:
 
 ```bash
-curl -fsSLO https://github.com/hivecommons/quorum/releases/download/v0.2.2/quorum.mjs
-curl -fsSLO https://github.com/hivecommons/quorum/releases/download/v0.2.2/quorum.mjs.sha256
+curl -fsSLO https://github.com/hivecommons/quorum/releases/latest/download/quorum.mjs
+curl -fsSLO https://github.com/hivecommons/quorum/releases/latest/download/quorum.mjs.sha256
 sha256sum -c quorum.mjs.sha256
 node quorum.mjs version
 ```
+
+To pin a release, replace `latest/download` with `download/v<version>` in both URLs.
 
 **The supported platform matrix is Linux — glibc and musl — on amd64 and arm64** ([#248](https://github.com/hivecommons/quorum/issues/248)): that is what CI smoke-tests before every release. The bundle is pure JavaScript plus inlined WebAssembly, so it also runs on other operating systems (macOS, Windows): everything except Discord works there, and Discord answers `platform_unavailable` until `@snazzah/davey` is installed next to the bundle — outside the matrix that is the expected degraded mode, not a bug. davey itself publishes prebuilt binaries for macOS and Windows, so widening the matrix is a smoke-job addition if a real non-Linux consumer appears; until then, non-Linux runs are unverified and unsupported.
 
@@ -231,7 +233,7 @@ Without it quorum runs normally and logs `discord disabled`; Discord tools answe
 
 - **Only the latest minor line is supported.** A consumer may pin any tagged release, but only the newest minor line receives fixes; nothing is backported to an older minor or an older patch.
 - **Security fixes land in a new patch of the latest minor.** A vulnerability in quorum or an inlined dependency (the minimatch advisory in #213, fixed by #235) is fixed on main and published as a patch release of the latest minor. A consumer pinned to an older version takes the fix by upgrading to that patch — the same download, checksum and restart steps as above; there is no backported artifact to fetch instead. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
-- **Consumers are expected to track the latest minor.** Staying supported means taking each new release of the latest minor, at least the security patches; watch [releases](https://github.com/hivecommons/quorum/releases). The policy covers the release bundle and the `@hivecommons/quorum` npm package alike.
+- **Consumers are expected to track the latest minor.** Staying supported means taking each new release of the latest minor, at least the security patches; watch [releases](https://github.com/hivecommons/quorum/releases). The policy covers the release bundle.
 
 Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge, then push a tag `v<version>`. `.github/workflows/release.yml` checks that the tag matches, runs lint, typecheck, tests and the build, smoke-tests on both architectures, and creates the GitHub release with both assets. If the release changes the audio path — `src/audio.ts`, `src/discord/`, `src/tts.ts`, `src/transcribe.ts`, or the transcription, TTS or noise configuration — also run the manual betty-sim check first and keep its scorecard with the release: [runbooks/audio-path-release-check.md](runbooks/audio-path-release-check.md).
 
