@@ -35,6 +35,8 @@ beforeEach(async () => {
   fake.reset();
   lines.length = 0;
   await until(() => fake.sockets.size === 0);
+  fake.requests.length = 0;
+  fake.subscribeFrames.length = 0;
   h = await startHarness(
     {
       QUORUM_VEXA_URL: fake.url,
@@ -56,7 +58,11 @@ async function liveMeeting(): Promise<string> {
   const join = await h.call("meeting.join", { url: MEET, display_name: "Hive" });
   expect(join).toMatchObject({ ok: true, platform: "google_meet" });
   const id = join.meeting_id as string;
-  await until(() => fake.sockets.size > 0);
+  await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
+  // The adapter reads the bot's row once over REST when the feed opens. Let that answer land
+  // before sending frames, or it could undo them.
+  await until(() => fake.requests.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
+  await new Promise((res) => setTimeout(res, 20));
   fake.broadcast({
     type: "meeting.status",
     meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },

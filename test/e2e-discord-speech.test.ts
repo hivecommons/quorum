@@ -338,8 +338,9 @@ describe("Discord speech", () => {
   it("speaks a line sentence by sentence: the first plays while the second is still synthesized", async () => {
     await boot(ttsEnv());
     const id = await joinDiscord();
-    tts.byInput.set(S1, { status: 200, body: clip(1), delayMs: 60 });
-    tts.byInput.set(S2, { status: 200, body: clip(2), delayMs: 250 });
+    // S1 is slow enough that the 30 ms pause below cannot outlast it on a busy runner.
+    tts.byInput.set(S1, { status: 200, body: clip(1), delayMs: 250 });
+    tts.byInput.set(S2, { status: 200, body: clip(2), delayMs: 1000 });
     const saying = H().call("say", { meeting_id: id, text: `${S1}  ${S2}` });
     await until(() => tts.requests.length === 1);
     await new Promise((r) => setTimeout(r, 30));

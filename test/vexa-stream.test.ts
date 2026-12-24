@@ -109,7 +109,8 @@ describe("VexaStream", () => {
   });
 
   it("keeps a socket that answers pings across many ping intervals", async () => {
-    const s = stream({ pingIntervalMs: 20 });
+    // Long enough that a stalled event loop on a busy runner does not look like a lost pong.
+    const s = stream({ pingIntervalMs: 100 });
     let opens = 0;
     let closes = 0;
     s.on("open", () => opens++);
@@ -117,7 +118,7 @@ describe("VexaStream", () => {
     s.subscribe("zoom", "4");
     await until(() => opens === 1);
     // Several ping cycles: without the pong handler the watchdog would terminate after two.
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 500));
     expect(s.connected).toBe(true);
     expect(opens).toBe(1);
     expect(closes).toBe(0);

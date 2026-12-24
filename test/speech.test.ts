@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FADE_MS,
   MIN_SENTENCE_CHARS,
@@ -22,6 +22,8 @@ function flat(samples: number, value = LOUD): Buffer {
 function sampleAt(pcm: Buffer, i: number): number {
   return pcm.readInt16LE(i * 2);
 }
+
+afterEach(() => vi.useRealTimers());
 
 describe("splitSentences", () => {
   it.each<[string, string, string[]]>([
@@ -223,6 +225,8 @@ describe("SpeechSynth", () => {
   });
 
   it("prewarms each new sentence once, one request at a time, and skips failures", async () => {
+    // Fake timers: the waits below then cover the 5 ms syntheses however busy the runner is.
+    vi.useFakeTimers();
     const one = "Line one is long enough to stand.";
     const two = "Second line is also long enough.";
     const three = "And a third sentence comes after it.";
@@ -237,14 +241,14 @@ describe("SpeechSynth", () => {
     expect(synth.prewarm([one, one, `${two} ${three}`, bad], "v")).toBe(4);
     // Asked again while the first call is still working: nothing new.
     expect(synth.prewarm([one, three], "v")).toBe(0);
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.advanceTimersByTimeAsync(80);
     expect(calls.map((c) => c.text)).toEqual([one, two, three, bad]);
     expect(mostAtOnce()).toBe(1);
     expect([one, two, three, bad].map((t) => synth.has(t, "v"))).toEqual([true, true, true, false]);
     // Only the failed sentence is left to warm.
     expect(synth.prewarm([one, two, three, bad], "v")).toBe(1);
     expect(synth.prewarm([], "v")).toBe(0);
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
     expect(calls).toHaveLength(5);
   });
 });

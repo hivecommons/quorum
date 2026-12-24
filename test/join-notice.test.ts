@@ -120,6 +120,8 @@ describe("join notice", () => {
     await until(() => h.q.quorum.registry.get(id)?.state === "live");
     await until(() => noticePosts().length === 1);
     expect(noticePosts()).toEqual([{ text: DEFAULT_JOIN_NOTICE }]);
+    // Logged only once delivery is confirmed, which is after the fake has seen the POST.
+    await until(() => lines.some((l) => l.msg === "join notice posted"));
     expect(lines.find((l) => l.msg === "join notice posted")?.fields).toMatchObject({
       meeting_id: id,
       platform: "google_meet",
@@ -139,6 +141,8 @@ describe("join notice", () => {
     await until(() => h.q.quorum.registry.get(id)?.state === "live");
     await until(() => noticePosts().length === 1);
     expect(noticePosts()).toEqual([{ text: "This call is transcribed by Acme's agent." }]);
+    // Let the send finish inside this test, or its log line lands in the next one's.
+    await until(() => lines.some((l) => l.msg === "join notice posted"));
   });
 
   it("posts nothing when QUORUM_JOIN_NOTICE is suppressed", async () => {
