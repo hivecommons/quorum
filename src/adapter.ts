@@ -49,7 +49,12 @@ export interface PlatformAdapter {
    * leaves this out.
    */
   cancelSpeech?(meeting: Meeting): Promise<number>;
-  /** Erases the transcript upstream (quorum clears its own buffer afterwards). */
+  /**
+   * Erases the transcript upstream (quorum clears its own buffer afterwards). Must leave a live
+   * meeting terminal (state `ended`): meeting.delete forgets the meeting right after this, so the
+   * terminal `state` event this raises is the only signal a consumer on the shared /events stream
+   * ever gets that the meeting is gone.
+   */
   erase(meeting: Meeting): Promise<void>;
 }
 

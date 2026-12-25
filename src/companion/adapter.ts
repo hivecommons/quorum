@@ -1081,12 +1081,21 @@ export class CompanionAdapter implements PlatformAdapter {
     });
   }
 
+  /**
+   * Unlike leave, the queued audio is not transcribed first: the caller is erasing, so nothing
+   * more is published. The meeting is still ended, because meeting.delete forgets it right after
+   * and relies on the adapter for the terminal `state` event a consumer on the shared /events
+   * stream needs in order to see the meeting go.
+   */
   async erase(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     if (live) {
       this.dropSpeech(live);
     }
     this.live.delete(meeting.id);
+    if (!meeting.terminal) {
+      meeting.setState("ended", "deleted");
+    }
   }
 
   async close(): Promise<void> {
