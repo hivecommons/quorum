@@ -9,8 +9,9 @@ has already been released.
 
 ## Who is affected
 
-Anyone running the downloaded `quorum.mjs`, including the `hive-oke`
-deployment. A bad release can drop live meeting participation (join, speak,
+Anyone running the downloaded `quorum.mjs`, and every hive with meetings on:
+the hive image carries its own pinned copy (the `hive-oke` deployment
+included). A bad release can drop live meeting participation (join, speak,
 transcript, `/events`), so treat it as user-impacting.
 
 ## Detect
@@ -39,6 +40,29 @@ transcript, `/events`), so treat it as user-impacting.
    ```
 4. **Do not delete the release or move its tag.** Consumers may have pinned the
    URL or checksum; deleting breaks them and a moved tag breaks reproducibility.
+
+## Contain on a hive
+
+A hive does not run a copy you installed. Its image carries the bundle at
+`/usr/local/lib/quorum/quorum.mjs`, pinned by `QUORUM_VERSION` and
+`QUORUM_SHA256` in hive's
+[`src/Dockerfile`](https://github.com/hivecommons/hive/blob/main/src/Dockerfile),
+so a file replaced inside a running pod is lost when the pod is recreated.
+
+- **One hive, now.** Put the verified last good `quorum.mjs` in a directory on
+  persistent storage (`/data` in the hive image), with `@snazzah/davey`
+  installed next to it as above. Set `meetings.quorum.binary` in `hive.yaml`
+  to that path and restart the hive. `HIVE_MEETINGS_QUORUM_BINARY` overrides
+  the same key, but an env var set by hand on a Deployment is lost when the
+  Deployment is regenerated. The hive logs
+  `[meetings] quorum supervisor started` with the `binary` it is running.
+- **Every hive.** Open a PR on hivecommons/hive that moves `QUORUM_VERSION`
+  and `QUORUM_SHA256` back to the last good release, and `QUORUM_DAVEY_VERSION`
+  to the version that release's `package-lock.json` pins. It takes effect once
+  each hive runs the rebuilt image.
+- **Remove the override** once a hive runs an image with a good pin. While
+  `meetings.quorum.binary` is set it wins over the image, so the hive would
+  stay on the old bundle through later upgrades.
 
 ## Fix forward
 
