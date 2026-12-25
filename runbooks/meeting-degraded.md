@@ -80,10 +80,11 @@ mode, the step in [Transcription](#transcription).
 
 These expressions are the user-impact alerts. Quorum evaluates the first group
 itself every `QUORUM_METRICS_WATCH_S` (30 s by default, `0` turns the watcher
-off): it renders the same text `/metrics` serves, keeps a five-minute window of snapshots (the window grows to the watch interval
-when that is longer), and logs a `metrics alert: …` warn line when one trips
-and a `metrics alert cleared: …` info line when it ends, each naming the
-section of this runbook to open.
+off): it renders the same text `/metrics` serves, keeps a five-minute window
+of snapshots (the window grows to the watch interval when that is longer), and
+logs a `metrics alert: …` warn line when one trips and a
+`metrics alert cleared: …` info line when it ends, each naming the section of
+this runbook to open.
 
 Quorum does **not** evaluate the second group, so no `metrics alert:` line is
 logged for failed meetings, Vexa socket events, VAD drops or a restart: watch

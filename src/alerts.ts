@@ -8,8 +8,8 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Every expression the runbook lists except the restart check, over a window fixed at five
- * minutes:
+ * Six of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
+ * quorum itself — over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
  *     sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
@@ -19,10 +19,13 @@ import type { Metrics } from "./metrics.js";
  *     sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
  *     increase(quorum_audio_packets_dropped_total[5m]) > 0
  *
- * The restart expression (time() - quorum_process_start_time_seconds < 120) is the one deliberate
- * exception, left to the external reader: a freshly started process is young by definition, so in
- * process it would warn on every deploy rather than report the exit that preceded it, and the
- * process supervisor already sees the restart.
+ * The runbook's remaining expressions are left to an external scraper (#361). The restart
+ * expression (time() - quorum_process_start_time_seconds < 120) is a deliberate exception: a
+ * freshly started process is young by definition, so in process it would warn on every deploy
+ * rather than report the exit that preceded it, and the process supervisor already sees the
+ * restart. The failed-meeting, Vexa socket event and VAD-drop expressions are not evaluated
+ * either: the companion adapter logs its own warn line for VAD drops, and the rest need an
+ * external scraper.
  *
  * A missing series is a configuration question, not an outage: an adapter that is not
  * configured exports no gauge at all (#313), so only a configured adapter can read 0.
