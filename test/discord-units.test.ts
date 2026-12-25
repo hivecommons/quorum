@@ -402,7 +402,7 @@ describe("Transcriber", () => {
     expect(form.get("language")).toBeNull();
   });
 
-  it("maps failures to upstream_error and tolerates odd bodies", async () => {
+  it("maps failures and answers without a transcript to upstream_error", async () => {
     const mk = (f: () => Promise<Response>) =>
       new Transcriber({
         url: "http://stt",
@@ -422,14 +422,27 @@ describe("Transcriber", () => {
         throw new TypeError("fetch failed");
       }).transcribe(Buffer.alloc(0)),
     ).rejects.toMatchObject({ code: "upstream_error" });
+    for (const body of ["not json", "null", "{}", JSON.stringify({ text: 5 })]) {
+      await expect(
+        mk(async () => new Response(body, { status: 200 })).transcribe(Buffer.alloc(0)),
+      ).rejects.toMatchObject({
+        code: "upstream_error",
+        message: "transcription service answered 200 without a transcript",
+      });
+    }
     expect(
-      await mk(async () => new Response("not json", { status: 200 })).transcribe(Buffer.alloc(0)),
+      await mk(async () => new Response(JSON.stringify({ text: "" }))).transcribe(Buffer.alloc(0)),
     ).toBe("");
-    expect(
-      await mk(async () => new Response(JSON.stringify({ text: 5 }), { status: 200 })).transcribe(
-        Buffer.alloc(0),
-      ),
-    ).toBe("");
+    const cutOff = new ReadableStream({
+      start(c) {
+        c.error(new DOMException("timed out", "TimeoutError"));
+      },
+    });
+    await expect(
+      mk(async () => new Response(cutOff)).transcribe(Buffer.alloc(0)),
+    ).rejects.toMatchObject({
+      message: "transcription service unreachable or timed out (gave up after 1 attempt)",
+    });
   });
 });
 

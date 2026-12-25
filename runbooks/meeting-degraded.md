@@ -261,7 +261,10 @@ Each segment is retried up to `QUORUM_TRANSCRIBE_MAX_ATTEMPTS` (4) on 429, 5xx
 or no answer before it is dropped and counted in
 `quorum_transcript_segments_dropped_total`, so a dropped segment means the
 service was unavailable for several seconds. Speech in that window is lost; it is not
-replayed later.
+replayed later. The exception is an error saying the service answered
+`without a transcript`: a 2xx answer with no `text` string is dropped at once,
+without a retry, so check that `QUORUM_TRANSCRIBE_URL` points at the
+transcription service and not at a proxy page or another API.
 
 1. On hive-oke the realtime tier is Service `vexa-transcription:8000`
    (Deployment `vexa-transcription-rt`, 2 replicas):

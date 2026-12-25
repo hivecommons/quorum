@@ -1,0 +1,1 @@
+- A transcription service that answers 200 without a transcript now counts as a failed request and a dropped segment, instead of the speech vanishing as silence.
