@@ -1,0 +1,1 @@
+Approving a pending Discord `/hive join` request no longer answers `rate_limited` because the request itself filled the last `QUORUM_MAX_MEETINGS` slot; with a cap of 1 such a request could never be approved. A pending request still counts against every other join.

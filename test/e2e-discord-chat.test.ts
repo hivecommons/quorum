@@ -235,6 +235,23 @@ describe("/hive slash commands", () => {
     all.close();
   });
 
+  it("does not count a pending request against its own approval at QUORUM_MAX_MEETINGS (#347)", async () => {
+    await boot({ QUORUM_MAX_MEETINGS: "1" });
+    rt.client.emit("interactionCreate", interaction({ sub: "join" }));
+    await until(() => H().q.quorum.registry.all().length === 1);
+    const pending = H().q.quorum.registry.all()[0];
+    expect(pending?.state).toBe("requested");
+
+    // The request still holds the only slot against any other meeting.
+    const other = { platform: "discord", guild_id: "999999", channel_id: "333333" };
+    expect(await H().call("meeting.join", other)).toMatchObject({
+      ok: false,
+      error: { code: "rate_limited" },
+    });
+
+    expect(await joinDiscord()).toBe(pending?.id);
+  });
+
   it("logs transcript buffer overflow on a meeting born from /hive join (#259)", async () => {
     const lines: { msg: string; fields?: Record<string, unknown> }[] = [];
     const log: Logger = {
