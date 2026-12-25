@@ -135,6 +135,39 @@ The VAD-drop threshold sits just above the warn quorum
 itself logs (10 utterances a minute on one channel; the alert needs an 11th):
 noise bursts stay under it, a gate tuned above the speaker's level does not.
 
+## Which cluster
+
+The host in `QUORUM_VEXA_URL` says which deployment to look at.
+`https://meetings-gw.hivecommons.dev` (with `stt-gw` and `tts-gw` for
+transcription and TTS) is the central service on LKE, kubectl context `hive-ci`
+([deploy/lke](../deploy/lke/README.md)). A quorum pointed at the in-cluster
+`meetings` Services of hive-oke uses context `hive-oke`
+([deploy/hive-oke](../deploy/hive-oke/README.md)). The `hive-ci` commands for the
+gateway become `hive-oke` ones there.
+
+## Rolling back the meetings service
+
+For a fault that started with a change under `deploy/`. `helm rollback` alone
+reverts only the Vexa chart: the transcription, TTS, search, ingress and
+retention manifests are applied by `install.sh` and stay as they are. Each GPU
+or CPU tier that changes restarts, so speech is lost while it loads.
+
+1. Branch from current `main` and `git revert` the bad commit, which keeps every
+   other fix in place.
+2. Check out hivecommons/vexa at the `quorum.vexaCommit` that
+   `deploy/base/values.yaml` now names.
+3. Reinstall and verify (for hive-oke use `deploy/hive-oke/install.sh` and
+   `KUBE_CONTEXT=hive-oke`):
+   ```sh
+   KUBE_CONTEXT=hive-ci VEXA_CHART=/path/to/vexa/deploy/helm/charts/vexa deploy/lke/install.sh
+   KUBE_CONTEXT=hive-ci bash deploy/base/smoke.sh
+   ```
+4. Merge the revert by PR, or the next `install.sh` applies the bad change again.
+
+Two things do not roll back. The database schema is migrated forward only (see
+the [hive-oke rollback notes](../deploy/hive-oke/README.md#rollback)), and
+`kubectl apply` does not delete an object the bad change added: delete it by hand.
+
 ## Meetings
 
 Logs: `meeting state changed` (one per transition, with `meeting_id`,
@@ -230,15 +263,15 @@ Vexa `native_id` they could be routed to.
 2. `vexa ws: no API key, retrying` means the file at `QUORUM_VEXA_API_KEY_FILE`
    is missing or empty. Hive writes it from its keystore; fix it there. Quorum
    reads the file on use, so no restart is needed.
-3. For the hive-oke deployment, check the shared service in namespace
-   `meetings`:
+3. Check the shared service in namespace `meetings`, on the cluster this
+   quorum points at ([Which cluster](#which-cluster)):
    ```sh
-   kubectl --context hive-oke -n meetings get pods
-   KUBE_CONTEXT=hive-oke bash deploy/base/smoke.sh
+   kubectl --context hive-ci -n meetings get pods
+   KUBE_CONTEXT=hive-ci bash deploy/base/smoke.sh
    ```
    `smoke.sh` checks the gateway, `/ws`, chat and speak routes with the tenant
-   key and cleans up after itself. Fix what it reports in the Vexa deployment
-   (see [deploy/hive-oke/README.md](../deploy/hive-oke/README.md)).
+   key and cleans up after itself. Fix what it reports in the Vexa deployment,
+   or [roll the meetings service back](#rolling-back-the-meetings-service).
 4. Running bots survive a quorum restart: a restarted quorum asked to join the
    same meeting adopts the bot. Restarting quorum is safe if the websocket will
    not come back, but it will not fix a gateway that is down.
@@ -266,14 +299,18 @@ replayed later. The exception is an error saying the service answered
 without a retry, so check that `QUORUM_TRANSCRIBE_URL` points at the
 transcription service and not at a proxy page or another API.
 
-1. On hive-oke the realtime tier is Service `vexa-transcription:8000`
-   (Deployment `vexa-transcription-rt`, 2 replicas):
+1. The realtime tier is Service `vexa-transcription:8000`. Which Deployment it
+   selects depends on [the cluster](#which-cluster): `vexa-transcription-rt-gpu`
+   on LKE, `vexa-transcription-rt` (2 CPU replicas) on hive-oke.
    ```sh
-   kubectl --context hive-oke -n meetings get deploy vexa-transcription-rt
+   # LKE
+   kubectl --context hive-ci -n meetings get pods -l app.kubernetes.io/name=vexa-transcription-rt-gpu
+   # hive-oke
    kubectl --context hive-oke -n meetings get pods -l app.kubernetes.io/name=vexa-transcription-rt
    ```
-   Restarts with probe failures point at CPU saturation: a busy worker answers
-   `/health` late (the deployment README explains the 5 s probe timeout).
+   On hive-oke, restarts with probe failures point at CPU saturation: a busy
+   worker answers `/health` late (the deployment README explains the 5 s probe
+   timeout).
 2. 401 or 403 answers mean the token in `QUORUM_TRANSCRIBE_TOKEN_FILE` no
    longer matches the service; quorum reads the file on use.
 3. Long `stt_ms` in the `companion: segment timing` lines with no errors is
@@ -336,8 +373,12 @@ transcription service and not at a proxy page or another API.
 Logs: `discord: a sentence could not be synthesized; skipped`,
 `discord: speech playback failed`.
 
-1. On hive-oke the service is `vexa-tts:8880`:
+1. The service is `vexa-tts:8880`. It selects `vexa-tts-gpu` on LKE and
+   `vexa-tts` on hive-oke ([Which cluster](#which-cluster)):
    ```sh
+   # LKE
+   kubectl --context hive-ci -n meetings get pods -l app.kubernetes.io/name=vexa-tts-gpu
+   # hive-oke
    kubectl --context hive-oke -n meetings get pods -l app.kubernetes.io/name=vexa-tts
    ```
    `smoke.sh` also makes a direct TTS call with the token and without it.

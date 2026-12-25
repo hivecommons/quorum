@@ -125,6 +125,13 @@ describe.skipIf(!canRender)("deploy/lke render", () => {
     expect(hasDoc(rendered, "Deployment", "vexa-tts")).toBe(false);
   });
 
+  it("claims the one GPU once, and replaces its holder instead of surging", () => {
+    expect(oneDoc(rendered, "Deployment", "vexa-tts-gpu")).not.toContain("nvidia.com/gpu:");
+    const rt = oneDoc(rendered, "Deployment", "vexa-transcription-rt-gpu");
+    expect(rt).toContain("nvidia.com/gpu: 1");
+    expect(rt).toMatch(/strategy:\n\s+type: Recreate/);
+  });
+
   it("raises the LimitRange ceiling, admits ingress-nginx, uses linode storage", () => {
     expect(oneDoc(rendered, "LimitRange", "meetings-defaults")).toContain("memory: 10Gi");
     expect(oneDoc(rendered, "NetworkPolicy", "vexa-gateway-ingress")).toContain(

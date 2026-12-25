@@ -1,0 +1,26 @@
+# The LKE node has one GPU and no time-slicing (../README.md, "The one GPU, two services"):
+# the transcription pod holds the only device claim, and TTS runs without one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-tts-gpu
+  namespace: meetings
+spec:
+  template:
+    spec:
+      containers:
+        - name: tts
+          resources:
+            limits:
+              nvidia.com/gpu: null
+---
+# Recreate, not RollingUpdate: a surge pod would wait for the GPU the old pod still holds, so
+# no image bump or rollback would ever finish.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vexa-transcription-rt-gpu
+  namespace: meetings
+spec:
+  strategy:
+    type: Recreate

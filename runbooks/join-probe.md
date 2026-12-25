@@ -50,7 +50,8 @@ change that broke it.
    Helm values in this repo (`deploy/`), which pin exact tags.
 2. Re-run the probe once by hand (`workflow_dispatch`) to rule out a transient.
 3. If it is still red, the deployment is running a bot that cannot join that
-   platform. Mitigation is a rollback of the pinned image tag by PR, and an
+   platform. Mitigation is [rolling the meetings service
+   back](meeting-degraded.md#rolling-back-the-meetings-service), and an
    issue on hivecommons/vexa naming the platform, the failure text and the
    upstream commits of that morning. Meetings on the other platforms are
    unaffected; meetings on the broken platform will fail the same way for

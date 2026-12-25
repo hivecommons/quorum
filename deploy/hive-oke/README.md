@@ -314,6 +314,9 @@ to the release tag.
 
 ## Rollback
 
+This reverts the Vexa chart only. To roll back a change to anything else under `deploy/`, follow
+[Rolling back the meetings service](../../runbooks/meeting-degraded.md#rolling-back-the-meetings-service).
+
 To the previous Helm revision (Secrets, PVCs and the tenant key are kept):
 
 ```bash
