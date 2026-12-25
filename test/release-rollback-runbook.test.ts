@@ -6,6 +6,11 @@ import { describe, expect, it } from "vitest";
  * reinstall steps do not roll it back. These checks keep the hive controls
  * the rollback runbook names: the image pin, the per-hive override (and its
  * env twin), the fleet-wide pin move, and the reminder to drop the override.
+ *
+ * #353 review: the hive process hands the quorum child its Discord and
+ * meeting service tokens and does not checksum an override binary, so the
+ * runbook must send the override below /data/.hive (owner-only, mode 0700),
+ * never to a general /data directory that the hive's agent UIDs can write.
  */
 
 const runbook = readFileSync(new URL("../runbooks/release-rollback.md", import.meta.url), "utf8");
@@ -25,6 +30,10 @@ describe("release rollback runbook on a hive", () => {
     "`QUORUM_SHA256`",
     "`QUORUM_DAVEY_VERSION`",
     "**Remove the override**",
+    // #353 review: the override's placement must stay agent-UID-proof.
+    "`/data/.hive/quorum/`",
+    "agent UIDs",
+    "`0700`",
   ])("names %s", (needle) => {
     expect(section).toContain(needle);
   });
