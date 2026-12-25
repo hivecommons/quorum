@@ -161,6 +161,27 @@ describe("companion adapter without the platform plumbing", () => {
     await expect(a.refresh()).resolves.toBeUndefined();
     await a.close();
   });
+
+  it("ends a live meeting it erases, so the shared stream sees a terminal state event", async () => {
+    const a = new CompanionAdapter({
+      config: loadConfig({}),
+      log: silentLogger,
+      transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
+    });
+    const m = new Meeting({ platform: "companion", bufferSize: 10 });
+    await a.join(m, { displayName: "Betty", voice: false });
+    const events: QuorumEvent[] = [];
+    m.onEvent((e) => events.push(e));
+    await a.erase(m);
+    expect(m.terminal).toBe(true);
+    expect(events).toEqual([
+      { type: "state", meeting_id: m.id, state: "ended", reason: "deleted" },
+    ]);
+    // Terminal states stick: erasing again re-raises nothing.
+    await a.erase(m);
+    expect(events).toHaveLength(1);
+    await a.close();
+  });
 });
 
 describe("companion VAD drops", () => {
