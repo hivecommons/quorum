@@ -1,0 +1,1 @@
+A shutdown (deploy, restart) that drops pending scheduled joins now logs one `scheduled joins dropped at shutdown` warn line with their count, `schedule_id`s and the earliest start time, so the caller knows what to re-arm. It was silent before. A process that is killed or crashes still logs nothing for them.
