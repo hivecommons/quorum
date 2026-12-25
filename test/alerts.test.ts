@@ -323,6 +323,15 @@ describe("UserImpactAlerts", () => {
     ).toBe(true);
   });
 
+  it("still evaluates when a tick lands later than a window as long as the interval", () => {
+    const m = new Metrics();
+    m.adapter("vexa", () => false);
+    const { alerts, lines, tick } = rig(m, ALERT_WINDOW_MS);
+    alerts.tick();
+    tick(ALERT_WINDOW_MS + 1);
+    expect(lines.map((l) => l.msg)).toEqual(["metrics alert: adapter disconnected"]);
+  });
+
   it("evaluates the upstream ratio and dropped counters from the rendered exposition", () => {
     const m = new Metrics();
     const { alerts, lines, tick } = rig(m);
