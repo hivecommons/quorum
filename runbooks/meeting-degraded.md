@@ -10,10 +10,10 @@ while every configured adapter reports connected, or
 `503 {"ready":false,"disconnected":["<adapter>",...]}` naming the ones that do
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
-Quorum watches for them itself: every `QUORUM_METRICS_WATCH_S` (30 s, `0` turns
-the watcher off) it evaluates the user-impact expressions below — all but the
-restart check — and logs a `metrics alert: …` warn line when one trips, so the
-incident is reported by the system and not only by the people in the meeting.
+Quorum watches for some of them itself: every `QUORUM_METRICS_WATCH_S` (30 s,
+`0` turns the watcher off) it evaluates six of the user-impact expressions below
+and logs a `metrics alert: …` warn line when one trips. The others need an
+external scraper or a manual read.
 
 ## Who is affected
 
@@ -78,13 +78,19 @@ all. The series never reflects the transcription service's health; for the
 companion use the `transcribe` and `tts` counters instead, or, in text-segment
 mode, the step in [Transcription](#transcription).
 
-These expressions are the user-impact alerts. Quorum evaluates them itself —
-all but the restart check — every `QUORUM_METRICS_WATCH_S` (30 s by default,
-`0` turns the watcher off): it renders the same text `/metrics` serves, keeps
-a five-minute window of snapshots (the window grows to the watch interval
-when that is longer), and logs a `metrics alert: …` warn line when one trips
-and a `metrics alert cleared: …` info line when it ends, each naming the
-section of this runbook to open. The restart expression is the exception on
+These expressions are the user-impact alerts. Quorum evaluates the first group
+itself every `QUORUM_METRICS_WATCH_S` (30 s by default, `0` turns the watcher
+off): it renders the same text `/metrics` serves, keeps a five-minute window
+of snapshots (the window grows to the watch interval when that is longer), and
+logs a `metrics alert: …` warn line when one trips and a
+`metrics alert cleared: …` info line when it ends, each naming the section of
+this runbook to open.
+
+Quorum does **not** evaluate the second group, so no `metrics alert:` line is
+logged for failed meetings, Vexa socket events, VAD drops or a restart: watch
+those from an external scraper or compare two reads of `/metrics`. (The
+companion adapter logs its own warn line for VAD drops, described under
+[Transcription](#transcription).) The restart expression is left out on
 purpose: a freshly started process is young by definition, so in process it
 would warn on every deploy instead of reporting the exit that preceded it,
 and the process supervisor already sees the restart — read
@@ -94,14 +100,17 @@ not flagged. An external scraper is still welcome to pull `/metrics`;
 nothing is pushed anywhere.
 
 ```promql
+# evaluated by quorum
 quorum_adapter_connected == 0
 sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
   / sum by (service) (rate(quorum_upstream_requests_total[5m])) > 0.2
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
-time() - quorum_process_start_time_seconds < 120
 increase(quorum_audio_packets_dropped_total[5m]) > 0
+
+# external scraper only
+time() - quorum_process_start_time_seconds < 120
 sum(quorum_meetings{state="failed"}) > 0
 sum by (event) (increase(quorum_vexa_ws_events_total[5m])) > 0
 sum by (channel) (increase(quorum_companion_vad_dropped_total[1m])) > 10
@@ -116,9 +125,8 @@ is intermittent deafness in Discord: each count is one voice connection that
 died silently and was recovered by the watchdog, so a meeting that looks live
 lost its audio for up to the watchdog window. When the rejoin cannot recover
 the connection the meeting ends `failed` with reason `audio_connection_lost`
-instead, counted in `quorum_discord_voice_failures_total`. The restart alert —
-the one expression above quorum does not evaluate itself — fires for any
-process that started within the last two minutes, so a fresh
+instead, counted in `quorum_discord_voice_failures_total`. The restart alert
+fires for any process that started within the last two minutes, so a fresh
 deploy trips it too; check stderr around the
 `quorum listening` line and whatever the host's process supervisor recorded
 for the exit that preceded it — the crash-restarting class in issue #145
