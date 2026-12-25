@@ -261,7 +261,9 @@ export class UserImpactAlerts {
     const t = (this.opts.now ?? Date.now)();
     this.history.push({ t, samples: parseExposition(this.opts.metrics.render()) });
     const cutoff = t - (this.opts.windowMs ?? ALERT_WINDOW_MS);
-    while (this.history.length > 1) {
+    // The previous snapshot always stays: a timer that fires late would otherwise prune it when
+    // the window equals the interval, and nothing would ever be evaluated.
+    while (this.history.length > 2) {
       const oldest = this.history[0];
       if (oldest === undefined || oldest.t >= cutoff) {
         break;
