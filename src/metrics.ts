@@ -178,7 +178,7 @@ export class Metrics {
   );
   private readonly upstreamRequests = new CounterFamily(
     "quorum_upstream_requests_total",
-    "Requests to upstream services by service and outcome (ok: a 2xx answer).",
+    "Requests to upstream services by service and outcome (ok: a usable 2xx answer).",
   );
   private readonly upstreamDuration = new HistogramFamily(
     "quorum_upstream_duration_seconds",

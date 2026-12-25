@@ -242,7 +242,22 @@ export class Transcriber {
       }
       throw new QuorumError("upstream_error", message);
     }
-    const body = (await res.json().catch(() => ({}))) as { text?: unknown };
-    return typeof body.text === "string" ? body.text.trim() : "";
+    let body: { text?: unknown } | null | undefined;
+    try {
+      body = (await res.json()) as typeof body;
+    } catch (err) {
+      // The request's timeout also covers the body: only a parse error is the service's answer.
+      if (!(err instanceof SyntaxError)) {
+        throw new Retryable("transcription service unreachable or timed out");
+      }
+    }
+    // Silence is `{"text": ""}`. Without the field the speech is lost, so it must not read as silence.
+    if (typeof body?.text !== "string") {
+      throw new QuorumError(
+        "upstream_error",
+        `transcription service answered ${res.status} without a transcript`,
+      );
+    }
+    return body.text.trim();
   }
 }

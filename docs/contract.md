@@ -154,7 +154,7 @@ Behaviour targets: act on final segments only; ask at pauses longer than `SPEK_M
 |---|---|---|
 | `quorum_tool_calls_total` | counter | `tool` (a tool in section 1; any other name is `unknown`), `outcome` (`ok`, `error`) |
 | `quorum_tool_call_duration_seconds` | histogram | `tool` |
-| `quorum_upstream_requests_total` | counter | `service` (`transcribe`, `tts`, `vexa`), `outcome` (`ok` for a 2xx answer, `error` otherwise, timeouts and unreachable included) |
+| `quorum_upstream_requests_total` | counter | `service` (`transcribe`, `tts`, `vexa`), `outcome` (`ok` for a 2xx answer, `error` otherwise, timeouts, unreachable and a `transcribe` answer without a `text` string included) |
 | `quorum_upstream_duration_seconds` | histogram | `service` |
 | `quorum_adapter_connected` | gauge | `adapter` (`discord`, `vexa`, `companion`): 1 when the adapter can serve meetings |
 | `quorum_transcript_segments_dropped_total` | counter | `adapter` (`discord`, `companion`): segments of speech lost from the transcript because every transcription try failed |
