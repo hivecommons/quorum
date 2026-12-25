@@ -1,0 +1,1 @@
+The degraded-meeting runbook and README no longer say quorum evaluates every user-impact alert (#361): the failed-meeting, Vexa socket event and VAD-drop expressions are not evaluated in process, so no `metrics alert:` line is logged for them and they need an external scraper.
