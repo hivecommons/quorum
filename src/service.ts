@@ -275,7 +275,10 @@ export class Quorum {
         }
         return { meeting_id: m.meeting.id, platform: m.meeting.platform, state: m.meeting.state };
       }
-      const active = this.opts.registry.all().filter((x) => !x.terminal).length;
+      // An approved /hive join request is already registered: it must not count against itself.
+      const active = this.opts.registry
+        .all()
+        .filter((x) => !x.terminal && x.id !== m.meeting.id).length;
       if (active >= this.opts.config.maxMeetings) {
         throw new QuorumError(
           "rate_limited",
