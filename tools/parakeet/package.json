@@ -15,6 +15,6 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "sherpa-onnx-node": "1.12.40"
+    "sherpa-onnx-node": "2.0.4"
   }
 }
