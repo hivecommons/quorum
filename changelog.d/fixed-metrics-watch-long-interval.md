@@ -1,0 +1,1 @@
+- Metrics alerts are no longer silently skipped when `QUORUM_METRICS_WATCH_S` is 300 or more.
