@@ -178,6 +178,39 @@ describe("Scheduler", () => {
     expect(fired).toEqual([late.schedule_id]);
   });
 
+  it("warns once at shutdown naming the dropped joins, never their arguments", () => {
+    const lines: { msg: string; fields?: unknown }[] = [];
+    const scheduler = new Scheduler({
+      registry: new Registry(60_000),
+      log: {
+        ...silentLogger,
+        warn: (msg, fields) => {
+          lines.push({ msg, fields });
+        },
+      },
+      maxPending: 10,
+      fire: async () => failure("upstream_error", "unreachable"),
+    });
+    scheduler.stop();
+    expect(lines).toEqual([]);
+
+    const now = Date.now();
+    const late = scheduler.add(now + 2000, { url: "https://meet.google.com/abc-defg-hij" });
+    const early = scheduler.add(now + 1000, {});
+    scheduler.stop();
+    expect(lines).toEqual([
+      {
+        msg: "scheduled joins dropped at shutdown",
+        fields: {
+          count: 2,
+          next_at: new Date(now + 1000).toISOString(),
+          schedules: [early.schedule_id, late.schedule_id],
+        },
+      },
+    ]);
+    expect(scheduler.list()).toEqual([]);
+  });
+
   it("refuses a schedule past the pending cap", () => {
     const { scheduler } = rig(async () => failure("upstream_error", "unreachable"), 2);
     scheduler.add(Date.now() + 1000, {});

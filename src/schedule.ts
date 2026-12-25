@@ -109,8 +109,21 @@ export class Scheduler {
     return true;
   }
 
-  /** Drops every pending join and disarms its timer (shutdown). */
+  /**
+   * Drops every pending join and disarms its timer (shutdown). Schedules live in memory only, so
+   * each one dropped is a meeting quorum will not attend unless the caller arms it again: one warn
+   * line names them. Ids and the start time only, never the stored join arguments.
+   */
   stop(): void {
+    const pending = this.list();
+    const [earliest] = pending;
+    if (earliest) {
+      this.opts.log.warn("scheduled joins dropped at shutdown", {
+        count: pending.length,
+        next_at: new Date(earliest.at_ms).toISOString(),
+        schedules: pending.map((s) => s.schedule_id),
+      });
+    }
     for (const entry of this.entries.values()) {
       if (entry.timer) {
         clearTimeout(entry.timer);
