@@ -98,6 +98,13 @@ A healthy run ends with `retention sweep: N deleted, M within 7 days` and the Jo
 `Complete`. A Job that ends `Failed` with reason `DeadlineExceeded` and no container logs
 is almost always an unpullable image: re-check the pin before increasing the deadline.
 
+## Rollback
+
+Follow
+[Rolling back the meetings service](../../runbooks/meeting-degraded.md#rolling-back-the-meetings-service).
+The transcription tier uses `Recreate` here, so an upgrade or rollback of it stops
+transcription until the new pod is ready.
+
 ## Install / upgrade
 
 ```bash

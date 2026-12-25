@@ -8,6 +8,7 @@ resources:
   - ingress.yaml
   - retention.yaml
 patches:
+  - path: patches/gpu-rollout.yaml
   - path: patches/limitrange-max.yaml
   - path: patches/gateway-ingress-nginx.yaml
   - path: patches/versitygw-storage.yaml
