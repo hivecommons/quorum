@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
       # On pull_request the run only proves this workflow still executes; vexa's own findings must
       # not block a quorum PR. Scheduled and manual runs stay strict and are the alert.
-      - uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+      - uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           scan-args: |-
