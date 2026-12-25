@@ -9,8 +9,9 @@ has already been released.
 
 ## Who is affected
 
-Anyone running the downloaded `quorum.mjs`, including the `hive-oke`
-deployment. A bad release can drop live meeting participation (join, speak,
+Anyone running the downloaded `quorum.mjs`, and every hive with meetings on:
+the hive image carries its own pinned copy (the `hive-oke` deployment
+included). A bad release can drop live meeting participation (join, speak,
 transcript, `/events`), so treat it as user-impacting.
 
 ## Detect
@@ -39,6 +40,49 @@ transcript, `/events`), so treat it as user-impacting.
    ```
 4. **Do not delete the release or move its tag.** Consumers may have pinned the
    URL or checksum; deleting breaks them and a moved tag breaks reproducibility.
+
+## Contain on a hive
+
+A hive does not run a copy you installed. Its image carries the bundle at
+`/usr/local/lib/quorum/quorum.mjs`, pinned by `QUORUM_VERSION` and
+`QUORUM_SHA256` in hive's
+[`src/Dockerfile`](https://github.com/hivecommons/hive/blob/main/src/Dockerfile),
+so a file replaced inside a running pod is lost when the pod is recreated.
+
+- **One hive, now.** Put the verified last good `quorum.mjs` under
+  `/data/.hive/quorum/` on the hive's persistent storage, with `@snazzah/davey`
+  installed next to it as above — never in a general `/data` directory.
+  `/data` is shared with the hive's agent UIDs and can be group-writable on a
+  PVC, and the hive process runs `meetings.quorum.binary` handing the child
+  the Discord bot token and the meeting service tokens, without checksumming
+  an override the way the image pin does — so any UID that can replace the
+  bundle can capture those tokens. `/data/.hive` is the image's owner-only
+  directory (the entrypoint recreates it as the hive user, uid 1001, mode
+  `0700`, on every boot — hive keeps its proxy CA key there for the same
+  reason), and agent UIDs cannot write below it. An exec into the pod lands
+  as root, so install there and then hand the directory to the hive user, or
+  the hive process cannot read it:
+  ```sh
+  mkdir -p /data/.hive/quorum
+  # copy the verified quorum.mjs in, and install @snazzah/davey next to it
+  # at the version the release's package-lock.json pins
+  chown -R 1001:node /data/.hive/quorum
+  chmod 700 /data/.hive/quorum
+  stat -c '%u %a' /data/.hive/quorum   # expect: 1001 700
+  ```
+  A directory that is group- or world-writable, or owned by any uid other
+  than 1001, is not a safe placement. Set `meetings.quorum.binary` in
+  `hive.yaml` to `/data/.hive/quorum/quorum.mjs` and restart the hive.
+  `HIVE_MEETINGS_QUORUM_BINARY` overrides the same key, but an env var set by
+  hand on a Deployment is lost when the Deployment is regenerated. The hive
+  logs `[meetings] quorum supervisor started` with the `binary` it is running.
+- **Every hive.** Open a PR on hivecommons/hive that moves `QUORUM_VERSION`
+  and `QUORUM_SHA256` back to the last good release, and `QUORUM_DAVEY_VERSION`
+  to the version that release's `package-lock.json` pins. It takes effect once
+  each hive runs the rebuilt image.
+- **Remove the override** once a hive runs an image with a good pin. While
+  `meetings.quorum.binary` is set it wins over the image, so the hive would
+  stay on the old bundle through later upgrades.
 
 ## Fix forward
 
