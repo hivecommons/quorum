@@ -136,7 +136,10 @@ export class FakeVexa {
     if (rec.headers["x-api-key"] !== this.apiKey) {
       return { status: 401, body: { detail: "Invalid API key" } };
     }
-    for (const o of this.overrides) {
+    // A snapshot: a test may register an override (on() unshifts) while a promise-returning
+    // handler holds this request in flight, and iterating the live array would revisit the
+    // shifted handler and invoke it a second time — a promise handler would then never answer.
+    for (const o of [...this.overrides]) {
       if (o.method === rec.method && o.path.test(rec.path)) {
         const r = await o.handler(rec);
         if (r) return r;
