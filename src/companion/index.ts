@@ -19,6 +19,7 @@ export function companionAdapter(config: Config, log: Logger, metrics?: Metrics)
             ? readSecretFile(config.transcribeTokenFile, "QUORUM_TRANSCRIBE_TOKEN_FILE")
             : undefined,
         ...(config.transcribeLanguage ? { language: config.transcribeLanguage } : {}),
+        model: config.transcribeModel,
         timeoutMs: config.transcribeTimeoutMs,
         ...(metrics ? { metrics } : {}),
         hotwords: config.transcribeHotwords,
@@ -36,6 +37,7 @@ export function companionAdapter(config: Config, log: Logger, metrics?: Metrics)
           config.ttsTokenFile
             ? readSecretFile(config.ttsTokenFile, "QUORUM_TTS_TOKEN_FILE")
             : undefined,
+        model: config.ttsModel,
         timeoutMs: config.ttsTimeoutMs,
         ...(metrics ? { metrics } : {}),
       })

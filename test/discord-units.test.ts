@@ -154,6 +154,17 @@ describe("TtsClient", () => {
     expect(tts.requests[1]?.headers["x-api-key"]).toBeUndefined();
   });
 
+  it("sends the configured model in place of tts-1", async () => {
+    tts.replies.push({ status: 200, body: pcm24([1]) });
+    await new TtsClient({
+      url: tts.url,
+      token: () => undefined,
+      model: "vllm/kokoro",
+      timeoutMs: 1000,
+    }).synthesize("hello", "af_heart");
+    expect(tts.requests[0]?.body).toMatchObject({ model: "vllm/kokoro", input: "hello" });
+  });
+
   it("maps errors, empty audio, timeouts and unreachable services to upstream_error", async () => {
     const c = new TtsClient({ url: tts.url, token: () => "k", timeoutMs: 200 });
     tts.replies.push({ status: 401, body: '{"detail":"bad key"}' });
@@ -400,6 +411,22 @@ describe("Transcriber", () => {
     const form = init?.body as FormData;
     expect(form.get("model")).toBe("whisper-1");
     expect(form.get("language")).toBeNull();
+  });
+
+  it("sends the configured model in place of whisper-1", async () => {
+    let init: RequestInit | undefined;
+    const t = new Transcriber({
+      url: "http://stt",
+      token: () => undefined,
+      model: "vllm/Qwen3-ASR-1.7B",
+      timeoutMs: 1000,
+      fetchImpl: (async (_u: string, i: RequestInit) => {
+        init = i;
+        return new Response(JSON.stringify({ text: "hi" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await t.transcribe(encodeWav(new Int16Array(10)));
+    expect((init?.body as FormData).get("model")).toBe("vllm/Qwen3-ASR-1.7B");
   });
 
   it("maps failures and answers without a transcript to upstream_error", async () => {

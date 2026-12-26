@@ -63,11 +63,13 @@ export const DEFAULTS = {
   discordRequestTtlS: 300,
   discordAudioWatchdogS: 90,
   discordGatewayGraceS: 30,
+  transcribeModel: "whisper-1",
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
   transcribeBackoffBaseMs: 250,
   transcribeBackoffMaxMs: 4000,
   ttsVoice: "af_heart",
+  ttsModel: "tts-1",
   ttsTimeoutMs: 30_000,
   ttsCacheMaxBytes: 33_554_432,
   leaveDrainTimeoutMs: 8000,
@@ -108,6 +110,8 @@ export interface Config {
   transcribeUrl: string | undefined;
   transcribeTokenFile: string | undefined;
   transcribeLanguage: string | undefined;
+  /** The `model` sent to the transcription service (QUORUM_TRANSCRIBE_MODEL, default `whisper-1`). */
+  transcribeModel: string;
   /** Vocabulary for the transcription prompt and hotwords (QUORUM_TRANSCRIBE_HOTWORDS, comma-separated). */
   transcribeHotwords: string[];
   /**
@@ -118,6 +122,8 @@ export interface Config {
   ttsUrl: string | undefined;
   ttsTokenFile: string | undefined;
   ttsVoice: string;
+  /** The `model` sent to the TTS service (QUORUM_TTS_MODEL, default `tts-1`). */
+  ttsModel: string;
   ttsTimeoutMs: number;
   /** Most synthesized speech kept for reuse (QUORUM_TTS_CACHE_MAX_BYTES; 24 kHz mono PCM). */
   ttsCacheMaxBytes: number;
@@ -380,6 +386,7 @@ export function loadConfig(env: Env = process.env): Config {
     transcribeUrl: optional(env, "QUORUM_TRANSCRIBE_URL")?.replace(/\/+$/, ""),
     transcribeTokenFile: optional(env, "QUORUM_TRANSCRIBE_TOKEN_FILE"),
     transcribeLanguage: optional(env, "QUORUM_TRANSCRIBE_LANGUAGE"),
+    transcribeModel: optional(env, "QUORUM_TRANSCRIBE_MODEL") ?? DEFAULTS.transcribeModel,
     transcribeHotwords: (optional(env, "QUORUM_TRANSCRIBE_HOTWORDS") ?? DEFAULT_TRANSCRIBE_HOTWORDS)
       .split(",")
       .map((w) => w.trim())
@@ -388,6 +395,7 @@ export function loadConfig(env: Env = process.env): Config {
     ttsUrl: optional(env, "QUORUM_TTS_URL")?.replace(/\/+$/, ""),
     ttsTokenFile: optional(env, "QUORUM_TTS_TOKEN_FILE"),
     ttsVoice: optional(env, "QUORUM_TTS_VOICE") ?? DEFAULTS.ttsVoice,
+    ttsModel: optional(env, "QUORUM_TTS_MODEL") ?? DEFAULTS.ttsModel,
     ttsTimeoutMs: positiveInt(env, "QUORUM_TTS_TIMEOUT_MS", DEFAULTS.ttsTimeoutMs),
     ttsCacheMaxBytes: positiveInt(env, "QUORUM_TTS_CACHE_MAX_BYTES", DEFAULTS.ttsCacheMaxBytes),
     leaveDrainTimeoutMs: nonNegativeInt(
