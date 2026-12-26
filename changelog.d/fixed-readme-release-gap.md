@@ -1,0 +1,1 @@
+- The README says which documented standalone features release v0.7.5 does not have, including the participant join notice.
