@@ -18,8 +18,12 @@ import { sleep } from "./sleep.js";
  */
 
 const TRANSCRIPTIONS_PATH = "/v1/audio/transcriptions";
-/** The service ignores `model` (it runs its own MODEL_SIZE) but the OpenAI form requires one. */
-const MODEL = "whisper-1";
+/**
+ * The `model` form field when QUORUM_TRANSCRIBE_MODEL is unset. The bundled service ignores it (it
+ * runs its own MODEL_SIZE) but the OpenAI form requires one; a gateway that routes on `model`
+ * needs its own id instead.
+ */
+export const DEFAULT_TRANSCRIBE_MODEL = "whisper-1";
 const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_SERVER_ERROR_MIN = 500;
 const HTTP_SERVER_ERROR_MAX = 599;
@@ -46,6 +50,8 @@ export interface TranscriberOptions {
   url: string;
   token: () => string | undefined;
   language?: string;
+  /** The `model` form field (QUORUM_TRANSCRIBE_MODEL); default DEFAULT_TRANSCRIBE_MODEL. */
+  model?: string;
   timeoutMs: number;
   /** Vocabulary for every request (QUORUM_TRANSCRIBE_HOTWORDS), after the per-call hints. */
   hotwords?: string[];
@@ -207,7 +213,7 @@ export class Transcriber {
   ): Promise<string> {
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "audio.wav");
-    form.append("model", MODEL);
+    form.append("model", this.opts.model ?? DEFAULT_TRANSCRIBE_MODEL);
     form.append("temperature", "0");
     form.append("response_format", "json");
     if (this.opts.language) {

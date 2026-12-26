@@ -9,13 +9,18 @@ import { timedUpstream, type Metrics } from "./metrics.js";
  */
 
 const SPEECH_PATH = "/v1/audio/speech";
-/** Kokoro ignores `model` beyond accepting the OpenAI names; Vexa's bot sends this one too. */
-const MODEL = "tts-1";
+/**
+ * The `model` field when QUORUM_TTS_MODEL is unset. Kokoro ignores `model` beyond accepting the
+ * OpenAI names; Vexa's bot sends this one too. A gateway that routes on `model` needs its own id.
+ */
+export const DEFAULT_TTS_MODEL = "tts-1";
 const MAX_DETAIL_CHARS = 200;
 
 export interface TtsClientOptions {
   url: string;
   token: () => string | undefined;
+  /** The `model` field (QUORUM_TTS_MODEL); default DEFAULT_TTS_MODEL. */
+  model?: string;
   timeoutMs: number;
   /** Records each request to the service in quorum_upstream_* (service="tts"). */
   metrics?: Metrics;
@@ -51,7 +56,12 @@ export class TtsClient {
       res = await this.fetchImpl(speechUrl(this.opts.url), {
         method: "POST",
         headers,
-        body: JSON.stringify({ model: MODEL, input: text, voice, response_format: "pcm" }),
+        body: JSON.stringify({
+          model: this.opts.model ?? DEFAULT_TTS_MODEL,
+          input: text,
+          voice,
+          response_format: "pcm",
+        }),
         signal: AbortSignal.timeout(this.opts.timeoutMs),
       });
       body = Buffer.from(await res.arrayBuffer());

@@ -102,6 +102,21 @@ describe("loadConfig", () => {
       companionToneTtlMs: 4000,
       discordAudioWatchdogS: 90,
       discordGatewayGraceS: 30,
+      transcribeModel: "whisper-1",
+      ttsModel: "tts-1",
+    });
+  });
+
+  it("reads the transcription and speech model names, trimmed, and a blank keeps the default", () => {
+    expect(
+      loadConfig({
+        QUORUM_TRANSCRIBE_MODEL: " vllm/Qwen3-ASR-1.7B ",
+        QUORUM_TTS_MODEL: "vllm/kokoro",
+      }),
+    ).toMatchObject({ transcribeModel: "vllm/Qwen3-ASR-1.7B", ttsModel: "vllm/kokoro" });
+    expect(loadConfig({ QUORUM_TRANSCRIBE_MODEL: " ", QUORUM_TTS_MODEL: "" })).toMatchObject({
+      transcribeModel: "whisper-1",
+      ttsModel: "tts-1",
     });
   });
 
