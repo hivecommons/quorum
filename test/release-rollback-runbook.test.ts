@@ -37,4 +37,8 @@ describe("release rollback runbook on a hive", () => {
   ])("names %s", (needle) => {
     expect(section).toContain(needle);
   });
+
+  it("links hive's Dockerfile on its default branch, which is not main", () => {
+    expect(section).toContain("https://github.com/hivecommons/hive/blob/HEAD/src/Dockerfile");
+  });
 });
