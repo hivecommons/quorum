@@ -17,7 +17,12 @@ export interface FakeReply {
   headers?: Record<string, string>;
 }
 
-type Handler = (req: RecordedRequest) => FakeReply | undefined;
+/**
+ * An override's answer: a reply, or a promise of one (so a test can hold a route in flight,
+ * the way a real Vexa holds `POST /bots` while it spawns the bot). Resolving `undefined`
+ * falls through to the default handler for that route.
+ */
+type Handler = (req: RecordedRequest) => FakeReply | undefined | Promise<FakeReply | undefined>;
 
 export interface FakeRow {
   id: number;
@@ -116,7 +121,7 @@ export class FakeVexa {
       body: text ? JSON.parse(text) : undefined,
     };
     this.requests.push(rec);
-    const reply = this.reply(rec);
+    const reply = await this.reply(rec);
     res.writeHead(reply.status, { "Content-Type": "application/json", ...reply.headers });
     res.end(
       reply.body === undefined
@@ -127,13 +132,13 @@ export class FakeVexa {
     );
   }
 
-  private reply(rec: RecordedRequest): FakeReply {
+  private async reply(rec: RecordedRequest): Promise<FakeReply> {
     if (rec.headers["x-api-key"] !== this.apiKey) {
       return { status: 401, body: { detail: "Invalid API key" } };
     }
     for (const o of this.overrides) {
       if (o.method === rec.method && o.path.test(rec.path)) {
-        const r = o.handler(rec);
+        const r = await o.handler(rec);
         if (r) return r;
       }
     }

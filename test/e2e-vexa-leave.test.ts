@@ -124,6 +124,60 @@ describe("meeting.leave, meeting.delete and status", () => {
     });
   });
 
+  it("stops the bot of a meeting left while its join was in flight", async () => {
+    // Hold POST /bots until the leave has answered: the meeting is registered before the
+    // adapter joins, so the leave finds it, but its stop answers 404 — the bot does not exist
+    // yet. The join then resumes with the bot created (#367).
+    let answerJoin: ((reply: undefined) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () => new Promise<undefined>((resolve) => (answerJoin = resolve)));
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => fake.requests.some((r) => r.method === "POST" && r.path === "/bots"));
+    const id = h.q.quorum.registry.all()[0]?.id as string;
+    expect(await h.call("meeting.leave", { meeting_id: id })).toEqual({ ok: true, state: "ended" });
+    answerJoin?.(undefined);
+    expect(await joining).toMatchObject({
+      ok: true,
+      meeting_id: id,
+      platform: "google_meet",
+      state: "ended",
+    });
+    expect(h.q.quorum.registry.get(id)).toMatchObject({ state: "ended", reason: "left" });
+    // The leave's 404 stop, then the join stopping the bot it created: the bot is gone, and
+    // the row Vexa holds shows the stop reached it.
+    const stops = () =>
+      fake.requests.filter(
+        (r) => r.method === "DELETE" && r.path === "/bots/google_meet/abc-defg-hij",
+      );
+    expect(stops()).toHaveLength(2);
+    expect(fake.rows[0]).toMatchObject({ status: "stopping" });
+    // The join subscribed the ended meeting to nothing, and a further leave is a no-op.
+    expect(fake.subscribeFrames).toHaveLength(0);
+    expect(fake.sockets.size).toBe(0);
+    expect(await h.call("meeting.leave", { meeting_id: id })).toEqual({ ok: true, state: "ended" });
+    expect(stops()).toHaveLength(2);
+  });
+
+  it("warns and keeps the ended meeting when a join cannot stop a left meeting's bot", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    await restart({}, { ...silentLogger, warn: (msg, fields) => warns.push({ msg, fields }) });
+    let answerJoin: ((reply: undefined) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () => new Promise<undefined>((resolve) => (answerJoin = resolve)));
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => fake.requests.some((r) => r.method === "POST" && r.path === "/bots"));
+    const id = h.q.quorum.registry.all()[0]?.id as string;
+    expect(await h.call("meeting.leave", { meeting_id: id })).toEqual({ ok: true, state: "ended" });
+    fake.on("DELETE", /^\/bots\//, { status: 500, body: { detail: "boom" } });
+    answerJoin?.(undefined);
+    expect(await joining).toMatchObject({ ok: true, meeting_id: id, state: "ended" });
+    expect(h.q.quorum.registry.get(id)).toMatchObject({ state: "ended", reason: "left" });
+    expect(warns).toContainEqual(
+      expect.objectContaining({
+        msg: "vexa: could not stop the bot of a meeting that ended while joining",
+        fields: expect.objectContaining({ meeting_id: id }),
+      }),
+    );
+  });
+
   it("waits on leave for a line still being spoken, then stops the bot", async () => {
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);

@@ -322,6 +322,25 @@ export class VexaAdapter implements PlatformAdapter {
         throw err;
       }
     }
+    // The meeting was left (or deleted) while the join was in flight: leave already answered
+    // 404 for its stop because the bot did not exist yet, and the meeting's state and reason
+    // stand. The bot exists now — stop it, or it stays in the call with no tool able to end
+    // it, since leave on a terminal meeting is a no-op (#367). Like the Discord adapter's
+    // "left while the channel was being looked up", such a join connects nothing.
+    if (meeting.terminal) {
+      meeting.vexaId = row.id;
+      try {
+        await this.stopBot(meeting);
+      } catch (err) {
+        this.opts.log.warn("vexa: could not stop the bot of a meeting that ended while joining", {
+          platform: meeting.platform,
+          native_meeting_id: meeting.nativeId,
+          meeting_id: meeting.id,
+          error: String(err),
+        });
+      }
+      return;
+    }
     meeting.vexaId = row.id;
     this.opts.stream.subscribe(meeting.platform, nativeId);
     await this.applyStatus(meeting, row.status, row);
@@ -369,6 +388,16 @@ export class VexaAdapter implements PlatformAdapter {
     if (meeting.terminal) {
       return;
     }
+    await this.stopBot(meeting);
+    meeting.setState("ended", "left");
+    this.release(meeting);
+  }
+
+  /**
+   * Stops the meeting's bot (`DELETE /bots/...`); a 404 means it was already gone and is not
+   * an error. Leave and a join whose meeting ended while it was in flight share this stop.
+   */
+  private async stopBot(meeting: Meeting): Promise<void> {
     try {
       await this.opts.client.stopBot(meeting.platform, meeting.nativeId as string);
     } catch (err) {
@@ -376,8 +405,6 @@ export class VexaAdapter implements PlatformAdapter {
         throw err;
       }
     }
-    meeting.setState("ended", "left");
-    this.release(meeting);
   }
 
   /** The live feed is authoritative while connected; only a disconnected feed needs a REST read. */
