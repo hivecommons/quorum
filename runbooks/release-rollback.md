@@ -46,7 +46,7 @@ transcript, `/events`), so treat it as user-impacting.
 A hive does not run a copy you installed. Its image carries the bundle at
 `/usr/local/lib/quorum/quorum.mjs`, pinned by `QUORUM_VERSION` and
 `QUORUM_SHA256` in hive's
-[`src/Dockerfile`](https://github.com/hivecommons/hive/blob/main/src/Dockerfile),
+[`src/Dockerfile`](https://github.com/hivecommons/hive/blob/HEAD/src/Dockerfile),
 so a file replaced inside a running pod is lost when the pod is recreated.
 
 - **One hive, now.** Put the verified last good `quorum.mjs` under
