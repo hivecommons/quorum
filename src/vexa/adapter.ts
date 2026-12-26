@@ -413,14 +413,26 @@ export class VexaAdapter implements PlatformAdapter {
     const chat = this.lastChat.get(meeting);
     if (chat) {
       this.lastChat.delete(meeting);
+      // chat.post already answered `unconfirmed`, so this is the only place a failure shows.
       pending.push(
-        this.awaitChatDelivery(meeting, chat.requestId, chat.text).catch(() => undefined),
+        this.awaitChatDelivery(meeting, chat.requestId, chat.text).catch((err: unknown) => {
+          this.opts.log.warn("vexa: the last chat line was not posted before leaving", {
+            meeting_id: meeting.id,
+            error: String(err),
+          });
+        }),
       );
     }
     if (pending.length === 0) {
       return;
     }
-    await waitUpTo(Promise.all(pending), waitMs);
+    if (!(await waitUpTo(Promise.all(pending), waitMs))) {
+      this.opts.log.warn("leave did not wait for pending speech or chat to finish", {
+        meeting_id: meeting.id,
+        platform: meeting.platform,
+        waited_ms: waitMs,
+      });
+    }
   }
 
   async leave(meeting: Meeting): Promise<void> {

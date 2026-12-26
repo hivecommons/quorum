@@ -696,7 +696,13 @@ export class DiscordAdapter implements PlatformAdapter {
     const live = this.live.get(meeting.id);
     const waitMs = this.opts.config.leaveDrainTimeoutMs;
     if (live?.drained && waitMs > 0) {
-      await waitUpTo(live.drained, waitMs);
+      if (!(await waitUpTo(live.drained, waitMs))) {
+        this.opts.log.warn("leave did not wait for pending speech or chat to finish", {
+          meeting_id: meeting.id,
+          platform: meeting.platform,
+          waited_ms: waitMs,
+        });
+      }
       // The meeting may have ended while this waited (leave command, a delete, a lost connection):
       // its state and reason stand.
       if (meeting.terminal) {

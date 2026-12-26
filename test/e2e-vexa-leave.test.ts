@@ -263,12 +263,18 @@ describe("meeting.leave, meeting.delete and status", () => {
     expect(order).toEqual([...Array.from({ length: postedAtRead }, () => "GET"), "DELETE"]);
   });
 
-  it("leaves all the same when the last chat line failed", async () => {
+  it("leaves all the same when the last chat line failed, and logs it", async () => {
+    const warns: [string, unknown][] = [];
+    await restart({}, { ...silentLogger, warn: (msg, fields) => void warns.push([msg, fields]) });
     const id = await goLive();
     fake.on("GET", /\/chat\/req1$/, { status: 200, body: { status: "failed", reason: "gone" } });
     await h.call("chat.post", { meeting_id: id, text: "Leaving now." });
     expect(await h.call("meeting.leave", { meeting_id: id })).toEqual({ ok: true, state: "ended" });
     expect(fake.requests.filter((r) => /\/chat\//.test(r.path))).toHaveLength(1);
+    expect(warns).toContainEqual([
+      "vexa: the last chat line was not posted before leaving",
+      { meeting_id: id, error: expect.stringContaining("gone") as string },
+    ]);
   });
 
   it("does not wait on leave for a chat line that chat.post already confirmed", async () => {
@@ -288,11 +294,15 @@ describe("meeting.leave, meeting.delete and status", () => {
 
   it("bounds the wait on leave by QUORUM_LEAVE_DRAIN_TIMEOUT_MS", async () => {
     const drainMs = 100;
-    await restart({
-      QUORUM_LEAVE_DRAIN_TIMEOUT_MS: String(drainMs),
-      QUORUM_SAY_CONFIRM_TIMEOUT_MS: "3000",
-      QUORUM_CHAT_CONFIRM_TIMEOUT_MS: "3000",
-    });
+    const warns: [string, unknown][] = [];
+    await restart(
+      {
+        QUORUM_LEAVE_DRAIN_TIMEOUT_MS: String(drainMs),
+        QUORUM_SAY_CONFIRM_TIMEOUT_MS: "3000",
+        QUORUM_CHAT_CONFIRM_TIMEOUT_MS: "3000",
+      },
+      { ...silentLogger, warn: (msg, fields) => void warns.push([msg, fields]) },
+    );
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);
     if (live) live.voice = true;
@@ -320,6 +330,10 @@ describe("meeting.leave, meeting.delete and status", () => {
     // Neither the line nor the chat delivery had settled: the leave did not wait for them.
     expect(said).toBe(false);
     expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+    expect(warns).toContainEqual([
+      "leave did not wait for pending speech or chat to finish",
+      { meeting_id: id, platform: "google_meet", waited_ms: drainMs },
+    ]);
     // Let the abandoned reads settle before the next test.
     spoken = true;
     expect(await saying).toMatchObject({ ok: true });

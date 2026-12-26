@@ -1,0 +1,1 @@
+`meeting.leave` now logs a warn line when the last unconfirmed chat line turns out not to have been posted, or when `QUORUM_LEAVE_DRAIN_TIMEOUT_MS` runs out with speech or chat still pending. Both were silent, so a lost closing line left no trace.

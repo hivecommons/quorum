@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { discordAdapters } from "../src/discord/index.js";
 import type { DenoiseFactory } from "../src/discord/noise.js";
-import type { Logger } from "../src/log.js";
+import { silentLogger, type Logger } from "../src/log.js";
 import {
   FakeChannel,
   FakeGuild,
@@ -521,7 +521,11 @@ describe("Discord speech", () => {
 
   it("bounds that wait by QUORUM_LEAVE_DRAIN_TIMEOUT_MS, and does not wait at all with 0", async () => {
     const drainMs = 120;
-    await boot({ ...ttsEnv(), QUORUM_LEAVE_DRAIN_TIMEOUT_MS: String(drainMs) });
+    const warns: string[] = [];
+    await boot(
+      { ...ttsEnv(), QUORUM_LEAVE_DRAIN_TIMEOUT_MS: String(drainMs) },
+      { ...silentLogger, warn: (msg) => void warns.push(msg) },
+    );
     const id = await joinDiscord();
     await H().call("say", { meeting_id: id, text: "This clip never finishes." });
     await until(() => player().played.length === 1);
@@ -534,6 +538,7 @@ describe("Discord speech", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(drainMs - 5);
     expect(player().stops).toBe(1);
     expect(rt.connections[0]?.destroyed).toBe(true);
+    expect(warns).toContain("leave did not wait for pending speech or chat to finish");
     await H().close();
 
     await boot({ ...ttsEnv(), QUORUM_LEAVE_DRAIN_TIMEOUT_MS: "0" });

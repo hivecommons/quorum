@@ -8,14 +8,15 @@ describe("waitUpTo", () => {
 
   it("returns as soon as the work settles and leaves no timer behind", async () => {
     vi.useFakeTimers();
-    await waitUpTo(Promise.resolve(), 60_000);
+    expect(await waitUpTo(Promise.resolve(), 60_000)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("gives up after the limit when the work never settles", async () => {
     vi.useFakeTimers();
     let done = false;
-    const wait = waitUpTo(new Promise(() => undefined), 5_000).then(() => {
+    const wait = waitUpTo(new Promise(() => undefined), 5_000).then((settled) => {
+      expect(settled).toBe(false);
       done = true;
     });
     await vi.advanceTimersByTimeAsync(4_999);
