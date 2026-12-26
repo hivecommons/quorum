@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALL_SPEAKER,
   CompanionAdapter,
@@ -1303,6 +1303,33 @@ describe("companion platform end to end", () => {
     const tail = form.subarray(riff + wavHeaderBytes + dataBytes - samplesFor(300) * 2);
     expect(tail.subarray(0, samplesFor(300) * 2).every((b) => b === 0)).toBe(true);
     sse.close();
+  });
+
+  it("sends the configured model names to the transcription and speech services", async () => {
+    await harness().close();
+    const tts = new FakeTts();
+    await tts.start();
+    try {
+      h = await startHarness({
+        QUORUM_TRANSCRIBE_URL: stt.url,
+        QUORUM_TRANSCRIBE_MODEL: "gateway/stt",
+        QUORUM_TTS_URL: tts.url,
+        QUORUM_TTS_MODEL: "gateway/tts",
+        QUORUM_COMPANION_SILENCE_MS: "100",
+      });
+      const id = await join({ speech_allowed: true });
+      await audio(id, "mic", 0, bytes(concat(tone(400), silence(200))));
+      await vi.waitFor(() => expect(stt.bodies).not.toHaveLength(0));
+      expect(stt.bodies[0]?.body.toString("latin1")).toContain(
+        'name="model"\r\n\r\ngateway/stt\r\n',
+      );
+      await outbox(id);
+      await harness().call("say", { meeting_id: id, text: "Hello.", confirm: false });
+      expect(tts.requests[0]?.body).toMatchObject({ model: "gateway/tts" });
+      await harness().call("meeting.leave", { meeting_id: id });
+    } finally {
+      await tts.stop();
+    }
   });
 
   it("speaks through the companion when joined with speech_allowed and settles on its report", async () => {
