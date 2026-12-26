@@ -145,6 +145,25 @@ describe("Discord voice", () => {
     sse.close();
   });
 
+  it("sends the configured model names to the transcription and speech services", async () => {
+    await boot({
+      ...ttsEnv(),
+      QUORUM_TRANSCRIBE_MODEL: "gateway/stt",
+      QUORUM_TTS_MODEL: "gateway/tts",
+    });
+    const id = await joinDiscord();
+    const conn = rt.connections[0];
+    if (!conn) throw new Error("no connection");
+    conn.speaking.emit("start", "500001");
+    const stream = conn.streams.get("500001");
+    for (let i = 0; i < 25; i++) stream?.emit("data", pcm48(20));
+    stream?.emit("end");
+    await until(() => stt.bodies.length === 1);
+    expect(stt.bodies[0]?.body.toString("latin1")).toContain('name="model"\r\n\r\ngateway/stt\r\n');
+    expect(await H().call("say", { meeting_id: id, text: "Hello." })).toMatchObject({ ok: true });
+    expect(tts.requests[0]?.body).toMatchObject({ model: "gateway/tts" });
+  });
+
   it("attributes three speakers on one connection to their own ids and drops none", async () => {
     await boot();
     const id = await joinDiscord();
