@@ -2,7 +2,9 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "coverage/**", "node_modules/**"] },
+  // .stryker-tmp holds Stryker's sandbox copies; a crashed or interrupted mutation run
+  // leaves them behind, and eslint does not read .gitignore (#374).
+  { ignores: ["dist/**", "coverage/**", "node_modules/**", ".stryker-tmp/**"] },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
