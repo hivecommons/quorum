@@ -1,0 +1,1 @@
+- The workflow applier now accepts a `/hive approve` from a person with the maintain role (hivecommons/hive#27129). It read the legacy `permission` field, which reports maintain as `write`, so those approvals were refused.
