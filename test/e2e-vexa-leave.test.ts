@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { silentLogger, type Logger } from "../src/log.js";
-import { FakeVexa } from "./helpers/fakeVexa.js";
+import { FakeVexa, type FakeReply } from "./helpers/fakeVexa.js";
 import {
   openSse,
   startHarness,
@@ -176,6 +176,41 @@ describe("meeting.leave, meeting.delete and status", () => {
         fields: expect.objectContaining({ meeting_id: id }),
       }),
     );
+  });
+
+  it("leaves the bot to a rejoined meeting when the left join then gets 409", async () => {
+    // Only the first POST /bots is held; the rejoin's falls through and creates the bot.
+    let answerJoin: ((reply: FakeReply) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () =>
+      answerJoin ? undefined : new Promise<FakeReply>((resolve) => (answerJoin = resolve)),
+    );
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => answerJoin !== undefined);
+    const first = h.q.quorum.registry.all()[0]?.id as string;
+    await h.call("meeting.leave", { meeting_id: first });
+    const second = await h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    expect(second.meeting_id).not.toBe(first);
+    answerJoin?.({ status: 409, body: { detail: "A bot is already running" } });
+    expect(await joining).toMatchObject({ ok: true, meeting_id: first, state: "ended" });
+    // Only the leave's stop: the bot is the rejoined meeting's now.
+    expect(fake.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+    expect(fake.rows[0]).toMatchObject({ status: "requested" });
+  });
+
+  it("erases the row a join creates after its meeting was deleted", async () => {
+    let answerJoin: ((reply: undefined) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () => new Promise<undefined>((resolve) => (answerJoin = resolve)));
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => answerJoin !== undefined);
+    const id = h.q.quorum.registry.all()[0]?.id as string;
+    expect(await h.call("meeting.delete", { meeting_id: id })).toEqual({ ok: true, deleted: true });
+    const before = fake.requests.length;
+    answerJoin?.(undefined);
+    await joining;
+    expect(fake.requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "DELETE /bots/google_meet/abc-defg-hij",
+      "DELETE /meetings/google_meet/abc-defg-hij",
+    ]);
   });
 
   it("waits on leave for a line still being spoken, then stops the bot", async () => {

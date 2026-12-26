@@ -280,6 +280,9 @@ export class VexaAdapter implements PlatformAdapter {
   /** The last chat line sent without waiting for its delivery, so a leave can wait for it. */
   private readonly lastChat = new WeakMap<Meeting, { requestId: string; text: string }>();
 
+  /** Meetings erase was asked for: a join still in flight erases the row it then creates. */
+  private readonly erased = new WeakSet<Meeting>();
+
   constructor(private readonly opts: VexaAdapterOptions) {
     opts.stream.on("frame", (f: VexaFrame) => {
       void this.onFrame(f).catch((err: unknown) =>
@@ -322,28 +325,66 @@ export class VexaAdapter implements PlatformAdapter {
         throw err;
       }
     }
-    // The meeting was left (or deleted) while the join was in flight: leave already answered
-    // 404 for its stop because the bot did not exist yet, and the meeting's state and reason
-    // stand. The bot exists now — stop it, or it stays in the call with no tool able to end
-    // it, since leave on a terminal meeting is a no-op (#367). Like the Discord adapter's
-    // "left while the channel was being looked up", such a join connects nothing.
+    // The meeting was left (or deleted) while the join was in flight, and it connects nothing,
+    // like the Discord adapter's "left while the channel was being looked up".
     if (meeting.terminal) {
-      meeting.vexaId = row.id;
-      try {
-        await this.stopBot(meeting);
-      } catch (err) {
-        this.opts.log.warn("vexa: could not stop the bot of a meeting that ended while joining", {
-          platform: meeting.platform,
-          native_meeting_id: meeting.nativeId,
-          meeting_id: meeting.id,
-          error: String(err),
-        });
-      }
+      await this.discardJoinedBot(meeting, row);
       return;
     }
     meeting.vexaId = row.id;
     this.opts.stream.subscribe(meeting.platform, nativeId);
     await this.applyStatus(meeting, row.status, row);
+  }
+
+  /**
+   * The join of a meeting that ended in flight: leave already answered 404 for its stop because
+   * the bot did not exist yet. Stop it now, or it stays in the call with no tool able to end it,
+   * since leave on a terminal meeting is a no-op (#367). A deleted meeting's row is erased too:
+   * delete ran before there was one. Both routes go by platform and native id, so neither is
+   * sent when a later join of the same link is live: the bot and the row are now that meeting's.
+   */
+  private async discardJoinedBot(meeting: Meeting, row: VexaMeeting): Promise<void> {
+    const where = {
+      platform: meeting.platform,
+      native_meeting_id: meeting.nativeId,
+      meeting_id: meeting.id,
+    };
+    if (this.usedByAnother(meeting)) {
+      if (this.erased.has(meeting)) {
+        this.opts.log.warn(
+          "vexa: a deleted meeting's link was joined again, not erasing it",
+          where,
+        );
+      }
+      return;
+    }
+    meeting.vexaId = row.id;
+    try {
+      await this.stopBot(meeting);
+    } catch (err) {
+      this.opts.log.warn("vexa: could not stop the bot of a meeting that ended while joining", {
+        ...where,
+        error: String(err),
+      });
+    }
+    // Read after the stop: a delete may arrive while it is in flight.
+    if (this.erased.has(meeting) && !this.usedByAnother(meeting)) {
+      try {
+        await this.deleteUpstream(meeting);
+      } catch (err) {
+        this.opts.log.warn("vexa: could not erase a meeting that was deleted while joining", {
+          ...where,
+          error: String(err),
+        });
+      }
+    }
+  }
+
+  /** Whether another live meeting uses this meeting's link. */
+  private usedByAnother(meeting: Meeting): boolean {
+    return this.live().some(
+      (m) => m !== meeting && m.platform === meeting.platform && m.nativeId === meeting.nativeId,
+    );
   }
 
   /** On 409 (a bot already runs for this meeting) adopt that bot instead of failing. */
@@ -827,9 +868,15 @@ export class VexaAdapter implements PlatformAdapter {
   }
 
   async erase(meeting: Meeting): Promise<void> {
+    this.erased.add(meeting);
     if (!meeting.terminal) {
       await this.leave(meeting);
     }
+    await this.deleteUpstream(meeting);
+  }
+
+  /** `DELETE /meetings/...`; a 404 means there was nothing to erase and is not an error. */
+  private async deleteUpstream(meeting: Meeting): Promise<void> {
     try {
       await this.opts.client.deleteMeeting(meeting.platform, meeting.nativeId as string);
     } catch (err) {
@@ -841,12 +888,8 @@ export class VexaAdapter implements PlatformAdapter {
   }
 
   private release(meeting: Meeting): void {
-    const nativeId = meeting.nativeId as string;
-    const stillUsed = this.live().some(
-      (m) => m !== meeting && m.platform === meeting.platform && m.nativeId === nativeId,
-    );
-    if (!stillUsed) {
-      this.opts.stream.unsubscribe(meeting.platform, nativeId);
+    if (!this.usedByAnother(meeting)) {
+      this.opts.stream.unsubscribe(meeting.platform, meeting.nativeId as string);
     }
   }
 
