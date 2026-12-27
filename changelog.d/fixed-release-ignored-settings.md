@@ -1,0 +1,1 @@
+- The README and the rollback runbook say release v0.7.5 ignores the egress proxy, model name and Discord command name settings (#396).

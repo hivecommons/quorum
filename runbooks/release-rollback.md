@@ -38,6 +38,10 @@ A rollback removes features as well as the regression. Read the
 - **`QUORUM_TRANSCRIBE_MODEL` and `QUORUM_TTS_MODEL` are ignored.** It sends
   `whisper-1` and `tts-1`. A gateway that routes on `model` needs aliases for
   both names first, or transcription and speech fail.
+- **`QUORUM_EGRESS_PROXY` is ignored.** Outbound connections are not sent through
+  the proxy, and nothing reports it. Where they must go through it, do not rely
+  on this bundle to do that.
+- **`QUORUM_DISCORD_COMMAND_NAME` is ignored.** The Discord command is `/hive`.
 - **No `QUORUM_MAX_MEETINGS` cap.**
 - **No `meeting.schedule`, `schedule.list`, `schedule.cancel`, `meeting.list` or
   `chat.read`.** Pending scheduled joins do not survive the restart, so join
