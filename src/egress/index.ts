@@ -112,7 +112,8 @@ export function createEgress(
 
 type AgentClass = new (options: Record<string, unknown>) => object;
 
-/** Where undici up to 7 (the npm one quorum bundles included) keeps the dispatcher fetch uses. */
+/** Where undici up to 7 keeps the dispatcher fetch uses; undici 8 fills it as well, with a
+ * wrapper for the older interface, whichever major the bundled npm undici happens to be. */
 const DISPATCHER_V1 = Symbol.for("undici.globalDispatcher.1");
 /** The same for undici 8, whose dispatchers have another interface. */
 const DISPATCHER_V2 = Symbol.for("undici.globalDispatcher.2");
