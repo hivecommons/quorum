@@ -18,7 +18,7 @@ import {
 } from "../src/audio.js";
 import { isDisallowedIntents } from "../src/discord/shared.js";
 import { activeEgress, installEgress } from "../src/egress/index.js";
-import { EgressAssociationLostError } from "../src/egress/udp.js";
+import { EgressAssociationLostError, EgressAssociationSetupError } from "../src/egress/udp.js";
 import {
   confineOpusBuffers,
   loadDiscordRuntime,
@@ -631,6 +631,46 @@ describe("loadDiscordRuntime", () => {
     expect(errors).toContain("the egress proxy dropped 6 UDP relays in a row");
     vi.advanceTimersByTime(60_000);
     expect(again).toHaveBeenCalledTimes(10);
+  });
+
+  it("retries a replacement UDP relay that could not be set up", async () => {
+    const rt = await loadDiscordRuntime();
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const conn = rt.voice.joinVoiceChannel({
+      guildId: "111111",
+      channelId: "555555",
+      adapterCreator: () => ({ sendPayload: () => true, destroy: () => undefined }),
+      selfDeaf: false,
+      selfMute: true,
+    }) as unknown as VoiceConnection;
+    const again = vi.spyOn(conn, "configureNetworking").mockImplementation(() => undefined);
+    conn.on("error", () => undefined);
+    const fail = (): boolean =>
+      conn.emit("error", new EgressAssociationSetupError(new Error("refused")));
+    const change = (from: string, to: string): boolean =>
+      conn.emit("stateChange", { status: from } as never, { status: to } as never);
+
+    // The join itself is not retried.
+    fail();
+    vi.advanceTimersByTime(60_000);
+    expect(again).not.toHaveBeenCalled();
+
+    conn.emit("error", new EgressAssociationLostError());
+    // A change within Ready does not end the recovery.
+    change("ready", "ready");
+    vi.advanceTimersByTime(0);
+    for (const [i, wait] of [1_000, 2_000, 4_000, 8_000].entries()) {
+      fail();
+      vi.advanceTimersByTime(wait);
+      expect(again).toHaveBeenCalledTimes(i + 2);
+    }
+    // Back in Ready, the recovery is over.
+    change("connecting", "ready");
+    fail();
+    vi.advanceTimersByTime(60_000);
+    expect(again).toHaveBeenCalledTimes(5);
+    conn.destroy();
   });
 
   it("does not set up a connection that was left while waiting for a new relay", async () => {

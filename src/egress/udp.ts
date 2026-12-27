@@ -23,6 +23,14 @@ export class EgressAssociationLostError extends Error {
   }
 }
 
+/** The association could not be set up, so the socket never carried anything and is dead. */
+export class EgressAssociationSetupError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = "EgressAssociationSetupError";
+  }
+}
+
 /**
  * The part of dgram.Socket @discordjs/voice uses (send, close, and the message, error and close
  * events), carried by a SOCKS5 UDP association. Sends made before the relay is known are queued:
@@ -38,7 +46,9 @@ export class Socks5UdpSocket extends EventEmitter {
 
   constructor(proxy: EgressProxy) {
     super();
-    this.associate(proxy).catch((err: unknown) => this.fail(err as Error));
+    this.associate(proxy).catch((err: unknown) =>
+      this.fail(new EgressAssociationSetupError(err as Error)),
+    );
   }
 
   private async associate(proxy: EgressProxy): Promise<void> {

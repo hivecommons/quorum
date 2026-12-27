@@ -2,7 +2,7 @@ import type { VoiceConnection } from "@discordjs/voice";
 import type { DiscordRuntime, OpusDecoderLike, OpusEncoderLike } from "./types.js";
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from "../audio.js";
 import { activeEgress } from "../egress/index.js";
-import { EgressAssociationLostError } from "../egress/udp.js";
+import { EgressAssociationLostError, EgressAssociationSetupError } from "../egress/udp.js";
 
 /**
  * Waits before each new setup when relays are lost in a row. The first is immediate, since one
@@ -17,15 +17,23 @@ const RELAY_STABLE_MS = 60_000;
  * to the relay address chosen in the handshake, and @discordjs/voice would keep the dead socket.
  * It also stays Ready, so the watchdog cannot see the loss. Hence the connection is destroyed when
  * the relay keeps getting lost, which ends the meeting instead of leaving it live and silent.
+ * A new relay that cannot be set up counts as another loss until the connection is Ready again.
  */
 function recoverLostRelay(connection: VoiceConnection): void {
   let losses = 0;
   let setUpAt = Date.now();
+  let recovering = false;
   // Not in every state's type, hence Reflect. Compared by identity: a new object means a new setup.
   // If @discordjs/voice renames the field, that comparison silently stops telling them apart.
   const networking = (): unknown => Reflect.get(connection.state, "networking");
+  connection.on("stateChange", (from, to) => {
+    // Only a change into Ready: a lost relay leaves the connection Ready.
+    if (from.status !== "ready" && to.status === "ready") recovering = false;
+  });
   connection.on("error", (err) => {
-    if (!(err instanceof EgressAssociationLostError)) return;
+    const failedAgain = recovering && err instanceof EgressAssociationSetupError;
+    if (!(err instanceof EgressAssociationLostError) && !failedAgain) return;
+    recovering = true;
     if (Date.now() - setUpAt >= RELAY_STABLE_MS) losses = 0;
     const delay = RELAY_RETRY_DELAYS_MS[losses];
     losses += 1;
