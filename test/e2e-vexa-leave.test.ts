@@ -213,6 +213,51 @@ describe("meeting.leave, meeting.delete and status", () => {
     ]);
   });
 
+  it("does not erase a deleted meeting's link once it was joined again", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    await restart({}, { ...silentLogger, warn: (msg, fields) => warns.push({ msg, fields }) });
+    let answerJoin: ((reply: FakeReply) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () =>
+      answerJoin ? undefined : new Promise<FakeReply>((resolve) => (answerJoin = resolve)),
+    );
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => answerJoin !== undefined);
+    const first = h.q.quorum.registry.all()[0]?.id as string;
+    await h.call("meeting.delete", { meeting_id: first });
+    await h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    const before = fake.requests.length;
+    answerJoin?.({ status: 409, body: { detail: "A bot is already running" } });
+    await joining;
+    // The row and the bot are the second meeting's now: neither is deleted.
+    expect(fake.requests.slice(before).filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(warns).toContainEqual(
+      expect.objectContaining({
+        msg: "vexa: a deleted meeting's link was joined again, not erasing it",
+        fields: expect.objectContaining({ meeting_id: first }),
+      }),
+    );
+  });
+
+  it("warns when a join cannot erase the row of a deleted meeting", async () => {
+    const warns: { msg: string; fields?: Record<string, unknown> }[] = [];
+    await restart({}, { ...silentLogger, warn: (msg, fields) => warns.push({ msg, fields }) });
+    let answerJoin: ((reply: undefined) => void) | undefined;
+    fake.on("POST", /^\/bots$/, () => new Promise<undefined>((resolve) => (answerJoin = resolve)));
+    const joining = h.call("meeting.join", { url: MEET, display_name: "Hive notes" });
+    await until(() => answerJoin !== undefined);
+    const id = h.q.quorum.registry.all()[0]?.id as string;
+    await h.call("meeting.delete", { meeting_id: id });
+    fake.on("DELETE", /^\/meetings\//, { status: 500, body: { detail: "boom" } });
+    answerJoin?.(undefined);
+    expect(await joining).toMatchObject({ ok: true, meeting_id: id, state: "ended" });
+    expect(warns).toContainEqual(
+      expect.objectContaining({
+        msg: "vexa: could not erase a meeting that was deleted while joining",
+        fields: expect.objectContaining({ meeting_id: id }),
+      }),
+    );
+  });
+
   it("waits on leave for a line still being spoken, then stops the bot", async () => {
     const id = await goLive();
     const live = h.q.quorum.registry.get(id);
