@@ -22,6 +22,27 @@ transcript, `/events`), so treat it as user-impacting.
 - `gh release list --repo hivecommons/quorum` shows what shipped.
 - Check open issues for reports naming the new version.
 
+## What an older bundle drops
+
+A rollback removes features as well as the regression. Read the
+[README at the target tag](https://github.com/hivecommons/quorum/blob/v0.7.5/README.md)
+(swap in your tag) before you switch. Rolling back to v0.7.5 or earlier:
+
+- **No join notice.** Participants are not told by quorum that an AI assistant
+  joined, so tell them yourself in every meeting.
+- **No `GET /readyz`.** A monitor pointed at it starts failing; move it to
+  `/healthz` for the rollback, and remember that does not check Vexa or Discord.
+- **No built-in metrics alerts.** The `metrics alert: …` warn lines stop, so
+  silence in the log is not health. Scrape `/metrics`, or read it by hand
+  ([meeting-degraded.md](meeting-degraded.md#read-the-signals)).
+- **`QUORUM_TRANSCRIBE_MODEL` and `QUORUM_TTS_MODEL` are ignored.** It sends
+  `whisper-1` and `tts-1`. A gateway that routes on `model` needs aliases for
+  both names first, or transcription and speech fail.
+- **No `QUORUM_MAX_MEETINGS` cap.**
+- **No `meeting.schedule`, `schedule.list`, `schedule.cancel`, `meeting.list` or
+  `chat.read`.** Pending scheduled joins do not survive the restart, so join
+  those meetings by hand when they start.
+
 ## Contain
 
 1. **Pin the last good bundle.** Download it and verify the checksum:

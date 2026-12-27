@@ -1,0 +1,1 @@
+The release rollback runbook now says what an older bundle drops, so an operator rolling back to v0.7.5 knows beforehand that participants get no join notice, `/readyz` and the built-in metrics alerts are gone, the configured model names are ignored and scheduled joins are lost.

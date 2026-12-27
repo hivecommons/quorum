@@ -42,3 +42,26 @@ describe("release rollback runbook on a hive", () => {
     expect(section).toContain("https://github.com/hivecommons/hive/blob/HEAD/src/Dockerfile");
   });
 });
+
+// A rollback also removes features: the operator has to hear that before switching.
+describe("release rollback runbook on what an older bundle drops", () => {
+  const at = runbook.indexOf("## What an older bundle drops");
+  const drops = at === -1 ? "" : runbook.slice(at, runbook.indexOf("\n## ", at + 1));
+
+  it("comes before the containment steps", () => {
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(runbook.indexOf("## Contain\n"));
+  });
+
+  it.each([
+    "**No join notice.**",
+    "`GET /readyz`",
+    "`metrics alert: …`",
+    "`QUORUM_TRANSCRIBE_MODEL`",
+    "`QUORUM_TTS_MODEL`",
+    "`QUORUM_MAX_MEETINGS`",
+    "`meeting.schedule`",
+  ])("names %s", (needle) => {
+    expect(drops).toContain(needle);
+  });
+});
