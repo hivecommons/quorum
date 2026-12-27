@@ -2,7 +2,7 @@ import type { VoiceConnection } from "@discordjs/voice";
 import type { DiscordRuntime, OpusDecoderLike, OpusEncoderLike } from "./types.js";
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from "../audio.js";
 import { activeEgress } from "../egress/index.js";
-import { EgressAssociationLostError } from "../egress/udp.js";
+import { EgressAssociationLostError, EgressAssociationSetupError } from "../egress/udp.js";
 
 /**
  * Waits before each new setup when relays are lost in a row. The first is immediate, since one
@@ -15,8 +15,11 @@ const RELAY_STABLE_MS = 60_000;
 /**
  * Sets a voice connection up again when the egress proxy drops its UDP relay: Discord sends audio
  * to the relay address chosen in the handshake, and @discordjs/voice would keep the dead socket.
- * It also stays Ready, so the watchdog cannot see the loss. Hence the connection is destroyed when
- * the relay keeps getting lost, which ends the meeting instead of leaving it live and silent.
+ * It also stays Ready, so the watchdog cannot see the loss. A replacement association that fails
+ * to set up counts the same way — @discordjs/voice only forwards the error and keeps waiting for
+ * IP discovery on a socket that will never answer, so without this the meeting stays live and
+ * silent. Hence the connection is destroyed when the relay keeps getting lost or replaced in vain,
+ * which ends the meeting instead of leaving it live and silent.
  */
 function recoverLostRelay(connection: VoiceConnection): void {
   let losses = 0;
@@ -25,12 +28,21 @@ function recoverLostRelay(connection: VoiceConnection): void {
   // If @discordjs/voice renames the field, that comparison silently stops telling them apart.
   const networking = (): unknown => Reflect.get(connection.state, "networking");
   connection.on("error", (err) => {
-    if (!(err instanceof EgressAssociationLostError)) return;
+    if (err instanceof EgressAssociationSetupError) {
+      // A replacement that never came up is only ours to retry once a recovery is under way; the
+      // initial join's failure is @discordjs/voice's to report through its own state machine.
+      if (losses === 0) return;
+    } else if (!(err instanceof EgressAssociationLostError)) {
+      return;
+    }
     if (Date.now() - setUpAt >= RELAY_STABLE_MS) losses = 0;
     const delay = RELAY_RETRY_DELAYS_MS[losses];
     losses += 1;
     if (delay === undefined) {
-      connection.emit("error", new Error(`the egress proxy dropped ${losses} UDP relays in a row`));
+      connection.emit(
+        "error",
+        new Error(`the egress proxy dropped or failed to set up ${losses} UDP relays in a row`),
+      );
       connection.destroy();
       return;
     }

@@ -18,7 +18,7 @@ import {
 } from "../src/audio.js";
 import { isDisallowedIntents } from "../src/discord/shared.js";
 import { activeEgress, installEgress } from "../src/egress/index.js";
-import { EgressAssociationLostError } from "../src/egress/udp.js";
+import { EgressAssociationLostError, EgressAssociationSetupError } from "../src/egress/udp.js";
 import {
   confineOpusBuffers,
   loadDiscordRuntime,
@@ -628,9 +628,51 @@ describe("loadDiscordRuntime", () => {
     expect(conn.state.status).toBe("signalling");
     lose();
     expect(conn.state.status).toBe("destroyed");
-    expect(errors).toContain("the egress proxy dropped 6 UDP relays in a row");
+    expect(errors).toContain("the egress proxy dropped or failed to set up 6 UDP relays in a row");
     vi.advanceTimersByTime(60_000);
     expect(again).toHaveBeenCalledTimes(10);
+  });
+
+  it("retries a replacement UDP relay that fails to set up", async () => {
+    const rt = await loadDiscordRuntime();
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const conn = rt.voice.joinVoiceChannel({
+      guildId: "111111",
+      channelId: "555555",
+      adapterCreator: () => ({ sendPayload: () => true, destroy: () => undefined }),
+      selfDeaf: false,
+      selfMute: true,
+    }) as unknown as VoiceConnection;
+    const again = vi.spyOn(conn, "configureNetworking").mockImplementation(() => undefined);
+    const errors: string[] = [];
+    conn.on("error", (err) => errors.push(err.message));
+    const refuse = (): boolean =>
+      conn.emit("error", new EgressAssociationSetupError(new Error("connection refused")));
+
+    // An initial join whose association never comes up is @discordjs/voice's to report.
+    refuse();
+    vi.advanceTimersByTime(60_000);
+    expect(again).not.toHaveBeenCalled();
+
+    // Once a recovery is under way, a replacement that never came up waits like a lost relay.
+    conn.emit("error", new EgressAssociationLostError());
+    vi.advanceTimersByTime(1);
+    expect(again).toHaveBeenCalledTimes(1);
+    for (const [i, wait] of [1_000, 2_000, 4_000, 8_000].entries()) {
+      refuse();
+      vi.advanceTimersByTime(wait - 1);
+      expect(again).toHaveBeenCalledTimes(1 + i);
+      vi.advanceTimersByTime(1);
+      expect(again).toHaveBeenCalledTimes(2 + i);
+    }
+    // One more refused replacement ends the connection, and with it the meeting.
+    expect(conn.state.status).toBe("signalling");
+    refuse();
+    expect(conn.state.status).toBe("destroyed");
+    expect(errors).toContain("the egress proxy dropped or failed to set up 6 UDP relays in a row");
+    vi.advanceTimersByTime(60_000);
+    expect(again).toHaveBeenCalledTimes(5);
   });
 
   it("does not set up a connection that was left while waiting for a new relay", async () => {

@@ -16,7 +16,11 @@ import {
   openTunnel,
   openUdpAssociation,
 } from "../src/egress/tunnel.js";
-import { EgressAssociationLostError, Socks5UdpSocket } from "../src/egress/udp.js";
+import {
+  EgressAssociationLostError,
+  EgressAssociationSetupError,
+  Socks5UdpSocket,
+} from "../src/egress/udp.js";
 import { WebSocket } from "../src/egress/ws.js";
 import type { RunningQuorum } from "../src/app.js";
 import type { Logger } from "../src/log.js";
@@ -358,8 +362,11 @@ describe("voice UDP", () => {
 
     proxy.scripted = Buffer.from([5, 0, 5, 7, 0]);
     const refused = new Socks5UdpSocket(proxy.address);
-    expect(((await once(refused, "error")) as [Error])[0].message).toBe(
-      "egress proxy refused a UDP relay: command not supported",
+    const failure = ((await once(refused, "error")) as [Error])[0];
+    expect(failure).toBeInstanceOf(EgressAssociationSetupError);
+    expect(failure.message).toBe(
+      "the egress proxy UDP association failed to set up: " +
+        "egress proxy refused a UDP relay: command not supported",
     );
   });
 
