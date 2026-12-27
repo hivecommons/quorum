@@ -11,6 +11,13 @@ meetings lose their transcript (see [meeting-degraded.md](meeting-degraded.md)).
 
 ## Read the run
 
+A green scheduled run does not by itself mean a platform was probed. Until the
+[Setup](#setup) secrets exist the `probe` job passes without joining anything
+and carries the notice `join probe not configured: ... Skipping.`; the target
+lines in that run belong to the `selftest` job, which only talks to the bundled
+fake gateway. Read the `probe` job's log before using a green run to rule out
+platform drift.
+
 The run's log ends with one line per target:
 
 ```
