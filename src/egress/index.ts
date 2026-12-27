@@ -10,6 +10,12 @@ import { Socks5UdpSocket } from "./udp.js";
 type Connect = buildConnector.connector;
 
 /**
+ * Hears why undici got no tunnel. The callers of fetch report only that the service was
+ * unreachable, so the proxy's own reason is known nowhere else.
+ */
+export type TunnelFailureListener = (target: string, error: Error) => void;
+
+/**
  * Sends quorum's outbound traffic through the proxy QUORUM_EGRESS_PROXY names (#378). Three kinds
  * of client need it, and none of them shares a setting:
  *  - undici: built-in fetch (transcription, TTS, Vexa REST) and Discord REST, by a dispatcher;
@@ -54,7 +60,11 @@ function tunnelAgent(proxy: EgressProxy, secure: boolean): HttpAgent {
   return agent;
 }
 
-export function createEgress(proxy: EgressProxy, noProxy: string): Egress {
+export function createEgress(
+  proxy: EgressProxy,
+  noProxy: string,
+  onTunnelFailure?: TunnelFailureListener,
+): Egress {
   const bypass = parseNoProxy(noProxy);
   const direct = buildConnector({});
   const connect: Connect = (options, callback) => {
@@ -73,7 +83,10 @@ export function createEgress(proxy: EgressProxy, noProxy: string): Egress {
           callback(null, socket);
         }
       },
-      (err: Error) => callback(err, null),
+      (err: Error) => {
+        onTunnelFailure?.(`${options.hostname}:${port}`, err);
+        callback(err, null);
+      },
     );
   };
   const plainAgent = tunnelAgent(proxy, false);
@@ -118,12 +131,16 @@ export function activeEgress(): Egress | undefined {
  * slot with the npm package; undici 8 (Node 26) reads a second slot, which gets an agent of the
  * class Node itself put there.
  */
-export function installEgress(proxy: EgressProxy, noProxy: string): () => void {
+export function installEgress(
+  proxy: EgressProxy,
+  noProxy: string,
+  onTunnelFailure?: TunnelFailureListener,
+): () => void {
   const slots = globalThis as unknown as Record<symbol, object | undefined>;
   // Loads the built-in undici, which fills the slots the first time it is touched.
   void globalThis.Headers;
   const before = { active, v1: slots[DISPATCHER_V1], v2: slots[DISPATCHER_V2] };
-  const egress = createEgress(proxy, noProxy);
+  const egress = createEgress(proxy, noProxy, onTunnelFailure);
   setGlobalDispatcher(egress.dispatcher);
   if (before.v2) {
     const BuiltinAgent = before.v2.constructor as AgentClass;

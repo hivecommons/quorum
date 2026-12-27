@@ -1,0 +1,1 @@
+With `QUORUM_EGRESS_PROXY` set, a transcription, TTS or Vexa REST request that got no tunnel now logs an `egress proxy tunnel failed` warn line naming the destination and the proxy's reason, and `quorum probe` prints it. Before, a refusal by the proxy read only as the service being unreachable.

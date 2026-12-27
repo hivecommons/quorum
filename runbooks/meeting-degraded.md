@@ -168,6 +168,14 @@ Two things do not roll back. The database schema is migrated forward only (see
 the [hive-oke rollback notes](../deploy/hive-oke/README.md#rollback)), and
 `kubectl apply` does not delete an object the bad change added: delete it by hand.
 
+## Egress proxy
+
+Log: `egress proxy tunnel failed`, only with `QUORUM_EGRESS_PROXY` set. It
+carries `target` (`host:port`) and the proxy's reason in `error`. It explains a
+transcription, TTS or Vexa error that only says `unreachable or timed out`: fix
+the proxy's allowlist, the proxy itself or `NO_PROXY` before looking at that
+service.
+
 ## Meetings
 
 Logs: `meeting state changed` (one per transition, with `meeting_id`,

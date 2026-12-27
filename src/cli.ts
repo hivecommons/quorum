@@ -1,5 +1,5 @@
 import { loadConfig, loadEgress, type Config } from "./config.js";
-import { installEgress } from "./egress/index.js";
+import { installEgress, type TunnelFailureListener } from "./egress/index.js";
 import { createLogger, parseLevel, type Logger } from "./log.js";
 import { startQuorum, type AdapterFactory, type RunningQuorum } from "./app.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
@@ -24,8 +24,13 @@ export interface CliIo {
 }
 
 /** Routes outbound connections through the configured proxy, if any. Returns the undo. */
-function startEgress(config: Pick<Config, "egressProxy" | "noProxy">): () => void {
-  return config.egressProxy ? installEgress(config.egressProxy, config.noProxy) : () => undefined;
+function startEgress(
+  config: Pick<Config, "egressProxy" | "noProxy">,
+  onTunnelFailure: TunnelFailureListener,
+): () => void {
+  return config.egressProxy
+    ? installEgress(config.egressProxy, config.noProxy, onTunnelFailure)
+    : () => undefined;
 }
 
 /** Returns an exit code, or a running server for `serve`. */
@@ -42,7 +47,9 @@ export async function main(argv: string[], io: CliIo): Promise<number | RunningQ
   if (cmd === "probe") {
     let stopEgress: () => void;
     try {
-      stopEgress = startEgress(loadEgress(io.env));
+      stopEgress = startEgress(loadEgress(io.env), (target, error) =>
+        io.err(`quorum probe: no tunnel to ${target}: ${error.message}\n`),
+      );
     } catch (err) {
       io.err(`quorum probe: ${(err as Error).message}\n`);
       return 2;
@@ -74,7 +81,9 @@ export async function main(argv: string[], io: CliIo): Promise<number | RunningQ
       );
     }
   }
-  const stopEgress = startEgress(config);
+  const stopEgress = startEgress(config, (target, error) =>
+    log.warn("egress proxy tunnel failed", { target, error: error.message }),
+  );
   try {
     const running = await startQuorum(config, log, io.adapters ?? discordAdapters());
     return {

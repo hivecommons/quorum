@@ -202,6 +202,20 @@ describe.each(["http", "socks5"] as const)("through a %s proxy", (protocol) => {
     expect(err.message).toMatch(/egress proxy refused blocked\.test:443/);
   });
 
+  it("tells the listener why fetch got no tunnel", async () => {
+    const failures: [string, string][] = [];
+    const undo = installEgress(proxy.address, "", (target, e) =>
+      failures.push([target, e.message]),
+    );
+    await (await fetch("http://svc.test/")).text();
+    expect(failures).toEqual([]);
+    await expect(fetch("http://blocked.test/")).rejects.toThrow("fetch failed");
+    expect(failures).toEqual([
+      ["blocked.test:80", expect.stringMatching(/egress proxy refused blocked\.test:80/)],
+    ]);
+    undo();
+  });
+
   it("goes directly where NO_PROXY or loopback says so, and after uninstall", async () => {
     const port = portOf(target);
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("hello");
@@ -459,6 +473,37 @@ describe("quorum serve and probe", () => {
       await fake.stop();
     }
     expect(activeEgress()).toBeUndefined();
+  });
+
+  it("logs, for serve, and prints, for probe, why the proxy gave no tunnel", async () => {
+    const proxy = new FakeProxy("http");
+    await proxy.start();
+    const dir = tempDir();
+    const env = {
+      QUORUM_LISTEN: "127.0.0.1:0",
+      QUORUM_TOKEN_FILE: writeSecret(dir, "token", TOKEN),
+      QUORUM_EGRESS_PROXY: proxy.url,
+    };
+    const running = (await main(["serve"], io(env))) as RunningQuorum;
+    try {
+      await expect(fetch("http://blocked.test/")).rejects.toThrow();
+      expect(logs).toContainEqual({
+        level: "warn",
+        msg: "egress proxy tunnel failed",
+        fields: {
+          target: "blocked.test:80",
+          error: expect.stringMatching(/egress proxy refused blocked\.test:80/),
+        },
+      });
+    } finally {
+      await running.close();
+    }
+    const key = writeSecret(dir, "vexa", "key");
+    const target = "a=https://meet.google.com/abc-defg-hij";
+    const args = ["--vexa-url", "http://blocked.test", "--vexa-key-file", key, "--target", target];
+    await main(["probe", ...args], io(env));
+    expect(err.join("")).toMatch(/quorum probe: no tunnel to blocked\.test:80: .*refused/);
+    await proxy.stop();
   });
 
   it("leaves nothing installed when serve cannot start or the setting is wrong", async () => {
