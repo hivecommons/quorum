@@ -48,7 +48,7 @@
     "@discordjs/voice": "^0.19.2",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
-    "discord.js": "^14.28.1",
+    "discord.js": "^14.29.0",
     "opusscript": "^0.1.1",
     "undici": "^6.29.2",
     "ws": "^8.23.4"
