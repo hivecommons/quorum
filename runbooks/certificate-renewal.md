@@ -27,27 +27,53 @@ Nothing runs this on a schedule, so run it after every `install.sh` and at least
 ## Diagnose
 
 ```sh
-kubectl --context hive-ci -n meetings get certificate,certificaterequest,order,challenge
+kubectl --context hive-ci -n meetings get issuer,certificate,certificaterequest,order,challenge
 kubectl --context hive-ci -n meetings describe challenge
 kubectl --context hive-ci -n meetings get events --sort-by=.lastTimestamp
 kubectl --context hive-ci -n meetings describe resourcequota meetings-quota
 ```
 
 - `exceeded quota: meetings-quota ... services.nodeports`: the solver's Service was refused.
-  See [Fix the quota](#fix-the-quota).
+  See [NodePort refused by the quota](#nodeport-refused-by-the-quota).
 - `exceeded quota: meetings-quota ... pods`: meeting bots hold every pod slot. The solver gets
   one when a meeting ends.
 - Anything else: the challenge's `Reason` names it. Check that the host still resolves to the
-  ingress-nginx load balancer and that the ClusterIssuer `letsencrypt` is `Ready`.
+  ingress-nginx load balancer and that the Issuer `meetings-letsencrypt` is `Ready`.
 
-## Fix the quota
+## NodePort refused by the quota
 
-A cluster installed before the quota allowed solver NodePorts still has 0:
+The Ingress is still using an issuer whose solver creates NodePort Services. Do not raise the
+quota: ingress-nginx does not need a NodePort. Confirm that each Ingress names only the Issuer
+`meetings-letsencrypt`, and that its solver uses `ClusterIP`:
 
 ```sh
-kubectl --context hive-ci -n meetings patch resourcequota meetings-quota \
-  --type merge -p '{"spec":{"hard":{"services.nodeports":"3"}}}'
+kubectl --context hive-ci -n meetings get ingress meetings-gw meetings-stt meetings-tts \
+  -o custom-columns='NAME:.metadata.name,ISSUER:.metadata.annotations.cert-manager\.io/issuer,CLUSTER-ISSUER:.metadata.annotations.cert-manager\.io/cluster-issuer'
+kubectl --context hive-ci -n meetings get issuer meetings-letsencrypt \
+  -o jsonpath='{.spec.acme.solvers[*].http01.ingress.serviceType}{"\n"}'
 ```
 
-cert-manager retries with a growing delay. Watch the challenges, then run [Check](#check) again.
-To retry at once, use `cmctl renew --context hive-ci -n meetings <certificate>`.
+`CLUSTER-ISSUER` must be `<none>` and the service type `ClusterIP`. If either differs, the cluster
+does not match [deploy/lke](../deploy/lke/README.md): re-run its `install.sh`. If an Ingress still
+has the old annotation after that, remove it:
+
+```sh
+kubectl --context hive-ci -n meetings annotate ingress <name> cert-manager.io/cluster-issuer-
+```
+
+## After merge
+
+Merging the change to the namespaced Issuer does not update the running cluster. Once, before the
+renewal date (around 2027-01-31), an operator:
+
+1. Re-runs [`deploy/lke/install.sh`](../deploy/lke/README.md#install--upgrade).
+2. Confirms, with the first command above, that each Ingress has only the
+   `cert-manager.io/issuer` annotation.
+3. Watches the three Certificates become `Ready`. Changing the issuer makes cert-manager re-issue
+   at once; the current certificates keep serving until the new ones are stored.
+
+   ```sh
+   kubectl --context hive-ci -n meetings get certificate -w
+   ```
+
+4. Runs [Check](#check). Each `notAfter` should now be about 90 days away.

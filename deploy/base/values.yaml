@@ -29,9 +29,6 @@ quorum:
   #   2. each tenant user's max_concurrent_bots in admin-api (install.sh sets it to this value).
   # Raising it needs node capacity: each bot is Guaranteed at runtime.workloadResources.meetingBot.
   maxConcurrentBots: 4
-  # ResourceQuota `meetings-quota`: services.nodeports. Only cert-manager's HTTP-01 solver needs
-  # a NodePort, so an environment without public ingresses keeps 0 (deploy/lke overrides it).
-  acmeSolverNodePorts: 0
   # Steady-state non-bot Pods in `meetings`: gateway 2, admin-api 2, meeting-api 2, runtime 1,
   # postgres 1, redis 1, versitygw 1, transcription 5 (GPU realtime 2, CPU realtime 2, batch 1),
   # tts 2 (GPU 1, CPU 1), searxng 1. While a rollout surges, or an ops Pod (bucket Job, smoke

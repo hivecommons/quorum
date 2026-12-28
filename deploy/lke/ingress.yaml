@@ -13,14 +13,17 @@
 # applied then from a manifest that was never committed; without them a rebuild from this
 # directory would leave the endpoints gone and spokes without transcription or speech.
 #
-# Certificates are issued by cert-manager (ClusterIssuer `letsencrypt`, HTTP-01 through these
-# same ingresses) into Secrets meetings-gw-tls, meetings-stt-tls and meetings-tts-tls. The gateway
+# Certificates are issued by cert-manager into Secrets meetings-gw-tls, meetings-stt-tls and
+# meetings-tts-tls. The issuer is the namespaced Issuer `meetings-letsencrypt` (issuer.yaml):
+# HTTP-01 through ingress-nginx with a ClusterIP solver Service, because the namespace quota
+# allows no NodePort. An Ingress must not also carry `cert-manager.io/cluster-issuer`. The gateway
 # NetworkPolicy (policy.yaml) admits the ingress-nginx namespace on port 8000; the transcription
 # and TTS Services have no NetworkPolicy because the namespace has no default-deny, so
 # ingress-nginx reaches them directly. If a default-deny is ever added, each needs an ingress
 # rule from the ingress-nginx namespace.
 #
-# Services below are ClusterIP; this file is the only public exposure this directory creates.
+# Services below are ClusterIP, as is the solver's; this file is the only public exposure this
+# directory creates.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -30,7 +33,7 @@ metadata:
     app.kubernetes.io/name: vexa-gateway
     app.kubernetes.io/part-of: quorum
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/issuer: meetings-letsencrypt
 spec:
   ingressClassName: nginx
   tls:
@@ -60,7 +63,7 @@ metadata:
     app.kubernetes.io/name: vexa-transcription
     app.kubernetes.io/part-of: quorum
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/issuer: meetings-letsencrypt
 spec:
   ingressClassName: nginx
   tls:
@@ -90,7 +93,7 @@ metadata:
     app.kubernetes.io/name: vexa-tts
     app.kubernetes.io/part-of: quorum
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/issuer: meetings-letsencrypt
 spec:
   ingressClassName: nginx
   tls:

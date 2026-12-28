@@ -65,7 +65,6 @@ has_secret() { k get secret "$1" >/dev/null 2>&1; }
 
 MAX_BOTS="$(val quorum.maxConcurrentBots)"
 CP_PODS="$(val quorum.controlPlanePods)"
-NODEPORTS="$(val quorum.acmeSolverNodePorts)"
 TENANT="$(val quorum.tenant.name)"
 HIVE_ID="$(val quorum.tenant.hostedHiveId)"
 
@@ -148,7 +147,7 @@ spec:
   hard:
     pods: "$((CP_PODS + MAX_BOTS))"
     services.loadbalancers: "0"
-    services.nodeports: "$NODEPORTS"
+    services.nodeports: "0"
 EOF
 
 echo "==> object storage (versitygw) and bucket"

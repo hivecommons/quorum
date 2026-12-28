@@ -107,6 +107,11 @@ describe.skipIf(!canRender)("deploy/hive-oke render", () => {
     const gatewayPolicy = oneDoc(rendered, "NetworkPolicy", "vexa-gateway-ingress");
     expect(gatewayPolicy).not.toContain("ingress-nginx");
   });
+
+  it("carries no certificate issuer or solver policy", () => {
+    expect(rendered).not.toMatch(kindRe("Issuer"));
+    expect(rendered).not.toContain("acme.cert-manager.io/http01-solver");
+  });
 });
 
 describe.skipIf(!canRender)("deploy/lke render", () => {
@@ -145,5 +150,25 @@ describe.skipIf(!canRender)("deploy/lke render", () => {
   it("adds the public endpoints and the retention sweeper", () => {
     expect(oneDoc(rendered, "Ingress", "meetings-gw")).toContain("kind: Ingress");
     expect(oneDoc(rendered, "CronJob", "meetings-retention")).toContain("kind: CronJob");
+  });
+
+  it("issues every public certificate through the namespaced Issuer's ClusterIP solver", () => {
+    const issuer = oneDoc(rendered, "Issuer", "meetings-letsencrypt");
+    expect(issuer).toContain("ingressClassName: nginx");
+    expect(issuer).toContain("serviceType: ClusterIP");
+    for (const name of ["meetings-gw", "meetings-stt", "meetings-tts"]) {
+      expect(oneDoc(rendered, "Ingress", name)).toContain(
+        "cert-manager.io/issuer: meetings-letsencrypt",
+      );
+    }
+    expect(rendered).not.toContain("cert-manager.io/cluster-issuer");
+  });
+
+  it("admits only ingress-nginx to the certificate solver pods", () => {
+    const policy = oneDoc(rendered, "NetworkPolicy", "meetings-acme-solver-ingress");
+    expect(policy).toMatch(/matchLabels:\n\s+acme\.cert-manager\.io\/http01-solver: "true"/);
+    expect(policy.match(/namespaceSelector:/g)).toHaveLength(1);
+    expect(policy).toContain("kubernetes.io/metadata.name: ingress-nginx");
+    expect(policy).toContain("port: 8089");
   });
 });

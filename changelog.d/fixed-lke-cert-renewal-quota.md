@@ -1,1 +1,1 @@
-- The LKE meetings quota now allows cert-manager's solver Services, so the public certificates can renew; a new runbook covers a failing renewal.
+- The LKE meetings manifests now issue the public certificates through a namespaced Issuer with a ClusterIP solver, which the NodePort quota of 0 does not refuse. Merging does not change the running cluster: an operator must re-run `deploy/lke/install.sh` before the renewal date (around 2027-01-31). A new runbook covers that step and a failing renewal.

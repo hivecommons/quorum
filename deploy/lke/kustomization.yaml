@@ -1,10 +1,12 @@
 # lke: the shared base (deploy/base) as-is for the LKE cluster (the GPU tiers serve live
 # traffic; amd64 nodes and linode-block-storage storage come from this directory's values.yaml),
-# plus the public endpoints (ingress.yaml) and the retention sweeper (retention.yaml).
+# plus the public endpoints (ingress.yaml), their certificate issuer (issuer.yaml) and the
+# retention sweeper (retention.yaml).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
+  - issuer.yaml
   - ingress.yaml
   - retention.yaml
 patches:

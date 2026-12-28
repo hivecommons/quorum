@@ -6,11 +6,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * cert-manager's HTTP-01 solver needs a NodePort Service per host, which a `services.nodeports: 0`
- * quota refuses, so the public certificates on the LKE service could not renew.
+ * No environment may hold a NodePort Service in `meetings`. The public certificates on LKE renew
+ * through a ClusterIP solver instead (test/deploy-render.test.ts checks its Issuer).
  */
 
 const path = (rel: string) => fileURLToPath(new URL(`../${rel}`, import.meta.url));
+
+/** The stub kubectl exits with this once it has the quota, so any other status is a real failure. */
+const QUOTA_CAPTURED = 42;
 
 /** Runs install.sh up to its ResourceQuota against a stub kubectl and returns that quota. */
 function quota(overlay: string): string {
@@ -24,30 +27,27 @@ function quota(overlay: string): string {
       `#!/usr/bin/env bash
 case "$*" in
   kustomize*) printf '%s\\n---\\n%s\\n' '${service("vexa-transcription")}' '${service("vexa-tts")}' ;;
-  *"apply -f -") cat > '${out}'; exit 1 ;;
+  *"apply -f -") cat > '${out}'; exit ${QUOTA_CAPTURED} ;;
   *jsonpath*) echo present ;;
 esac
 `,
     );
     chmodSync(join(dir, "kubectl"), 0o755);
-    spawnSync("bash", [path("deploy/base/install.sh"), path(overlay)], {
+    const run = spawnSync("bash", [path("deploy/base/install.sh"), path(overlay)], {
       env: { PATH: `${dir}:${process.env.PATH}`, KUBE_CONTEXT: "stub", VEXA_CHART: dir },
+      encoding: "utf8",
     });
+    expect(run.status, `install.sh failed before its ResourceQuota:\n${run.stderr}`).toBe(
+      QUOTA_CAPTURED,
+    );
     return readFileSync(out, "utf8");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-describe("certificate renewal on the shared meetings service", () => {
-  const hosts = readFileSync(path("deploy/lke/ingress.yaml"), "utf8").match(/- hosts: \[.*\]/g);
-
-  it("allows a solver NodePort for every public host on LKE", () => {
-    expect(hosts).toHaveLength(3);
-    expect(quota("deploy/lke")).toContain(`services.nodeports: "${hosts?.length}"`);
-  });
-
-  it("allows none on hive-oke, which has no public ingress", () => {
-    expect(quota("deploy/hive-oke")).toContain('services.nodeports: "0"');
+describe("meetings NodePort quota", () => {
+  it.each(["deploy/lke", "deploy/hive-oke"])("allows no NodePort Service on %s", (overlay) => {
+    expect(quota(overlay)).toContain('services.nodeports: "0"');
   });
 });

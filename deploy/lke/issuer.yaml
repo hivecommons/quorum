@@ -1,0 +1,49 @@
+# Issues the certificates of the public endpoints (ingress.yaml). It is a namespaced Issuer, not the
+# cluster's shared ClusterIssuer, so that the solver's Service type is set here: cert-manager
+# defaults it to NodePort, which the ResourceQuota (services.nodeports: 0) refuses. ingress-nginx
+# routes to the Service's endpoints, so ClusterIP is enough.
+#
+# Needs cert-manager 1.12 or newer (`ingressClassName` on the solver) and ingress-nginx, both
+# installed in the cluster beforehand; neither is pinned in this repo.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: meetings-letsencrypt
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-letsencrypt
+    app.kubernetes.io/part-of: quorum
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # The ACME account key; cert-manager creates this Secret.
+    privateKeySecretRef:
+      name: meetings-letsencrypt-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx
+            serviceType: ClusterIP
+---
+# The solver Pods cert-manager creates for each challenge answer ingress-nginx only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: meetings-acme-solver-ingress
+  namespace: meetings
+  labels:
+    app.kubernetes.io/name: meetings-acme-solver-ingress
+    app.kubernetes.io/part-of: quorum
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8089
