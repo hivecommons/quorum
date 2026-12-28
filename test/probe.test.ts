@@ -231,6 +231,25 @@ describe("quorum probe", () => {
     await v.stop();
   });
 
+  it("fails the target with the retry's error when the join after a 409 is refused too", async () => {
+    const v = new FakeVexa();
+    let joins = 0;
+    v.on("POST", /^\/bots$/, () => {
+      joins += 1;
+      return joins === 1
+        ? { status: 409, body: { detail: "bot already exists" } }
+        : { status: 500, body: { detail: "no bot capacity" } };
+    });
+    await v.start();
+    const t = io();
+    expect(await main(probeArgs(v, [`meet=${MEET}`]), t.io)).toBe(1);
+    // One retry only, and the line names why the retry failed rather than the leftover's 409.
+    expect(joins).toBe(2);
+    expect(t.text()).toContain("no bot capacity");
+    expect(t.text()).toContain("join probe: 0/1 targets ok");
+    await v.stop();
+  });
+
   it("reports a cleanup failure without failing the probe", async () => {
     const v = new FakeVexa();
     v.on("DELETE", /^\/meetings\//, { status: 500, body: { detail: "boom" } });
