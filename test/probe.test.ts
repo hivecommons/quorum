@@ -258,6 +258,22 @@ describe("quorum probe", () => {
     await v.stop();
   });
 
+  it("reports a bot that could not leave, along with the failed erase", async () => {
+    const v = new FakeVexa();
+    v.on("DELETE", /^\/bots\//, { status: 500, body: { detail: "boom" } });
+    v.on("DELETE", /^\/meetings\//, { status: 500, body: { detail: "boom" } });
+    await v.start();
+    const t = io();
+    const run = main(probeArgs(v, [`meet=${MEET}`]), t.io);
+    await subscribed(v);
+    v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "active"));
+    v.broadcast(segment(meeting("google_meet", "abc-defg-hij")));
+    expect(await run).toBe(0);
+    // The stuck bot comes first, and the erase failure does not overwrite it.
+    expect(t.text()).toMatch(/\(cleanup: leave failed: .+; transcript delete failed: .+\)/);
+    await v.stop();
+  });
+
   it("ignores the stopped leftover's ended frames after a 409 retry", async () => {
     const v = new FakeVexa();
     let refused = false;
