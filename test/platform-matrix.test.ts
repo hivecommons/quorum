@@ -16,9 +16,9 @@ function read(path: string): string {
 describe("release bundle platform matrix", () => {
   const readme = read("README.md");
 
-  it("README 'Release bundle' names Linux next to the Node 22 floor and the arches", () => {
+  it("README 'Release bundle' names Linux next to the Node 22.19 floor and the arches", () => {
     // The bundle sentence must name the supported OS, not just Node and the arches (#248).
-    expect(readme).toMatch(/one ESM file, Node 22 or later, on Linux amd64 and arm64/);
+    expect(readme).toMatch(/one ESM file, Node 22\.19 or later, on Linux amd64 and arm64/);
   });
 
   it("README states the matrix and the expected degraded mode on other operating systems", () => {
@@ -36,7 +36,7 @@ describe("release bundle platform matrix", () => {
 
   it("release notes and the rollback runbook name the same OS", () => {
     expect(read(".github/workflows/release.yml")).toMatch(
-      /Single-file bundle for Node 22 on Linux \(glibc and musl\), amd64 and arm64\./,
+      /Single-file bundle for Node 22\.19 or later on Linux \(glibc and musl\), amd64 and arm64\./,
     );
     expect(read("runbooks/release-rollback.md")).toMatch(
       /smoke-tests on Linux \(amd64 and arm64\)/,
