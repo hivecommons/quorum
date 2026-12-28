@@ -698,7 +698,7 @@ describe("loadDiscordRuntime", () => {
     try {
       const rt = await loadDiscordRuntime();
       const client = rt.createClient({ messageContent: false }) as unknown as Client;
-      expect(client.rest.agent).toBe(activeEgress()?.dispatcher);
+      expect(client.rest.agent).toBe(activeEgress()?.legacyDispatcher);
       await client.destroy();
     } finally {
       uninstall();

@@ -29,7 +29,7 @@ The decision on which Vexa a standalone consumer runs ([#255](https://github.com
 
 The decision on the release bundle's platform matrix ([#248](https://github.com/hivecommons/quorum/issues/248)) is:
 
-- **Supported: Linux — glibc and musl — on amd64 and arm64.** That is what CI smoke-tests before every release, and it is stated in the README's "Release bundle" section next to the Node 22 floor.
+- **Supported: Linux — glibc and musl — on amd64 and arm64.** That is what CI smoke-tests before every release, and it is stated in the README's "Release bundle" section next to the Node 22.19 floor.
 - **Other operating systems are a documented degraded mode, not a promise.** The bundle runs on macOS and Windows with everything except Discord; Discord answers `platform_unavailable` until `@snazzah/davey` is installed next to the bundle. Widening the matrix (davey publishes prebuilt binaries for both) is a follow-up only if a real non-Linux consumer appears.
 
 ## Self-hosted audio services

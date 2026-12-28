@@ -9,7 +9,7 @@
     "url": "git+https://github.com/hivecommons/quorum.git"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.19.0"
   },
   "bin": {
     "quorum": "dist/quorum.mjs"

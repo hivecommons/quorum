@@ -2,7 +2,13 @@ import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
 import { isIP } from "node:net";
 import { connect as tlsConnect, type ConnectionOptions } from "node:tls";
-import { Agent, buildConnector, setGlobalDispatcher, type Dispatcher } from "undici";
+import {
+  Agent,
+  Dispatcher1Wrapper,
+  buildConnector,
+  setGlobalDispatcher,
+  type Dispatcher,
+} from "undici";
 import { parseNoProxy } from "./noproxy.js";
 import { openTunnel, type EgressProxy } from "./tunnel.js";
 import { Socks5UdpSocket } from "./udp.js";
@@ -27,8 +33,14 @@ export type TunnelFailureListener = (target: string, error: Error) => void;
 export interface Egress {
   /** Opens undici's connections: a tunnel, or a direct one where NO_PROXY says so. */
   connect: Connect;
-  /** For undici clients that take a dispatcher of their own (Discord REST). */
+  /** For undici 8 clients that take a dispatcher of their own. */
   dispatcher: Dispatcher;
+  /**
+   * The same dispatcher for a client that brings an undici older than 8 (Discord REST: discord.js
+   * depends on undici 6). Those drive a dispatcher with the handler interface undici 8 dropped,
+   * and undici 8 refuses such a handler, so they get undici's own wrapper for it (#413).
+   */
+  legacyDispatcher: Dispatcher;
   /** The agent for a websocket URL, or undefined where NO_PROXY says to connect directly. */
   agentFor(url: string | URL): HttpAgent | undefined;
   /** A relayed UDP socket, or undefined when UDP does not go through the proxy. */
@@ -94,9 +106,11 @@ export function createEgress(
   // "*" is the only NO_PROXY entry that can apply to voice UDP: the destination is a bare address
   // Discord hands out, and the socket exists before it is known here.
   const relaysUdp = proxy.protocol === "socks5" && !bypass("*", 0);
+  const agent = new Agent({ connect });
   return {
     connect,
-    dispatcher: new Agent({ connect }),
+    dispatcher: agent,
+    legacyDispatcher: new Dispatcher1Wrapper(agent),
     agentFor(url) {
       const u = new URL(url);
       const secure = u.protocol === "wss:" || u.protocol === "https:";

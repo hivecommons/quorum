@@ -138,7 +138,8 @@ export async function loadDiscordRuntime(): Promise<DiscordRuntime> {
           GatewayIntentBits.GuildMessages,
           ...(messageContent ? [GatewayIntentBits.MessageContent] : []),
         ],
-        ...(egress ? { rest: { agent: egress.dispatcher } } : {}),
+        // discord.js types and drives this with its own undici 6, hence the wrapper and the cast.
+        ...(egress ? { rest: { agent: egress.legacyDispatcher as never } } : {}),
       }) as unknown as ReturnType<DiscordRuntime["createClient"]>,
     voice: {
       joinVoiceChannel: (opts) => {

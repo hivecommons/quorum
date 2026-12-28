@@ -44,7 +44,7 @@ const daveyShim = {
   },
 };
 
-await build({
+const result = await build({
   entryPoints: ["src/bin.ts"],
   outfile: OUT,
   bundle: true,
@@ -54,6 +54,7 @@ await build({
   external: EXTERNAL,
   plugins: [daveyShim, egressShim],
   legalComments: "eof",
+  metafile: true,
   logLevel: "warning",
   // CommonJS globals for inlined CJS code. opusscript's asm.js build (Opus decode and encode for
   // Discord) reads __dirname when it initialises under Node; without it, creating an encoder or
@@ -73,3 +74,14 @@ await build({
 const sha = createHash("sha256").update(readFileSync(OUT)).digest("hex");
 writeFileSync(`${OUT}.sha256`, `${sha}  quorum.mjs\n`);
 console.log(`${OUT} sha256 ${sha}`);
+
+// Size, and how much of it each installed copy of undici takes: discord.js brings its own undici,
+// so a second copy is bundled whenever its major differs from quorum's (#413).
+const output = result.metafile.outputs[OUT];
+const copies = new Map();
+for (const [path, { bytesInOutput }] of Object.entries(output.inputs)) {
+  const root = /^(.*node_modules\/undici)\//.exec(path)?.[1];
+  if (root) copies.set(root, (copies.get(root) ?? 0) + bytesInOutput);
+}
+console.log(`${OUT} ${output.bytes} bytes, ${copies.size} bundled undici copies`);
+for (const [root, bytes] of copies) console.log(`  ${root} ${bytes} bytes`);

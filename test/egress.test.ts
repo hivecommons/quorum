@@ -2,11 +2,13 @@ import { createSocket as createDirectSocket } from "node:dgram";
 import { once } from "node:events";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import type { Client } from "discord.js";
 import { request } from "undici";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { main } from "../src/cli.js";
 import { loadConfig } from "../src/config.js";
+import { loadDiscordRuntime } from "../src/discord/runtime.js";
 import { createSocket } from "../src/egress/dgram.js";
 import { activeEgress, installEgress } from "../src/egress/index.js";
 import { parseNoProxy } from "../src/egress/noproxy.js";
@@ -151,6 +153,22 @@ describe.each(["http", "socks5"] as const)("through a %s proxy", (protocol) => {
     expect(await res.body.text()).toBe("hello");
     expect(new Set(proxy.asked)).toEqual(new Set(["svc.test:80"]));
     expect(proxy.asked.length).toBe(2);
+  });
+
+  // discord.js sends REST requests with its own undici 6, which drives the dispatcher it is given
+  // with the handler interface undici 8 dropped. Only a real request shows that the two fit.
+  it("carries Discord REST, whose undici is older than quorum's", async () => {
+    const rt = await loadDiscordRuntime();
+    const client = rt.createClient({ messageContent: false }) as unknown as Client;
+    try {
+      expect(client.rest.agent).toBe(activeEgress()?.legacyDispatcher);
+      (client.rest.options as { api: string }).api = "http://svc.test";
+      const body = (await client.rest.get("/gateway", { auth: false })) as ArrayBuffer;
+      expect(Buffer.from(body).toString()).toBe("hello");
+      expect(proxy.asked).toEqual(["svc.test:80"]);
+    } finally {
+      await client.destroy();
+    }
   });
 
   it("carries websockets, keeping their options", async () => {

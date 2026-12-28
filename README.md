@@ -26,7 +26,7 @@ Hive is quorum's first consumer, not a requirement. The same server runs standal
 
 Which Vexa to point quorum at is recorded in [docs/vexa-compatibility.md](docs/vexa-compatibility.md): a self-hosted [upstream Vexa](https://github.com/Vexa-ai/vexa) is the supported choice — it serves every tool except spoken replies (`say`, `say.tone`) and in-meeting chat outside Google Meet, which need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until its patches are upstreamed; editing a posted chat line (`chat.edit`) is served by no Vexa. The tools a deployment lacks answer `platform_unavailable` (`say.tone` answers `{played:false}`), never hang or corrupt a transcript.
 
-1. **Get the server.** Node 22 or later and the [release bundle](#release-bundle). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
+1. **Get the server.** Node 22.19 or later and the [release bundle](#release-bundle). Discord additionally needs `@snazzah/davey` installed next to the bundle, as above.
 2. **Write the credentials to files** quorum can read: the bearer token your client will present (`QUORUM_TOKEN_FILE`), the tenant Vexa API key (`QUORUM_VEXA_API_KEY_FILE`, with `QUORUM_VEXA_URL` pointing at your Vexa deployment — see [docs/vexa-compatibility.md](docs/vexa-compatibility.md) for what each choice serves), and for Discord or spoken replies the Discord bot token and the transcription and TTS tokens (`QUORUM_DISCORD_TOKEN_FILE`, `QUORUM_TRANSCRIBE_TOKEN_FILE`, `QUORUM_TTS_TOKEN_FILE`). The [Configuration](#configuration) table below is the same whichever consumer drives the server; secrets are only ever read from files, on use.
 3. **Pick `QUORUM_LISTEN`.** Loopback (the default) when the client runs on the same host. Quorum serves plain HTTP where the bearer token is the only authentication — it never terminates TLS itself — so an off-loopback listener belongs behind a TLS-terminating reverse proxy or tunnel before any client reaches it over a network you do not fully trust; quorum logs a warning saying so when it listens off loopback. See [Putting quorum on a network](#putting-quorum-on-a-network).
 4. **Run it as a service.** With the bundle at `/opt/quorum` and the secret files under `/etc/quorum` (root-owned, readable by the service user):
@@ -223,7 +223,7 @@ node dist/quorum.mjs probe --vexa-url http://127.0.0.1:18056 --vexa-key-file "$k
 
 ## Release bundle
 
-Each release attaches `quorum.mjs` (one ESM file, Node 22 or later, on Linux amd64 and arm64) and `quorum.mjs.sha256`:
+Each release attaches `quorum.mjs` (one ESM file, Node 22.19 or later, on Linux amd64 and arm64) and `quorum.mjs.sha256`:
 
 ```bash
 curl -fsSLO https://github.com/hivecommons/quorum/releases/latest/download/quorum.mjs
