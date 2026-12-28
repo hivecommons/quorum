@@ -38,13 +38,30 @@ export interface Egress {
   /**
    * The same dispatcher for a client that brings an undici older than 8 (Discord REST: discord.js
    * depends on undici 6). Those drive a dispatcher with the handler interface undici 8 dropped,
-   * and undici 8 refuses such a handler, so they get undici's own wrapper for it (#413).
+   * and undici 8 refuses such a handler, so they get undici's own wrapper for it, see
+   * LegacyDispatcher (#413).
    */
   legacyDispatcher: Dispatcher;
   /** The agent for a websocket URL, or undefined where NO_PROXY says to connect directly. */
   agentFor(url: string | URL): HttpAgent | undefined;
   /** A relayed UDP socket, or undefined when UDP does not go through the proxy. */
   udpSocket(): Socks5UdpSocket | undefined;
+}
+
+/**
+ * undici 8's wrapper for clients of an older undici, which translates their handler interface.
+ * One thing it leaves alone: undici 6's request() passes the `dispatcher` option it was called
+ * with on to dispatch(), and undici 8 refuses that option there. It is taken out here.
+ */
+class LegacyDispatcher extends Dispatcher1Wrapper {
+  override dispatch(
+    options: Dispatcher.DispatchOptions,
+    handler: Dispatcher.DispatchHandler,
+  ): boolean {
+    const rest = { ...options } as Dispatcher.DispatchOptions & { dispatcher?: unknown };
+    delete rest.dispatcher;
+    return super.dispatch(rest, handler);
+  }
 }
 
 const HTTP_PORT = 80;
@@ -110,7 +127,7 @@ export function createEgress(
   return {
     connect,
     dispatcher: agent,
-    legacyDispatcher: new Dispatcher1Wrapper(agent),
+    legacyDispatcher: new LegacyDispatcher(agent),
     agentFor(url) {
       const u = new URL(url);
       const secure = u.protocol === "wss:" || u.protocol === "https:";
