@@ -70,13 +70,22 @@ class CounterFamily {
     private readonly help: string,
   ) {}
 
+  /** Creates a series at 0, so a scraper's increase() sees the first event rather than missing it. */
+  seed(labels: Labels): void {
+    this.add(labels, 0);
+  }
+
   inc(labels: Labels): void {
+    this.add(labels, 1);
+  }
+
+  private add(labels: Labels, delta: number): void {
     const k = keyOf(labels);
     const s = this.series.get(k);
     if (s) {
-      s.value += 1;
+      s.value += delta;
     } else {
-      this.series.set(k, { labels, value: 1 });
+      this.series.set(k, { labels, value: delta });
     }
   }
 
@@ -358,6 +367,36 @@ export class Metrics {
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
+    this.seedAlerted(name);
+  }
+
+  /**
+   * The counters the degraded-meeting runbook alerts on, exported at 0 for what `adapter` uses.
+   * A series born at 1 has no earlier sample, so Prometheus would not count that first event.
+   * Seeded per adapter: one that is not configured keeps exporting no series.
+   */
+  private seedAlerted(adapter: AdapterName): void {
+    const services: UpstreamService[] = adapter === "vexa" ? ["vexa"] : ["transcribe", "tts"];
+    for (const service of services) {
+      this.upstreamRequests.seed({ service, outcome: "ok" });
+      this.upstreamRequests.seed({ service, outcome: "error" });
+    }
+    if (adapter === "vexa") {
+      for (const event of ["reconnect", "dropped_frame", "pong_timeout", "error"] as const) {
+        this.vexaWsEvents.seed({ event });
+      }
+      return;
+    }
+    this.segmentsDropped.seed({ adapter });
+    if (adapter === "companion") {
+      this.companionVadDrops.seed({ channel: "call" });
+      this.companionVadDrops.seed({ channel: "mic" });
+      return;
+    }
+    this.audioPacketsDropped.seed({});
+    this.discordVoiceRejoins.seed({});
+    this.sayDeliveryFailures.seed({ reason: "synthesize_skip" });
+    this.sayDeliveryFailures.seed({ reason: "playback_error" });
   }
 
   /**

@@ -255,7 +255,7 @@ describe("companion text segments", () => {
     const metrics = await (
       await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
     ).text();
-    expect(metrics).not.toContain('quorum_transcript_segments_dropped_total{adapter="companion"}');
+    expect(metrics).toContain('quorum_transcript_segments_dropped_total{adapter="companion"} 0');
     sse.close();
   });
 

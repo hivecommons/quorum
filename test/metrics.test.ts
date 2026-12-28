@@ -565,3 +565,59 @@ describe("GET /metrics with upstreams configured", () => {
     }
   });
 });
+
+describe("alerted counters before their first event", () => {
+  const sample = (m: Metrics, series: string) => m.render().includes(`\n${series} 0\n`);
+
+  it.each([
+    [
+      "vexa",
+      [
+        'quorum_upstream_requests_total{service="vexa",outcome="error"}',
+        'quorum_vexa_ws_events_total{event="reconnect"}',
+        'quorum_vexa_ws_events_total{event="dropped_frame"}',
+        'quorum_vexa_ws_events_total{event="pong_timeout"}',
+        'quorum_vexa_ws_events_total{event="error"}',
+      ],
+    ],
+    [
+      "discord",
+      [
+        'quorum_upstream_requests_total{service="transcribe",outcome="error"}',
+        'quorum_upstream_requests_total{service="tts",outcome="error"}',
+        'quorum_transcript_segments_dropped_total{adapter="discord"}',
+        'quorum_say_delivery_failures_total{reason="synthesize_skip"}',
+        'quorum_say_delivery_failures_total{reason="playback_error"}',
+        "quorum_discord_voice_rejoins_total",
+        "quorum_audio_packets_dropped_total",
+      ],
+    ],
+    [
+      "companion",
+      [
+        'quorum_upstream_requests_total{service="transcribe",outcome="error"}',
+        'quorum_transcript_segments_dropped_total{adapter="companion"}',
+        'quorum_companion_vad_dropped_total{channel="call"}',
+        'quorum_companion_vad_dropped_total{channel="mic"}',
+      ],
+    ],
+  ] as const)("exports %s series at 0 once the adapter registers", (adapter, series) => {
+    const m = new Metrics();
+    for (const s of series) {
+      expect(sample(m, s), s).toBe(false);
+    }
+    m.adapter(adapter, () => true);
+    for (const s of series) {
+      expect(sample(m, s), s).toBe(true);
+    }
+  });
+
+  it("exports nothing for adapters that are not configured", () => {
+    const m = new Metrics();
+    m.adapter("vexa", () => true);
+    const text = m.render();
+    expect(text).not.toContain('adapter="companion"');
+    expect(text).not.toContain("quorum_companion_vad_dropped_total{");
+    expect(text).not.toContain("\nquorum_discord_voice_rejoins_total ");
+  });
+});

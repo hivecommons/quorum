@@ -1,0 +1,1 @@
+- The counters the degraded-meeting runbook alerts on now read 0 as soon as their adapter is configured, instead of appearing with their first event. An external Prometheus scraper does not count a series that starts at 1, so the first lost segment, failed `say`, voice rejoin, dropped audio packet or Vexa socket event after a restart could not trip its alert (#409).
