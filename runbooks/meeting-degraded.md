@@ -145,6 +145,9 @@ transcription and TTS) is the central service on LKE, kubectl context `hive-ci`
 ([deploy/hive-oke](../deploy/hive-oke/README.md)). The `hive-ci` commands for the
 gateway become `hive-oke` ones there.
 
+A certificate error on any of the three public hosts is
+[certificate-renewal.md](certificate-renewal.md).
+
 ## Rolling back the meetings service
 
 For a fault that started with a change under `deploy/`. `helm rollback` alone

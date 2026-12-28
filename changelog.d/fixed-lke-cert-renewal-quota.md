@@ -1,0 +1,1 @@
+- The LKE meetings quota now allows cert-manager's solver Services, so the public certificates can renew; a new runbook covers a failing renewal.

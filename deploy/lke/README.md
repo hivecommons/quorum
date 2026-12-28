@@ -122,11 +122,11 @@ also admits the `ingress-nginx` namespace (calico enforces NetworkPolicy; flanne
 hive-oke does not), the LimitRange container ceiling raised to 10Gi for the GPU pods, and
 the GPU tiers are the selected Services rather than pending fallbacks.
 
-Known gap: the ResourceQuota is written by the shared `../base/install.sh`, not rendered
-from this overlay, and it sets `services.nodeports: "0"` on both environments. The
-cert-manager HTTP-01 solver creates a transient NodePort Service, so a 0 quota can block
-certificate issuance for the public ingresses on a fresh rebuild; allowing 2 needs a change
-to the shared installer.
+The ResourceQuota is written by the shared `../base/install.sh`. The cert-manager HTTP-01
+solver creates a transient NodePort Service per host, so this overlay's `values.yaml` allows
+three (`quorum.acmeSolverNodePorts`); hive-oke has no public ingress and keeps 0. If a
+certificate is not renewing, follow
+[runbooks/certificate-renewal.md](../../runbooks/certificate-renewal.md).
 
 The spoke-side wiring (per consuming hive): `HIVE_MEETINGS_VEXA_URL`,
 `HIVE_MEETINGS_TRANSCRIBE_URL`, `HIVE_MEETINGS_TTS_URL` pointing at the three

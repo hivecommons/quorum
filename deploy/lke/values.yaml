@@ -1,6 +1,11 @@
 # lke environment values, layered over deploy/base/values.yaml by install.sh (helm receives both
 # files; this one wins per key). Everything the clusters differ in lives here, not in copies of
 # the base: the node arch and the storage classes of the two stateful services.
+quorum:
+  # One transient solver Service per public host in ingress.yaml: the certificates were issued
+  # close together, so their renewals can overlap.
+  acmeSolverNodePorts: 3
+
 runtime:
   # Spawned bot Pods schedule on amd64 nodes (every lke node today).
   nodeSelector:
