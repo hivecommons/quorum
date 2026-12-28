@@ -13,6 +13,11 @@ updates:
       # supports them; bundling one into the group breaks `npm ci`.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # undici majors must wait until discord.js depends on the same major: its REST
+      # client drives quorum's egress dispatcher with its own undici 6, and undici 8
+      # dispatchers have another handler interface (#403, tracked in #413).
+      - dependency-name: undici
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /tools/betty-sim
     schedule:
