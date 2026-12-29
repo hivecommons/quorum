@@ -13,6 +13,28 @@ function read(path: string): string {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 }
 
+function workflowJob(path: string, name: string): string {
+  const jobs = read(path).split(/\n(?= {2}[\w-]+:\n)/);
+  return jobs.find((job) => job.startsWith(`  ${name}:\n`)) ?? "";
+}
+
+describe("Node major matrix", () => {
+  const { engines } = JSON.parse(read("package.json")) as { engines: { node: string } };
+  const floor = Number(/^>=(\d+)/.exec(engines.node)?.[1]);
+
+  // #461: engines.node has no ceiling, so testing only the floor major hides newer breakage.
+  it.each([
+    [".github/workflows/ci.yml", "test"],
+    [".github/workflows/release.yml", "smoke"],
+  ])("%s job '%s' runs the floor major and a newer one", (path, name) => {
+    const job = workflowJob(path, name);
+    const majors = /\n +node: \[([\d, ]+)\]\n/.exec(job)?.[1]?.split(",").map(Number) ?? [];
+    expect(majors).toContain(floor);
+    expect(Math.max(...majors)).toBeGreaterThan(floor);
+    expect(job).toMatch(/node-version: \$\{\{ matrix\.node \}\}\n/);
+  });
+});
+
 describe("release bundle platform matrix", () => {
   const readme = read("README.md");
 

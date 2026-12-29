@@ -3,7 +3,8 @@
 // It accepts every bot, walks it joining -> awaiting_admission -> active over /ws, then sends a
 // transcript line and a chat line every few seconds. See README "Local development".
 // FAKE_VEXA_PORT (0 picks a free port, reported on the startup line), FAKE_VEXA_KEY,
-// FAKE_VEXA_STEP_MS and FAKE_VEXA_LINE_MS override the defaults; test/dev-fake-vexa.test.ts
+// FAKE_VEXA_STEP_MS and FAKE_VEXA_LINE_MS override the defaults, and FAKE_VEXA_LINE_CHARS pads
+// each transcript line to that length (scripts/load-meetings.mjs); test/dev-fake-vexa.test.ts
 // spawns this script with fast timings so the two fakes cannot drift apart.
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
@@ -12,6 +13,7 @@ const PORT = Number(process.env.FAKE_VEXA_PORT ?? 18056);
 const KEY = process.env.FAKE_VEXA_KEY ?? "dev-key";
 const STEP_MS = Number(process.env.FAKE_VEXA_STEP_MS ?? 1500);
 const LINE_MS = Number(process.env.FAKE_VEXA_LINE_MS ?? 4000);
+const LINE_CHARS = Number(process.env.FAKE_VEXA_LINE_CHARS ?? 0);
 const rows = [];
 let nextId = 1;
 
@@ -76,7 +78,7 @@ wss.on("connection", (ws, req) => {
           const seg = {
             segment_id: `dev:${n}`,
             speaker: n % 2 ? "Alice" : "Bob",
-            text: `Line ${n} of the fake meeting.`,
+            text: `Line ${n} of the fake meeting.`.padEnd(LINE_CHARS, " and so on"),
             start: n * 4,
             end: n * 4 + 3,
             completed: true,

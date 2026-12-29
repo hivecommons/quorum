@@ -3,8 +3,10 @@
 // Checks `version`, then `serve`: /healthz, bearer auth, MCP initialize, tools/list and one
 // tools/call, and whether the Discord runtime loads (it needs @snazzah/davey next to the bundle).
 // Also checks that RNNoise, the Discord receive default, is inlined with its WASM and license
-// notice.
-import { spawn } from "node:child_process";
+// notice, and the process wiring of src/bin.ts: a failed command exits non-zero, and SIGTERM
+// closes the server and exits 0.
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -50,6 +52,18 @@ const version = execFileSync(process.execPath, [bin, "version"], {
 if (!/^\d+\.\d+\.\d+/.test(version)) fail(`version printed ${JSON.stringify(version)}`);
 console.log(`smoke: version ${version}`);
 
+const unconfigured = spawnSync(process.execPath, [bin, "serve"], {
+  cwd: dir,
+  env: { PATH: process.env.PATH },
+  encoding: "utf8",
+  timeout: 15_000,
+});
+if (unconfigured.status !== 1 || !unconfigured.stderr.includes("QUORUM_TOKEN_FILE"))
+  fail(
+    `serve without configuration exited ${unconfigured.signal ?? unconfigured.status}\n${unconfigured.stderr}`,
+  );
+console.log("smoke: serve without configuration exits 1");
+
 const token = "smoke-token-0123456789";
 writeFileSync(join(dir, "token"), token);
 writeFileSync(join(dir, "discord"), "not-a-real-discord-token");
@@ -65,6 +79,10 @@ const child = spawn(process.execPath, [bin, "serve"], {
   },
   stdio: ["ignore", "inherit", "pipe"],
 });
+// A failed check exits this script at once; never leave the server running behind it.
+process.on("exit", () => child.kill("SIGKILL"));
+// "close" rather than "exit": it fires once stderr is drained, so `logs` is complete by then.
+const closed = once(child, "close");
 let logs = "";
 child.stderr.on("data", (d) => (logs += d.toString()));
 const base = `http://127.0.0.1:${PORT}`;
@@ -139,6 +157,22 @@ try {
   )
     fail(`tools/call meeting.status: ${JSON.stringify(call)}`);
   console.log(`smoke: tools/call ok, ${envelope.error.code} for an unknown meeting id`);
+  // A pending scheduled join makes close() observable: shutdown logs the joins it drops.
+  const scheduled = await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "meeting.schedule",
+        arguments: { platform: "companion", display_name: "smoke", at: "2099-01-01T00:00:00Z" },
+      },
+    }),
+  }).then((r) => r.json());
+  if (scheduled?.result?.structuredContent?.ok !== true)
+    fail(`tools/call meeting.schedule: ${JSON.stringify(scheduled)}`);
   const expected = withDavey ? "discord login failed" : "discord disabled";
   await waitFor(() => logs.includes(expected), 30_000, `log line "${expected}"`);
   console.log(
@@ -147,4 +181,11 @@ try {
 } finally {
   child.kill("SIGTERM");
 }
+// unref: the running child keeps the loop alive, so the timer must not outlive a clean exit.
+setTimeout(() => fail(`serve still running 15 s after SIGTERM\n${logs}`), 15_000).unref();
+const [code, signal] = await closed;
+if (code !== 0) fail(`serve exited ${signal ?? code} on SIGTERM\n${logs}`);
+if (!logs.includes("scheduled joins dropped at shutdown"))
+  fail(`serve exited on SIGTERM without running close()\n${logs}`);
+console.log("smoke: SIGTERM closed the server, exit 0");
 console.log("smoke: PASS");
