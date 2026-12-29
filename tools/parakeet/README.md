@@ -6,8 +6,11 @@ Parakeet TDT 0.6B v3 a better speech-to-text model for Betty than the realtime t
 `base.en`, and what would it cost on a server and on a laptop?
 
 **Dormant by decision on 2026-12-28, see [#205](https://github.com/hivecommons/quorum/issues/205).**
-Against the deployed `base.en` tier with the production prompt, Parakeet did not win: 8.0% word
-error rate (recorded below) against 7.7%, and worse in noise. The realtime tier stays on `base.en`.
+Against the deployed `base.en` tier with the production prompt, the Parakeet export measured below
+did not win: 8.0% word error rate against 7.7%, and worse in noise. The realtime tier stays on
+`base.en`. A re-run the same day with upstream's newer export was closer: Parakeet 6.7% against
+7.6% overall, 6.7% against 9.8% through laptop speakers, and level in noise at 7.7%. The agreed
+rule needed a win in noise too, so the decision did not change.
 The bench still runs, for anyone who wants to re-check: see
 [Bench from inside the cluster](#bench-from-inside-the-cluster).
 
@@ -215,7 +218,7 @@ hotword biasing. If it does not, the realtime tier stays on `base.en`.
 
 This is the way to run the bench without copying the service token anywhere. `bench-job.yaml` is a
 Kubernetes Job that runs in the namespace holding the token's Secret and reads it by reference. It
-also scores Parakeet and the local `base.en` on the same fixture. It takes about 5 minutes and
+also scores Parakeet and the local `base.en` on the same fixture. It takes a few minutes and
 sends the service 80 short clips, one at a time, so avoid running it during a meeting.
 
 Fill in these five values. The first four describe your own deployment:
