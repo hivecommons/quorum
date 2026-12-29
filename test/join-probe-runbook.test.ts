@@ -16,3 +16,20 @@ describe("join probe runbook on a green run", () => {
     expect(section).toContain(notice);
   });
 });
+
+// The workflow probes whichever JOIN_PROBE_<PLATFORM>_URL secrets are set, so one platform is a
+// valid standing configuration; full-matrix setup is not a precondition for the guard to exist
+// (#473 scopes #406's owner step to the minimum viable probe).
+describe("join probe runbook setup scoping", () => {
+  const at = runbook.indexOf("## Setup");
+  const section = at === -1 ? "" : runbook.slice(at);
+
+  it("scopes the owner setup to the minimum viable standing configuration", () => {
+    expect(section).toContain("minimum viable");
+    expect(section).toContain("one platform");
+  });
+
+  it("names the workflow's real skip condition, not all secrets at once", () => {
+    expect(section).toContain("at least one platform URL");
+  });
+});

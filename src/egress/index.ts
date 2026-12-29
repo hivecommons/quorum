@@ -16,8 +16,8 @@ import { Socks5UdpSocket } from "./udp.js";
 type Connect = buildConnector.connector;
 
 /**
- * Hears why undici got no tunnel. The callers of fetch report only that the service was
- * unreachable, so the proxy's own reason is known nowhere else.
+ * Hears why a TCP connection (undici or websocket) got no tunnel. The callers of fetch report only
+ * that the service was unreachable, so the proxy's own reason is known nowhere else.
  */
 export type TunnelFailureListener = (target: string, error: Error) => void;
 
@@ -68,11 +68,16 @@ const HTTP_PORT = 80;
 const HTTPS_PORT = 443;
 
 /** An http.Agent whose connections are tunnels, with TLS to the target inside when `secure`. */
-function tunnelAgent(proxy: EgressProxy, secure: boolean): HttpAgent {
+function tunnelAgent(
+  proxy: EgressProxy,
+  secure: boolean,
+  onTunnelFailure?: TunnelFailureListener,
+): HttpAgent {
   const agent = secure ? new HttpsAgent() : new HttpAgent();
   agent.createConnection = (options, callback) => {
     const host = options.host ?? "";
-    openTunnel(proxy, { host, port: Number(options.port) }).then(
+    const port = Number(options.port);
+    openTunnel(proxy, { host, port }).then(
       (socket) => {
         if (!secure) {
           callback?.(null, socket);
@@ -82,7 +87,11 @@ function tunnelAgent(proxy: EgressProxy, secure: boolean): HttpAgent {
         const servername = tls.servername ?? (isIP(host) ? "" : host);
         callback?.(null, tlsConnect({ ...tls, path: undefined, servername, socket }));
       },
-      (err: Error) => callback?.(err, undefined as never),
+      (err: Error) => {
+        // Bracketed like the undici path's hostname, so one destination reads the same on both.
+        onTunnelFailure?.(`${isIP(host) === 6 ? `[${host}]` : host}:${port}`, err);
+        callback?.(err, undefined as never);
+      },
     );
     return undefined;
   };
@@ -118,8 +127,8 @@ export function createEgress(
       },
     );
   };
-  const plainAgent = tunnelAgent(proxy, false);
-  const secureAgent = tunnelAgent(proxy, true);
+  const plainAgent = tunnelAgent(proxy, false, onTunnelFailure);
+  const secureAgent = tunnelAgent(proxy, true, onTunnelFailure);
   // "*" is the only NO_PROXY entry that can apply to voice UDP: the destination is a bare address
   // Discord hands out, and the socket exists before it is known here.
   const relaysUdp = proxy.protocol === "socks5" && !bypass("*", 0);

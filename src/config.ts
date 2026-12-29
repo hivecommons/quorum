@@ -244,8 +244,8 @@ export interface Config {
   /**
    * Most meetings one process holds at once, counting every meeting not yet ended, failed or
    * blocked (QUORUM_MAX_MEETINGS). A join past it answers rate_limited instead of degrading
-   * silently; a scheduled join that fires at the cap fails the same way. A starting envelope,
-   * not a measured one: raise it once headroom numbers exist (#247).
+   * silently; a scheduled join that fires at the cap fails the same way. The default is measured
+   * for the Vexa platforms only, not Discord or companion audio (runbooks/meeting-envelope.md).
    */
   maxMeetings: number;
   /**

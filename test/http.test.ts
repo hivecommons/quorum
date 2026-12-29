@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PlatformAdapter } from "../src/adapter.js";
 import { loadConfig } from "../src/config.js";
@@ -60,6 +61,26 @@ function rawRequest(
     req.on("error", reject);
     if (body !== undefined) req.write(body);
     req.end();
+  });
+}
+
+/**
+ * TLS handshake bytes straight at the cleartext listener — a proxy forwarding TLS instead of
+ * terminating it — whose request never parses, so no route, no 401 and no /mcp counter can
+ * see it. Resolves with whatever the listener answered before closing the socket.
+ */
+function sendTlsGarbage(hh: Harness = h): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(hh.q.url);
+    const socket = connect({ host: u.hostname, port: Number(u.port) }, () => {
+      socket.write(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x5a, 0x01, 0x00, 0x00, 0x46]));
+    });
+    socket.on("data", (d: Buffer) => {
+      resolve(d.toString());
+      socket.destroy();
+    });
+    socket.on("error", reject);
+    socket.on("close", () => resolve(""));
   });
 }
 
@@ -227,6 +248,29 @@ describe("HTTP surface", () => {
       expect(text).toContain('quorum_http_events_rejected_total{status="400"} 1');
       expect(text).toContain('quorum_http_events_rejected_total{status="404"} 1');
       expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    } finally {
+      await h2.close();
+    }
+  });
+
+  it("refuses pre-parse garbage with a raw 400, one warn line a minute and a counter", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      // Two refusals inside one minute: each socket still gets the raw 400 Node's default sent.
+      expect(await sendTlsGarbage(h2)).toContain("HTTP/1.1 400 Bad Request");
+      expect(await sendTlsGarbage(h2)).toContain("HTTP/1.1 400 Bad Request");
+      const warns = lines.filter((l) => l.msg === "http client error");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", code: expect.any(String) });
+      expect(typeof warns[0]?.remote).toBe("string");
+      // Never any request bytes: the garbage itself must not reach a log line.
+      expect(JSON.stringify(lines)).not.toContain("160301005a");
+      const scrape = await fetch(h2.q.url + "/metrics", {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(await scrape.text()).toContain("quorum_http_client_errors_total 2");
     } finally {
       await h2.close();
     }

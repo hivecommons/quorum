@@ -1,0 +1,1 @@
+The two chat gaps on Vexa now have a recorded decision (#468). Zoom in-meeting chat is wanted and arrives with the fork's port onto upstream's Vexa 1.0 tree, which already has a Zoom chat sender; until then the join notice cannot be posted on Zoom and the operator gives it another way. A Vexa edit route for `chat.edit` is declined until the second-consumer signal fires.

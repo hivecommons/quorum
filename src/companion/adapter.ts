@@ -22,6 +22,7 @@ import {
   type Utterance,
   type VadDrop,
 } from "./segmenter.js";
+import { CompanionTone } from "./tone.js";
 
 /**
  * The `companion` platform: a desktop app on a person's own computer captures their meeting
@@ -272,8 +273,8 @@ interface Live {
   readSeq: number;
   /** When the companion last fetched its outbox (undefined: never). */
   polledAt: number | undefined;
-  /** When the pending listening tone was asked for (undefined: none pending). */
-  toneAt: number | undefined;
+  /** The listening tone waiting to be fetched, and the count of what became of each one. */
+  tone: CompanionTone;
   /** Transcriptions run one after another so segments stay in spoken order. */
   chain: Promise<void>;
   /** Joined with speech_allowed: say hands lines to the companion to play. */
@@ -345,7 +346,7 @@ export class CompanionAdapter implements PlatformAdapter {
       outboxWarnAt: undefined,
       readSeq: 0,
       polledAt: undefined,
-      toneAt: undefined,
+      tone: new CompanionTone(meeting.id, this.opts),
       chain: Promise.resolve(),
       speechAllowed: args.speechAllowed === true,
       speechSeq: 0,
@@ -755,8 +756,7 @@ export class CompanionAdapter implements PlatformAdapter {
     }
     const now = this.now();
     live.polledAt = now;
-    const tone = this.toneFresh(live, now);
-    live.toneAt = undefined;
+    const tone = live.tone.take(now);
     const lines = live.outbox.filter((l) => l.seq > after);
     const last = lines.at(-1);
     if (last && last.seq > live.readSeq) {
@@ -845,11 +845,6 @@ export class CompanionAdapter implements PlatformAdapter {
     live.speech?.settle(new QuorumError("not_live", "the meeting ended before the line played"));
   }
 
-  /** Whether a pending tone is still worth playing. */
-  private toneFresh(live: Live, now: number): boolean {
-    return live.toneAt !== undefined && now - live.toneAt <= this.opts.config.companionToneTtlMs;
-  }
-
   /**
    * Asks the companion to play the listening tone. Played (true) only while the companion is
    * connected, i.e. it fetched its outbox within QUORUM_COMPANION_CONNECTED_MS; dropped (false)
@@ -862,13 +857,15 @@ export class CompanionAdapter implements PlatformAdapter {
       return false;
     }
     const now = this.now();
-    if (!this.companionConnected(live, now) || live.speech) {
+    live.tone.expire(now);
+    if (live.speech || live.tone.pending) {
       return false;
     }
-    if (this.toneFresh(live, now)) {
+    if (!this.companionConnected(live, now)) {
+      live.tone.drop("the companion is not fetching its outbox", now);
       return false;
     }
-    live.toneAt = now;
+    live.tone.ask(now);
     return true;
   }
 
@@ -882,6 +879,7 @@ export class CompanionAdapter implements PlatformAdapter {
         }
       }
       await live.chain;
+      live.tone.expire(this.now());
       this.dropSpeech(live);
       this.live.delete(meeting.id);
     }
@@ -1090,6 +1088,7 @@ export class CompanionAdapter implements PlatformAdapter {
   async erase(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     if (live) {
+      live.tone.expire(this.now());
       this.dropSpeech(live);
     }
     this.live.delete(meeting.id);

@@ -287,19 +287,72 @@ describe("companion listening tone", () => {
 
   async function rig() {
     const clock = { ms: T0 };
+    const warns: Record<string, unknown>[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }),
+    };
+    const metrics = new Metrics();
     const adapter = new CompanionAdapter({
       config: loadConfig({
         QUORUM_COMPANION_CONNECTED_MS: String(CONNECTED_MS),
         QUORUM_COMPANION_TONE_TTL_MS: String(TTL_MS),
       }),
-      log: silentLogger,
+      log,
+      metrics,
       transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
       now: () => clock.ms,
     });
     const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
     await adapter.join(meeting, { displayName: "Betty", voice: false });
-    return { adapter, meeting, clock };
+    const counted = (outcome: "played" | "dropped"): number =>
+      Number(
+        new RegExp(
+          `quorum_say_tones_total\\{platform="companion",outcome="${outcome}"\\} (\\d+)`,
+        ).exec(metrics.render())?.[1] ?? 0,
+      );
+    return { adapter, meeting, clock, warns, counted };
   }
+
+  it("counts each tone once, played when fetched and dropped when it cannot be", async () => {
+    const r = await rig();
+    // Nobody is fetching.
+    await r.adapter.tone(r.meeting);
+    expect(r.counted("dropped")).toBe(1);
+    r.adapter.outbox(r.meeting, 0);
+    await r.adapter.tone(r.meeting);
+    // One already waits: deliberately skipped, not a drop.
+    await r.adapter.tone(r.meeting);
+    r.adapter.outbox(r.meeting, 0);
+    r.adapter.outbox(r.meeting, 0);
+    expect([r.counted("played"), r.counted("dropped")]).toEqual([1, 1]);
+    // Asked for, then fetched too late.
+    await r.adapter.tone(r.meeting);
+    r.clock.ms += TTL_MS + 1;
+    r.adapter.outbox(r.meeting, 0);
+    r.adapter.outbox(r.meeting, 0);
+    expect([r.counted("played"), r.counted("dropped")]).toEqual([1, 2]);
+    // Asked for, expired, and never fetched: the end of the meeting counts it.
+    await r.adapter.tone(r.meeting);
+    r.clock.ms += TTL_MS + 1;
+    await r.adapter.leave(r.meeting);
+    expect([r.counted("played"), r.counted("dropped")]).toEqual([1, 3]);
+  });
+
+  it("warns about dropped tones at most once a minute, with how many were dropped", async () => {
+    const r = await rig();
+    for (let i = 0; i < 3; i++) await r.adapter.tone(r.meeting);
+    r.clock.ms += 60_000;
+    await r.adapter.tone(r.meeting);
+    expect(r.warns).toEqual([
+      expect.objectContaining({
+        msg: "companion: listening tone not played",
+        meeting_id: r.meeting.id,
+        dropped: 1,
+      }),
+      expect.objectContaining({ dropped: 3 }),
+    ]);
+  });
 
   it("is dropped until the companion is fetching its outbox, then delivered once", async () => {
     const r = await rig();

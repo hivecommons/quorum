@@ -2,6 +2,6 @@
 # line count; unlisted src/ TypeScript files may not pass 800 lines. The check runs as the last
 # step of `npm run lint` (scripts/check-file-size-ratchet.mjs) and prints the exact line to
 # change when a listed file shrinks or disappears — lower or drop it in the same pull request.
-1107 src/companion/adapter.ts
-1052 src/vexa/adapter.ts
+1106 src/companion/adapter.ts
+1048 src/vexa/adapter.ts
 917 src/discord/adapter.ts

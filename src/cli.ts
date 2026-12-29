@@ -1,6 +1,7 @@
 import { loadConfig, loadEgress, type Config } from "./config.js";
 import { installEgress, type TunnelFailureListener } from "./egress/index.js";
 import { createLogger, parseLevel, type Logger } from "./log.js";
+import { Metrics } from "./metrics.js";
 import { startQuorum, type AdapterFactory, type RunningQuorum } from "./app.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 import { discordAdapters } from "./discord/index.js";
@@ -81,11 +82,13 @@ export async function main(argv: string[], io: CliIo): Promise<number | RunningQ
       );
     }
   }
-  const stopEgress = startEgress(config, (target, error) =>
-    log.warn("egress proxy tunnel failed", { target, error: error.message }),
-  );
+  const metrics = new Metrics();
+  const stopEgress = startEgress(config, (target, error) => {
+    metrics.egressTunnelFailed();
+    log.warn("egress proxy tunnel failed", { target, error: error.message });
+  });
   try {
-    const running = await startQuorum(config, log, io.adapters ?? discordAdapters());
+    const running = await startQuorum(config, log, io.adapters ?? discordAdapters(), metrics);
     return {
       ...running,
       close: async () => {

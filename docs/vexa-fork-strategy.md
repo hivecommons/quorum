@@ -236,6 +236,12 @@ decided in [#438](https://github.com/hivecommons/quorum/issues/438)):
    resumes after the port (#27483 step 5; with the fork's `main` back on the
    1.0 line the merge should be small again).
 
+Zoom meeting chat needs no row in that table and no carry. The pre-1.0 fork has
+no Zoom chat sender, upstream's 1.0 tree does, so the port brings it with the
+base ([#468](https://github.com/hivecommons/quorum/issues/468), recorded in
+[roadmap.md](roadmap.md#the-two-chat-gaps-on-vexa)). What the port has to show
+for it is a line confirmed in a live Zoom meeting.
+
 Each offer remains a normal upstream contribution from the fork's contributors;
 it needs no coordination from quorum beyond this page. The first offer of any
 kind waits on the rights path parked in

@@ -313,7 +313,8 @@ export function meetingIdForLog(
  * One log line per tool call: tool, outcome, error code, duration and, when the call names one,
  * the meeting it is about, so a failure can be attributed to a meeting with several live. The
  * tool name comes from the client, so anything outside the contract list is logged as "unknown"
- * to keep the value set bounded. Arguments and results are otherwise never logged.
+ * to keep the value set bounded. Arguments and results are otherwise never logged, except
+ * say.tone's boolean `played`: a chime that did not play still answers ok.
  */
 export function logToolCall(
   log: Logger,
@@ -327,6 +328,9 @@ export function logToolCall(
     ok: result.ok,
     ...(meetingId === undefined ? {} : { meeting_id: meetingId }),
     ...(result.ok ? {} : { error_code: result.error.code }),
+    ...(name === "say.tone" && result.ok
+      ? { played: (result as { played?: unknown }).played === true }
+      : {}),
     duration_ms: Math.round(durationMs),
   };
   if (result.ok) {

@@ -220,7 +220,7 @@ describe.each(["http", "socks5"] as const)("through a %s proxy", (protocol) => {
     expect(err.message).toMatch(/egress proxy refused blocked\.test:443/);
   });
 
-  it("tells the listener why fetch got no tunnel", async () => {
+  it("tells the listener why fetch or a websocket got no tunnel", async () => {
     const failures: [string, string][] = [];
     const undo = installEgress(proxy.address, "", (target, e) =>
       failures.push([target, e.message]),
@@ -228,8 +228,13 @@ describe.each(["http", "socks5"] as const)("through a %s proxy", (protocol) => {
     await (await fetch("http://svc.test/")).text();
     expect(failures).toEqual([]);
     await expect(fetch("http://blocked.test/")).rejects.toThrow("fetch failed");
+    for (const url of ["ws://blocked.test/", "wss://[2001:db8::1]/"]) {
+      await once(new WebSocket(url), "error");
+    }
     expect(failures).toEqual([
       ["blocked.test:80", expect.stringMatching(/egress proxy refused blocked\.test:80/)],
+      ["blocked.test:80", expect.stringMatching(/egress proxy refused blocked\.test:80/)],
+      ["[2001:db8::1]:443", expect.stringMatching(/egress proxy refused/)],
     ]);
     undo();
   });
@@ -503,8 +508,16 @@ describe("quorum serve and probe", () => {
       QUORUM_EGRESS_PROXY: proxy.url,
     };
     const running = (await main(["serve"], io(env))) as RunningQuorum;
+    const failures = async (): Promise<string | undefined> => {
+      const res = await fetch(`${running.url}/metrics`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      return /^quorum_egress_tunnel_failures_total (\d+)$/m.exec(await res.text())?.[1];
+    };
     try {
+      expect(await failures()).toBe("0");
       await expect(fetch("http://blocked.test/")).rejects.toThrow();
+      expect(await failures()).toBe("1");
       expect(logs).toContainEqual({
         level: "warn",
         msg: "egress proxy tunnel failed",
@@ -513,6 +526,8 @@ describe("quorum serve and probe", () => {
           error: expect.stringMatching(/egress proxy refused blocked\.test:80/),
         },
       });
+      await once(new WebSocket("wss://blocked.test/"), "error");
+      expect(await failures()).toBe("2");
     } finally {
       await running.close();
     }

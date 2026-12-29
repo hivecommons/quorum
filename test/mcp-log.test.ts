@@ -32,6 +32,16 @@ describe("logToolCall", () => {
     expect(lines[0]).toMatchObject({ tool: "unknown" });
   });
 
+  it("logs whether say.tone played, since a dropped chime still answers ok", () => {
+    const { lines, log } = capture();
+    logToolCall(log, "say.tone", success({ played: false }), 1);
+    logToolCall(log, "say.tone", failure("not_live", "x"), 1);
+    logToolCall(log, "say", success({ played: true }), 1);
+    expect(lines[0]).toMatchObject({ tool: "say.tone", ok: true, played: false });
+    expect(lines[1]).not.toHaveProperty("played");
+    expect(lines[2]).not.toHaveProperty("played");
+  });
+
   it("logs the meeting the call is about when it has one", () => {
     const { lines, log } = capture();
     logToolCall(log, "say", failure("upstream_error", "secret detail"), 3, "m_abc123XYZ");

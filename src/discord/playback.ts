@@ -157,19 +157,31 @@ export async function playListeningTone(ctx: PlaybackContext, meeting: Meeting):
   try {
     live.toning = true;
     void playClip(ctx, live, upsampleToStereo48k(ctx.tonePcm())).then(
-      () => {
+      (failure) => {
         live.toning = false;
+        if (failure === undefined) {
+          ctx.opts.metrics?.sayTone("discord", "played");
+        } else {
+          toneNotPlayed(ctx, meeting, failure);
+        }
       },
-      () => {
+      (err: unknown) => {
         live.toning = false;
+        toneNotPlayed(ctx, meeting, String(err));
       },
     );
     return true;
   } catch (err) {
     live.toning = false;
-    ctx.opts.log.warn("discord: listening tone not played", { error: String(err) });
+    toneNotPlayed(ctx, meeting, String(err));
     return false;
   }
+}
+
+/** A tone the bot tried to play and could not; say.tone may already have answered played:true. */
+function toneNotPlayed(ctx: PlaybackContext, meeting: Meeting, error: string): void {
+  ctx.opts.metrics?.sayTone("discord", "dropped");
+  ctx.opts.log.warn("discord: listening tone not played", { meeting_id: meeting.id, error });
 }
 
 /** Synthesizes fixed lines into the clip cache in the background (say.prewarm). */
@@ -270,8 +282,11 @@ async function playQueued(ctx: PlaybackContext, meeting: Meeting, live: Live): P
   }
 }
 
-/** Plays one clip and resolves when the player is idle again (or a safety timeout passes). */
-function playClip(ctx: PlaybackContext, live: Live, pcm: Buffer): Promise<void> {
+/**
+ * Plays one clip and resolves when the player is idle again (or a safety timeout passes), with
+ * why the clip was not played; undefined when it was. Never rejects on a player failure.
+ */
+function playClip(ctx: PlaybackContext, live: Live, pcm: Buffer): Promise<string | undefined> {
   const player = live.player as AudioPlayerLike;
   const { runtime } = ctx.opts;
   const frames = pcmFrames(pcm);
@@ -301,20 +316,35 @@ function playClip(ctx: PlaybackContext, live: Live, pcm: Buffer): Promise<void> 
       cb(err);
     },
   });
-  return new Promise<void>((resolve) => {
+  return new Promise((resolve) => {
     const idle = runtime.voice.PlayerIdle;
-    const timer = setTimeout(done, frames.length * OPUS_FRAME_MS + PLAYBACK_GRACE_MS);
+    let failure: string | undefined;
+    const timer = setTimeout(
+      () => {
+        failure ??= "the player did not finish the clip";
+        done();
+      },
+      frames.length * OPUS_FRAME_MS + PLAYBACK_GRACE_MS,
+    );
     timer.unref();
+    // The player reports a broken stream here and then goes idle; the adapter's own listener
+    // logs and counts it.
+    function failed(err: Error): void {
+      failure = err.message;
+    }
     function done(): void {
       clearTimeout(timer);
       player.off(idle, done);
+      player.off("error", failed);
       stream.destroy();
-      resolve();
+      resolve(failure);
     }
     player.once(idle, done);
+    player.on("error", failed);
     try {
       player.play(runtime.voice.createOpusResource(stream));
     } catch (err) {
+      failure = String(err);
       ctx.opts.metrics?.sayDeliveryFailed("playback_error");
       ctx.opts.log.warn("discord: speech playback failed", { error: String(err) });
       done();

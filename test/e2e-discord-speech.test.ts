@@ -683,12 +683,42 @@ describe("Discord listening tone", () => {
   });
 
   it("answers without an error when the player fails, and frees the player for the next tone", async () => {
-    await boot(ttsEnv());
+    const warns: Record<string, unknown>[] = [];
+    await boot(ttsEnv(), {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }),
+    });
     const id = await joinDiscord();
+    const metrics = async (): Promise<string> =>
+      (
+        await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
     player().playError = new Error("boom");
     expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
     // The failed play frees the player: a tone right after is allowed again.
     await new Promise((r) => setImmediate(r));
     expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
+    await new Promise((r) => setImmediate(r));
+    expect(await metrics()).toContain(
+      'quorum_say_tones_total{platform="discord",outcome="dropped"} 2',
+    );
+    expect(warns).toContainEqual({
+      msg: "discord: listening tone not played",
+      meeting_id: id,
+      error: "Error: boom",
+    });
+
+    // A stream the player breaks on after taking it is dropped too; a finished one played.
+    player().playError = undefined;
+    await H().call("say.tone", { meeting_id: id });
+    player().emit("error", new Error("resource ended early"));
+    player().finish();
+    await new Promise((r) => setImmediate(r));
+    await H().call("say.tone", { meeting_id: id });
+    player().finish();
+    await new Promise((r) => setImmediate(r));
+    const text = await metrics();
+    expect(text).toContain('quorum_say_tones_total{platform="discord",outcome="dropped"} 3');
+    expect(text).toContain('quorum_say_tones_total{platform="discord",outcome="played"} 1');
   });
 });

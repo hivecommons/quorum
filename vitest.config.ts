@@ -13,7 +13,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      // The executable entry only wires process signals to cli.main, which is tested directly.
+      // The executable entry only wires process signals and exit codes to cli.main, which is tested
+      // directly; scripts/smoke.mjs asserts that wiring against the built bundle.
       exclude: ["src/bin.ts"],
       reporter: ["text", "json-summary", "lcov"],
       thresholds: {

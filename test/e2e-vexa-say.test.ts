@@ -1,7 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
-import { startHarness, tempDir, until, writeSecret, type Harness } from "./helpers/harness.js";
+import {
+  startHarness,
+  tempDir,
+  TOKEN,
+  until,
+  writeSecret,
+  type Harness,
+} from "./helpers/harness.js";
 
 const fake = new FakeVexa();
 let h: Harness;
@@ -139,6 +146,12 @@ describe("say", () => {
     // A bot that refuses it (not admitted) is a dropped tone, not an error.
     fake.on("POST", /\/speak$/, { status: 409, body: { detail: "not admitted" } });
     expect(await h.call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: false });
+    // The two chimes sent to the bot count; the deliberate skips do not.
+    const metrics = await (
+      await fetch(h.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_tones_total{platform="vexa",outcome="played"} 1');
+    expect(metrics).toContain('quorum_say_tones_total{platform="vexa",outcome="dropped"} 1');
     // Unknown meeting.
     expect(await h.call("say.tone", { meeting_id: "m_missing" })).toMatchObject({
       ok: false,

@@ -5,13 +5,13 @@ The standalone story ([README, "Running quorum without hive"](../README.md#runni
 `QUORUM_VEXA_URL` at "your Vexa deployment". This page is what that sentence means, decided in
 [#255](https://github.com/hivecommons/quorum/issues/255): **a self-hosted
 [Vexa-ai/vexa](https://github.com/Vexa-ai/vexa) is the supported gateway for a standalone
-consumer, for everything except spoken replies and in-meeting chat outside Google Meet (and `chat.edit`,
-which no Vexa serves) — those
-need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until the port onto
+consumer, for everything except spoken replies and Teams in-meeting chat, which on the pre-1.0
+line need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until the port onto
 upstream's 1.0 tree and the upstream offers cut from it land them
-([vexa-fork-strategy.md](vexa-fork-strategy.md)).** The shared deployment the project
-itself runs is that fork; an operator who does not want a hive-built deployment layer runs
-upstream and reads the table below.
+([vexa-fork-strategy.md](vexa-fork-strategy.md)).** Two things the fork does not add: no pre-1.0
+Vexa serves Zoom chat, and no Vexa serves `chat.edit`. The shared deployment the project itself
+runs is that fork; an operator who does not want a hive-built deployment layer runs upstream and
+reads the table below, whose "upstream Vexa" column is the pre-1.0 line.
 
 ## What works where
 
@@ -33,10 +33,23 @@ and are unaffected):
 | `meeting.delete`             | yes           | yes              |
 
 `chat.edit` is served by no Vexa: Vexa's request id is not a message id and it has no edit route,
-so quorum has no edit method on the Vexa adapter and answers `platform_unavailable` ([contract.md](contract.md)). It does not depend on which Vexa you run.
+so quorum has no edit method on the Vexa adapter and answers `platform_unavailable`
+([contract.md](contract.md)). It does not depend on which Vexa you run:
+upstream's 1.0 tree has no edit route either, and adding one is declined until demand
+([roadmap.md](roadmap.md#the-two-chat-gaps-on-vexa)).
 
-Zoom chat is served by neither: no Vexa bot has a Zoom chat sender, so `chat.post` on Zoom
-answers `platform_unavailable` on upstream and on the fork alike.
+Zoom chat is served by neither column: no pre-1.0 Vexa bot has a Zoom chat sender (the fork's
+`CHAT_PLATFORMS` is `google_meet`, `jitsi`, `teams`), so `chat.post` on Zoom answers
+`platform_unavailable` on upstream and on the fork alike. Upstream's 1.0 tree does have one.
+Checked 2026-12-29 at tag `v1.0.2` (`79b9417`) and `main` (`a82aa49`): `CHAT_PLATFORMS` in
+`meetings/meeting-api/vexa_meeting_api/outputs/chat/send.py` includes `zoom`, and
+`meetings/bot/modules/zoom-capture/src/chat/` reads and writes the chat. That module's README
+says neither has been tried in a live meeting. The fork gets it with its port onto 1.0
+([roadmap.md](roadmap.md#the-two-chat-gaps-on-vexa)).
+
+The same 1.0 tags list `teams` in `CHAT_PLATFORMS` too, with a reader and sender in
+`meetings/bot/modules/teams-capture/src/chat/`. That was read, not run or compared with the
+fork's Teams chat patches; the port does that comparison (see below).
 
 Every "no" degrades the same way, by design: `say` answers `platform_unavailable` ("speak is not
 available"), `say.tone` answers `{played:false}`, `chat.post` answers `platform_unavailable`

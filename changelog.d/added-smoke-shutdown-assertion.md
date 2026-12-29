@@ -1,0 +1,1 @@
+`npm run smoke` now checks the released bundle's process wiring (#455): `serve` without its configuration must exit 1, and after SIGTERM it must run its shutdown (seen through the dropped-scheduled-join warning) and exit 0 within 15 seconds. The smoke run previously sent SIGTERM and never waited, so a server that hung, exited non-zero or skipped `close()` still passed.

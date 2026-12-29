@@ -94,10 +94,18 @@ The probe needs, as repository secrets in hivecommons/quorum:
 | `JOIN_PROBE_VEXA_API_KEY` | A **probe-dedicated** Vexa API key allowed to create bots on that gateway — not the tenant key the production deployment serves meetings with. The probe stops bots and deletes transcripts for whatever meeting its target URLs name, so a key shared with production would let one wrong `JOIN_PROBE_<PLATFORM>_URL` destroy a real same-tenant meeting's bot and transcript |
 | `JOIN_PROBE_MEET_URL`, `JOIN_PROBE_TEAMS_URL`, `JOIN_PROBE_ZOOM_URL` | One standing test-room URL per platform (passcode included where the room has one); each room needs an audible participant at probe time |
 
-Until these are set, the nightly job skips with a notice instead of failing.
-Rooms that stay open (a standing test room per platform) are the simplest
-setup; a scripted second participant that joins, speaks and leaves is better
-but needs its own credentials.
+Until the two gateway secrets and at least one platform URL are set, the
+nightly job skips with a notice instead of failing. The workflow probes
+whichever `JOIN_PROBE_<PLATFORM>_URL` secrets are set, so the minimum viable
+standing configuration is one platform — the gateway URL, the probe-dedicated
+key and that platform's room — with the other platforms added room by room
+([#473](https://github.com/hivecommons/quorum/issues/473)); the full
+three-platform matrix is not a precondition for the guard to exist. Rooms that
+stay open (a standing test room per platform) are the simplest setup; a
+scripted second participant that joins, speaks and leaves is better but needs
+its own credentials. When this setup is actually wanted is tracked in
+[docs/roadmap.md](../docs/roadmap.md), "The join probe's standing
+configuration".
 
 The daily upstream sync has been paused since 2026-12-27 and resumes only after
 the port ([docs/vexa-fork-strategy.md](../docs/vexa-fork-strategy.md)). Once it

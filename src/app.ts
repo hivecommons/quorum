@@ -44,6 +44,8 @@ export async function startQuorum(
   config: Config,
   log: Logger,
   extraAdapters?: AdapterFactory,
+  // The caller passes its own when something it set up first counts here (egress, in cli.ts).
+  metrics: Metrics = new Metrics(),
 ): Promise<RunningQuorum> {
   const token = readSecretFile(config.tokenFile, "QUORUM_TOKEN_FILE");
   if (!LOOPBACK.has(config.host)) {
@@ -66,7 +68,9 @@ export async function startQuorum(
       );
     }
   }
-  const metrics = new Metrics();
+  if (config.egressProxy) {
+    metrics.egressProxyConfigured();
+  }
   const registry = new Registry(config.meetingRetentionS * MS_PER_S, log);
   // The meetings gauge is computed from the registry on every scrape, like the adapter gauges.
   metrics.meetings(() => registry.all());
@@ -94,6 +98,7 @@ export async function startQuorum(
       stream,
       registry,
       log,
+      metrics,
       lobbyTimeoutS: config.lobbyTimeoutS,
       echoWindowS: config.echoWindowS,
       chatConfirmTimeoutMs: config.chatConfirmTimeoutMs,

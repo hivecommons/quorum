@@ -1,0 +1,1 @@
+The default `QUORUM_MAX_MEETINGS=20` is now a measured number for the Vexa platforms: `npm run load:meetings` repeats the load run, and `runbooks/meeting-envelope.md` records the memory, CPU and latency headroom and what was not measured (Discord and companion audio). The default is unchanged.

@@ -2,7 +2,8 @@
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
  * ok/error, the companion routes, status codes and channels, the seven meeting states and five platforms, the two
- * chat delivery verdicts, the Vexa websocket events, the egress relay loss reasons, the scheduled-join outcomes,
+ * chat delivery verdicts, the two listening-tone outcomes, the Vexa websocket events, the egress relay loss reasons, the scheduled-join outcomes,
+ 
  * the build's own version constants), never from caller input: no meeting ids, user ids, URLs or error strings.
  */
 
@@ -14,6 +15,8 @@ export type Outcome = "ok" | "error";
 export type UpstreamService = "transcribe" | "tts" | "vexa";
 /** Why spoken audio never reached the channel, even though the `say` call may have answered ok. */
 export type SayDeliveryReason = "synthesize_skip" | "playback_error";
+/** What became of a listening tone quorum tried to play. */
+export type SayToneOutcome = "played" | "dropped";
 export type AdapterName = "discord" | "vexa" | "companion";
 /** Adapters whose audio quorum transcribes itself (Vexa transcribes in its own bot). */
 export type TranscribingAdapter = "discord" | "companion";
@@ -231,9 +234,17 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly httpClientErrors = new CounterFamily(
+    "quorum_http_client_errors_total",
+    "Connections whose request failed HTTP parsing at the listener, so no route ever ran.",
+  );
   private readonly sayDeliveryFailures = new CounterFamily(
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
+  );
+  private readonly sayTones = new CounterFamily(
+    "quorum_say_tones_total",
+    "Listening tones (say.tone) quorum tried to play, by adapter and outcome; a deliberate skip (speech in progress, no voice) is not counted.",
   );
   private readonly chatLines = new CounterFamily(
     "quorum_chat_lines_total",
@@ -246,6 +257,10 @@ export class Metrics {
   private readonly egressUdpRelayLosses = new CounterFamily(
     "quorum_egress_udp_relay_losses_total",
     "Egress UDP relays Discord voice lost, by reason: the proxy dropped the association, or a replacement never came up. Each is an audio gap while the meeting stays live.",
+  );
+  private readonly egressTunnelFailures = new CounterFamily(
+    "quorum_egress_tunnel_failures_total",
+    "TCP tunnels (fetch and websocket) the egress proxy refused or failed to open.",
   );
   private readonly discordVoiceFailures = new CounterFamily(
     "quorum_discord_voice_failures_total",
@@ -333,9 +348,22 @@ export class Metrics {
     this.unauthorizedRequests.inc({});
   }
 
+  /**
+   * A connection whose request failed HTTP parsing, refused before any route ran (no code or
+   * remote label: the parser's error codes are an open set, so only the log line names one).
+   */
+  httpClientError(): void {
+    this.httpClientErrors.inc({});
+  }
+
   /** Speech quorum meant to play but did not deliver: a sentence skipped, or playback that failed. */
   sayDeliveryFailed(reason: SayDeliveryReason): void {
     this.sayDeliveryFailures.inc({ reason });
+  }
+
+  /** A listening tone quorum tried to play: it sounded, or it never did. */
+  sayTone(platform: AdapterName, outcome: SayToneOutcome): void {
+    this.sayTones.inc({ platform, outcome });
   }
 
   /** A line `chat.post` handed to a platform; a failed send throws and is a tool error instead. */
@@ -364,6 +392,19 @@ export class Metrics {
    */
   egressUdpRelayLost(reason: EgressRelayLossReason): void {
     this.egressUdpRelayLosses.inc({ reason });
+  }
+
+  /** Exports the tunnel failure counter at 0: the runbook alerts on it, see {@link seedAlerted}. */
+  egressProxyConfigured(): void {
+    this.egressTunnelFailures.seed({});
+  }
+
+  /**
+   * The egress proxy gave no TCP tunnel, for a fetch or a websocket. Label-free on purpose, like
+   * the Discord voice counters: a label naming the destination would be unbounded.
+   */
+  egressTunnelFailed(): void {
+    this.egressTunnelFailures.inc({});
   }
 
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
@@ -410,6 +451,9 @@ export class Metrics {
     // Runbook-alerted, and /events needs no adapter: seeded from start so increase() counts the
     // first drop after a restart.
     this.sseStalledDisconnects.seed({});
+    // Refused at the listener, before any route or adapter exists: seeded from start for the
+    // same reason, so the first garbage after a restart is an increase(), not a new series.
+    this.httpClientErrors.seed({});
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */
@@ -461,6 +505,8 @@ export class Metrics {
       this.chatLines.seed({ platform, delivery: "confirmed" });
       this.chatLines.seed({ platform, delivery: "unconfirmed" });
     }
+    this.sayTones.seed({ platform: adapter, outcome: "played" });
+    this.sayTones.seed({ platform: adapter, outcome: "dropped" });
     const services: UpstreamService[] = adapter === "vexa" ? ["vexa"] : ["transcribe", "tts"];
     for (const service of services) {
       this.upstreamRequests.seed({ service, outcome: "ok" });
@@ -550,10 +596,13 @@ export class Metrics {
       ...this.denoiserFallbacks.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.httpClientErrors.render(),
       ...this.sayDeliveryFailures.render(),
+      ...this.sayTones.render(),
       ...this.chatLines.render(),
       ...this.discordVoiceRejoins.render(),
       ...this.egressUdpRelayLosses.render(),
+      ...this.egressTunnelFailures.render(),
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
       ...this.companionVadDrops.render(),

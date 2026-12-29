@@ -218,6 +218,21 @@ describe("evaluateAlerts", () => {
     expect(evaluateAlerts(flat).has("relay:lost")).toBe(false);
   });
 
+  it("fires when the egress proxy gave no tunnel over the window", () => {
+    const tunnels = (value: number): Sample => ({
+      name: "quorum_egress_tunnel_failures_total",
+      labels: {},
+      value,
+    });
+    const firing = evaluateAlerts([snap(0, [tunnels(1)]), snap(300_000, [tunnels(4)])]);
+    expect(firing.get("egress:tunnel")).toEqual({
+      what: "egress proxy tunnel failures",
+      fields: { failed: 3, runbook: "runbooks/meeting-degraded.md#egress-proxy" },
+    });
+    const flat = [snap(0, [tunnels(4)]), snap(300_000, [tunnels(4)])];
+    expect(evaluateAlerts(flat).has("egress:tunnel")).toBe(false);
+  });
+
   it("fires when scheduled joins failed over the window, not while they only fired", () => {
     const firing = evaluateAlerts([
       snap(0, [scheduledJoin("fired", 1), scheduledJoin("failed", 0)]),
@@ -280,6 +295,7 @@ describe("evaluateAlerts", () => {
         relayLoss("lost", 1),
         relayLoss("setup_failed", 1),
         packets(1),
+        { name: "quorum_egress_tunnel_failures_total", labels: {}, value: 1 },
         scheduledJoin("fired", 1),
         scheduledJoin("failed", 1),
       ]),
@@ -289,6 +305,7 @@ describe("evaluateAlerts", () => {
       "adapter:vexa",
       "audio:packets",
       "dropped:discord",
+      "egress:tunnel",
       "relay:lost",
       "relay:setup_failed",
       "say:playback_error",

@@ -11,6 +11,8 @@ import { DEFAULTS } from "../config.js";
 import { BLOCKED_MESSAGE, LOBBY_TIMEOUT_MESSAGE, QuorumError } from "../errors.js";
 import type { Logger } from "../log.js";
 import type { Meeting, MeetingState, Registry } from "../meeting.js";
+import type { Metrics } from "../metrics.js";
+import { sendListeningTone } from "./tone.js";
 import {
   VexaHttpError,
   VEXA_STATUS,
@@ -140,6 +142,7 @@ export interface VexaAdapterOptions {
   stream: VexaStream;
   registry: Registry;
   log: Logger;
+  metrics?: Metrics | undefined;
   lobbyTimeoutS: number;
   echoWindowS: number;
   /** How long a confirmed chat.post waits for the bot's verdict (QUORUM_CHAT_CONFIRM_TIMEOUT_MS). */
@@ -673,17 +676,10 @@ export class VexaAdapter implements PlatformAdapter {
     if (!meeting.voice || (this.saysInFlight.get(meeting) ?? 0) > 0) {
       return false;
     }
-    try {
-      await this.opts.client.speak(
-        meeting.platform,
-        meeting.nativeId as string,
-        LISTENING_TONE_TEXT,
-      );
-      return true;
-    } catch (err) {
-      this.opts.log.warn("listening tone not sent", { error: String(err) });
-      return false;
-    }
+    const { platform, nativeId } = meeting;
+    return sendListeningTone(this.opts, () =>
+      this.opts.client.speak(platform, nativeId as string, LISTENING_TONE_TEXT),
+    );
   }
 
   /** One line's two views: what the say caller waits for, and when playback is really over. */

@@ -51,4 +51,67 @@ describe("roadmap pointer", () => {
     expect(readme).toMatch(/Standalone and hitting something/);
     expect(readme).toMatch(/second-consumer signal/);
   });
+
+  it("records the scheduled-join surface's real status, demand-gated (#457)", () => {
+    // The surface shipped named for hive, but hive's Calendar runs its own scheduler
+    // and never calls the schedule tools, so no consumer exercises them. The old
+    // revisit condition ("now that scheduled join is in use") and #217's "hive re-arms
+    // on boot" persistence assumption rested on that adoption; the persistence
+    // revisit now rides the second-consumer signal instead.
+    expect(roadmap).toMatch(/hive's Calendar runs its own scheduler/);
+    expect(roadmap).toMatch(/No consumer exercises the surface today/);
+    expect(roadmap).not.toMatch(/now that scheduled join is in use/);
+    expect(roadmap).toMatch(/a real consumer scheduling a join/);
+    // #217's in-memory default joins the demand-gated deferrals the signal lists.
+    expect(roadmap).toMatch(/scheduled-join persistence decision/);
+  });
+
+  it("records both Vexa chat gaps as decided (#468)", () => {
+    expect(roadmap).toMatch(/Zoom chat is wanted, and arrives with the port/);
+    expect(roadmap).toMatch(/a Vexa chat edit route \(\[#468\]/);
+    // Upstream's 1.0 tree has a Zoom chat sender, so the gap is a pre-1.0 one.
+    for (const page of [readme, read("docs/data-handling.md")]) {
+      expect(page).not.toMatch(/Zoom\s+no\s+Vexa\s+serves/);
+    }
+    // The fork never serves Zoom chat, so no page may say the fork closes every
+    // chat gap outside Google Meet.
+    for (const page of [readme, roadmap, read("docs/vexa-compatibility.md")]) {
+      expect(page).not.toMatch(/in-meeting chat outside Google Meet/);
+    }
+    // Upstream's 1.0 tree lists Teams too, so upstream's 422 is a pre-1.0 one.
+    for (const page of [readme, read("docs/data-handling.md")]) {
+      expect(page).not.toMatch(/plain\s+upstream(\s+Vexa)?\s+answers\s+422/);
+    }
+  });
+
+  it("README qualifies the schedule tools in hive's tool inventory (#457)", () => {
+    // The tool list read as load-bearing for hive when nothing exercises it; the
+    // inventory now says hive never calls the schedule tools and whom they serve.
+    expect(readme).toMatch(/not because hive calls them/);
+    expect(readme).toMatch(/no consumer exercises them today/);
+  });
+
+  it("records the join-probe deferral with a firing condition (#473)", () => {
+    // #406's Option B deferred the probe's setup with its revisit condition
+    // ("reopen when dedicated probe accounts exist") tracked nowhere, while the
+    // nightly workflow kept skipping with a notice and concluding success. The
+    // deferral now has a recorded home and a concrete event that fires it.
+    expect(roadmap).toMatch(/## The join probe's standing configuration/);
+    expect(roadmap).toMatch(/Vexa 1\.0 port landing in the shared deployment/);
+    expect(roadmap).toMatch(/whichever comes first/);
+    // Unlike the demand-gated deferrals, this one is event-gated: the port is a
+    // drift date on quorum's own calendar, not demand a consumer brings.
+    expect(roadmap).toMatch(/does not ride the second-consumer signal/);
+    // The owner step the condition fires is scoped to one platform, not the
+    // full three-platform matrix #406's Option A implied.
+    expect(roadmap).toMatch(/minimum viable probe/);
+  });
+
+  it("README's join-probe section says the nightly run joins nothing today (#473)", () => {
+    // The section presented the nightly run as the early warning without saying
+    // the secrets are unset; a newcomer believed a synthetic guard was running.
+    expect(readme).toMatch(/inert by decision/);
+    expect(readme).toMatch(/has joined nothing and proves nothing about platforms/);
+    expect(readme).toMatch(/The join probe's standing configuration/);
+  });
 });
