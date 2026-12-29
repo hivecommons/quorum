@@ -130,7 +130,7 @@ Vexa-ai/vexa.
 
 The required-patches list for full parity on upstream Vexa is therefore short: the speak route
 with its playback ledger, and the Teams chat sender (fork #2, #10, #12, #19). Both are bucket-B
-carries the port plan ([hivecommons/hive#27483](https://github.com/hivecommons/hive/issues/27483))
+carries that the port plan ([hivecommons/hive#27483](https://github.com/hivecommons/hive/issues/27483))
 ports onto upstream's 1.0 tree — the speak-status route and its ledger outright, the Teams chat
 work after diffing against 1.0's own capture module; see
 [vexa-fork-strategy.md](vexa-fork-strategy.md), re-sequenced by
