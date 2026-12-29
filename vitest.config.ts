@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 
-const COVERAGE_THRESHOLD_PERCENT = 90;
+// Every metric the CI "Coverage summary" step reports must also appear in the thresholds
+// block below: a metric the block does not name is display-only, so a head with
+// never-invoked functions can pass the lines gate (#431).
+export const COVERAGE_THRESHOLD_PERCENT = 90;
 
 export default defineConfig({
   test: {
@@ -16,6 +19,8 @@ export default defineConfig({
       thresholds: {
         lines: COVERAGE_THRESHOLD_PERCENT,
         branches: COVERAGE_THRESHOLD_PERCENT,
+        functions: COVERAGE_THRESHOLD_PERCENT,
+        statements: COVERAGE_THRESHOLD_PERCENT,
       },
     },
   },

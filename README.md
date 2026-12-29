@@ -260,7 +260,7 @@ Cutting a release: bump `version` in `package.json` and `src/version.ts`, merge,
 ```bash
 npm ci
 npm test              # vitest, with fakes for Vexa (HTTP and WebSocket), discord.js and Whisper
-npm run test:coverage # the same with the 90% lines and branches gate on src/
+npm run test:coverage # the same with the 90% lines, branches, functions and statements gate on src/
 npm run lint
 npm run typecheck
 npm run build         # tsc, then dist/quorum.mjs and its checksum
