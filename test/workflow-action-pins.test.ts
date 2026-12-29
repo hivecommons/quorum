@@ -48,6 +48,7 @@ describe("workflow action pins", () => {
     // Guards the discovery itself: an empty or mis-globbed list would pass vacuously, and a new
     // workflow file joins this set in the same change that adds it.
     expect(WORKFLOWS.map((workflow) => workflow.name).sort()).toEqual([
+      "ci-rerun-request.yml",
       "ci.yml",
       "hive-workflow-applier.yml",
       "mutation.yml",
@@ -74,6 +75,11 @@ describe("workflow action pins", () => {
   it("keeps the readable version comment beside every SHA pin", () => {
     for (const { at, ref, comment } of REFS) {
       if (!SHA_PIN.test(ref)) continue;
+      // hivecommons/infra tags no releases: its reusable workflows are pinned to a commit of main.
+      if (ref.startsWith("hivecommons/infra/")) {
+        expect(comment, `${at} (${ref})`).toMatch(/#\s*main\b/);
+        continue;
+      }
       expect(comment, `${at} (${ref})`).toMatch(/#\s*(?:pinned\s+)?v\d+\.\d+\.\d+/);
     }
   });
