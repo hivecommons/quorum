@@ -11,8 +11,8 @@ while every configured adapter reports connected, or
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
 Quorum watches for some of them itself: every `QUORUM_METRICS_WATCH_S` (30 s,
-`0` turns the watcher off) it evaluates six of the user-impact expressions below
-and logs a `metrics alert: …` warn line when one trips. The others need an
+`0` turns the watcher off) it evaluates seven of the user-impact expressions
+below and logs a `metrics alert: …` warn line when one trips. The others need an
 external scraper or a manual read.
 
 ## Who is affected
@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -60,6 +60,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy                          | [TTS](#tts)                       |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                      | [Discord](#discord)               |
 | `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                       | [Discord](#discord)               |
+| `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live              | [Discord](#discord)               |
 | `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                               | [Discord](#discord)               |
 | `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
 | `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
@@ -107,6 +108,7 @@ sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
+sum by (reason) (increase(quorum_egress_udp_relay_losses_total[5m])) > 0
 increase(quorum_audio_packets_dropped_total[5m]) > 0
 
 # external scraper only
@@ -123,7 +125,11 @@ is speech that is actually lost, and so is a rising
 transcription. A rising `quorum_discord_voice_rejoins_total`
 is intermittent deafness in Discord: each count is one voice connection that
 died silently and was recovered by the watchdog, so a meeting that looks live
-lost its audio for up to the watchdog window. When the rejoin cannot recover
+lost its audio for up to the watchdog window. A rising
+`quorum_egress_udp_relay_losses_total` is the same symptom with a different
+cause: the egress proxy dropping Discord voice's UDP associations (or failing
+to replace them), each loss re-armed on a backoff while the connection stays
+Ready — see [Discord](#discord). When the rejoin cannot recover
 the connection the meeting ends `failed` with reason `audio_connection_lost`
 instead, counted in `quorum_discord_voice_failures_total`. The restart alert
 fires for any process that started within the last two minutes, so a fresh
@@ -416,6 +422,7 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
 `discord: voice connection stalled; rejoining the channel`,
 `discord: voice connection error` (its `error` field has the cause, such as a
 voice server or an egress proxy refusing the connection),
+`discord: egress UDP relay re-armed` (info, one per recovery, with the delay),
 `discord: meeting failed, the audio connection was lost`,
 `discord: dropping undecodable packets; speech is being lost` (at most one line
 per speaker per minute), `discord: RNNoise failed; this stream falls back to
@@ -445,7 +452,22 @@ the energy gate`.
    that keeps flapping shows as a rising rejoin counter rather than only these
    log lines; the gateway gauge stays 1 throughout, because the bot's Discord
    login is unaffected by a voice stall.
-5. The bot silent in every guild at once - no voice state updates, no
+5. With `QUORUM_EGRESS_PROXY` pointing at a socks5:// proxy, Discord voice's
+   audio rides a UDP association through that proxy. When the proxy drops the
+   association mid-meeting the connection stays Ready, so the watchdog in step
+   4 cannot see it either: quorum re-arms the connection itself, on a backoff
+   that grows with each loss in a row (five losses are re-armed; a sixth in a
+   row destroys the connection and the meeting ends `failed` with reason
+   `audio_connection_lost` instead), and each loss is
+   counted in `quorum_egress_udp_relay_losses_total` — `lost` for a dropped
+   association, `setup_failed` for a replacement that never came up. Each
+   re-arm logs `egress UDP relay re-armed` at info with its delay. A relay that
+   held for a minute starts a new row, so a proxy that drops the association
+   every few minutes rises here meeting after meeting while every other Discord
+   signal stays flat — the bot is intermittently deaf and mute in a meeting
+   that still looks live. That is the proxy, not Discord: follow
+   [Egress proxy](#egress-proxy).
+6. The bot silent in every guild at once - no voice state updates, no
    messages, no interactions, meetings frozen - with
    `quorum_adapter_connected{adapter="discord"}` at 0 is a lost gateway
    connection (a network partition, an invalidated session) that outlived
@@ -459,7 +481,7 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    A gauge that flaps 1-0-1 within the grace window is a brief disconnect that
    recovered on its own; a sustained 0 with repeated `gateway connection lost`
    lines points at the network path or the bot token rather than quorum.
-6. `quorum_audio_packets_dropped_total` counts Opus packets quorum could not
+7. `quorum_audio_packets_dropped_total` counts Opus packets quorum could not
    decode — each 20 ms of a speaker's speech lost before transcription is ever
    attempted, so it rises while
    `quorum_upstream_requests_total{service="transcribe"}` stays flat and every
@@ -470,7 +492,7 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    only). Nothing to fix on quorum's side: the loss is on the receive path
    between Discord and the bot. If the connection died outright, the watchdog
    in step 4 takes over instead.
-7. `quorum_audio_denoiser_fallback_total` counts speaker streams whose RNNoise
+8. `quorum_audio_denoiser_fallback_total` counts speaker streams whose RNNoise
    denoiser failed and now run on the energy gate alone. The audio keeps
    flowing, but the gate cannot carry a noisy room, so room noise reaches
    transcription: the transcript gains false or garbled segments while every

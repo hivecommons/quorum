@@ -43,6 +43,11 @@ const rejoin = (value: number): Sample => ({
   labels: {},
   value,
 });
+const relayLoss = (reason: string, value: number): Sample => ({
+  name: "quorum_egress_udp_relay_losses_total",
+  labels: { reason },
+  value,
+});
 const snap = (t: number, samples: Sample[]): Snapshot => ({ t, samples });
 
 describe("parseExposition", () => {
@@ -194,6 +199,20 @@ describe("evaluateAlerts", () => {
     ).toBe(false);
   });
 
+  it("fires per reason for lost egress UDP relays, not while the counter is flat", () => {
+    const firing = evaluateAlerts([
+      snap(0, [relayLoss("lost", 2), relayLoss("setup_failed", 1)]),
+      snap(300_000, [relayLoss("lost", 4), relayLoss("setup_failed", 1)]),
+    ]);
+    expect(firing.get("relay:lost")).toMatchObject({
+      what: "egress UDP relay losses",
+      fields: { reason: "lost", lost: 2, runbook: "runbooks/meeting-degraded.md#discord" },
+    });
+    expect(firing.has("relay:setup_failed")).toBe(false); // flat: no replacement failures rose
+    const flat = [snap(0, [relayLoss("lost", 4)]), snap(300_000, [relayLoss("lost", 4)])];
+    expect(evaluateAlerts(flat).has("relay:lost")).toBe(false);
+  });
+
   it("does not evaluate the restart expression: a young process is a deploy, not an incident", () => {
     // time() - quorum_process_start_time_seconds < 120 is the runbook's one deliberate exception:
     // in process it would warn on every boot, and the supervisor already sees the restart.
@@ -235,6 +254,8 @@ describe("evaluateAlerts", () => {
         sayFailure("synthesize_skip", 1),
         sayFailure("playback_error", 1),
         rejoin(1),
+        relayLoss("lost", 1),
+        relayLoss("setup_failed", 1),
         packets(1),
       ]),
     ]);
@@ -243,6 +264,8 @@ describe("evaluateAlerts", () => {
       "adapter:vexa",
       "audio:packets",
       "dropped:discord",
+      "relay:lost",
+      "relay:setup_failed",
       "say:playback_error",
       "say:synthesize_skip",
       "upstream:transcribe",

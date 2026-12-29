@@ -2,8 +2,8 @@
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
  * ok/error, the companion routes, status codes and channels, the seven meeting states and five platforms, the Vexa
- * websocket events, the build's own version constants), never from caller input: no meeting ids, user ids, URLs or
- * error strings.
+ * websocket events, the egress relay loss reasons, the build's own version constants), never from caller input: no
+ * meeting ids, user ids, URLs or error strings.
  */
 
 import type { Meeting } from "./meeting.js";
@@ -23,6 +23,11 @@ export type CompanionChannel = "call" | "mic";
 export type SseScope = "meeting" | "all";
 /** Vexa gateway websocket lifecycle events, counted at the log site that names each one. */
 export type VexaWsEvent = "reconnect" | "dropped_frame" | "pong_timeout" | "error";
+/**
+ * Why a Discord voice connection's egress UDP relay was lost: the proxy dropped the association
+ * (`lost`), or a replacement association never came up (`setup_failed`).
+ */
+export type EgressRelayLossReason = "lost" | "setup_failed";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -221,6 +226,10 @@ export class Metrics {
     "quorum_discord_voice_rejoins_total",
     "Discord voice connections the watchdog rejoined after a stall.",
   );
+  private readonly egressUdpRelayLosses = new CounterFamily(
+    "quorum_egress_udp_relay_losses_total",
+    "Egress UDP relays Discord voice lost, by reason: the proxy dropped the association, or a replacement never came up. Each is an audio gap while the meeting stays live.",
+  );
   private readonly discordVoiceFailures = new CounterFamily(
     "quorum_discord_voice_failures_total",
     "Discord meetings that ended failed/audio_connection_lost because the voice connection died.",
@@ -312,6 +321,16 @@ export class Metrics {
     this.discordVoiceFailures.inc({});
   }
 
+  /**
+   * A Discord voice connection's egress UDP relay was lost: the proxy dropped the association, or
+   * a replacement association failed to set up. Counted where the loss is retried
+   * (recoverLostRelay in src/discord/runtime.ts), not where the error is merely logged: the
+   * meeting stays live through a re-arm, so no other Discord signal moves.
+   */
+  egressUdpRelayLost(reason: EgressRelayLossReason): void {
+    this.egressUdpRelayLosses.inc({ reason });
+  }
+
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
   companionOutboxEvicted(): void {
     this.outboxEvictions.inc({});
@@ -395,6 +414,8 @@ export class Metrics {
     }
     this.audioPacketsDropped.seed({});
     this.discordVoiceRejoins.seed({});
+    this.egressUdpRelayLosses.seed({ reason: "lost" });
+    this.egressUdpRelayLosses.seed({ reason: "setup_failed" });
     this.sayDeliveryFailures.seed({ reason: "synthesize_skip" });
     this.sayDeliveryFailures.seed({ reason: "playback_error" });
   }
@@ -440,6 +461,7 @@ export class Metrics {
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
       ...this.discordVoiceRejoins.render(),
+      ...this.egressUdpRelayLosses.render(),
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
       ...this.companionVadDrops.render(),

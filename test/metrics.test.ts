@@ -252,6 +252,24 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_discord_voice_failures_total{");
   });
 
+  it("counts lost egress UDP relays by reason", () => {
+    const m = new Metrics();
+    m.egressUdpRelayLost("lost");
+    m.egressUdpRelayLost("lost");
+    m.egressUdpRelayLost("setup_failed");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_egress_udp_relay_losses_total counter");
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="lost"} 2');
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="setup_failed"} 1');
+    // The only label is the fixed reason set: no guild, channel or error string.
+    const series = text.match(/quorum_egress_udp_relay_losses_total\{[^}]*\}/g) ?? [];
+    expect(series.sort()).toEqual([
+      '{reason="lost"}',
+      '{reason="lost"}',
+      '{reason="setup_failed"}',
+    ]);
+  });
+
   it("counts meetings by state and platform, read from the registry at scrape time", () => {
     const m = new Metrics();
     const tracked = [
@@ -589,6 +607,8 @@ describe("alerted counters before their first event", () => {
         'quorum_say_delivery_failures_total{reason="synthesize_skip"}',
         'quorum_say_delivery_failures_total{reason="playback_error"}',
         "quorum_discord_voice_rejoins_total",
+        'quorum_egress_udp_relay_losses_total{reason="lost"}',
+        'quorum_egress_udp_relay_losses_total{reason="setup_failed"}',
         "quorum_audio_packets_dropped_total",
       ],
     ],

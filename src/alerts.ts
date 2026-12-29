@@ -8,7 +8,7 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Six of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
+ * Seven of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
  * quorum itself — over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
@@ -17,6 +17,7 @@ import type { Metrics } from "./metrics.js";
  *     sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
  *     sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
  *     sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
+ *     sum by (reason) (increase(quorum_egress_udp_relay_losses_total[5m])) > 0
  *     increase(quorum_audio_packets_dropped_total[5m]) > 0
  *
  * The runbook's remaining expressions are left to an external scraper (#361). The restart
@@ -138,8 +139,8 @@ function counterIncreases(
 /**
  * Evaluates the runbook's expressions over a window of snapshots (oldest first, newest last) and
  * returns the alerts firing now, keyed stably (`adapter:vexa`, `upstream:tts`, `dropped:discord`,
- * `say:synthesize_skip`, `voice:rejoins`, `audio:packets`). The gauge is read from the newest
- * snapshot alone; each
+ * `say:synthesize_skip`, `voice:rejoins`, `relay:lost`, `audio:packets`). The gauge is read from
+ * the newest snapshot alone; each
  * counter is differenced against the oldest snapshot in the window (a ratio of rates over one
  * window is the ratio of increases).
  */
@@ -227,6 +228,17 @@ export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
     out.set("voice:rejoins", {
       what: "discord voice watchdog rejoins",
       fields: { rejoined: rejoins, runbook: `${RUNBOOK}#discord` },
+    });
+  }
+  for (const [reason, lost] of counterIncreases(
+    prev,
+    current,
+    "quorum_egress_udp_relay_losses_total",
+    "reason",
+  )) {
+    out.set(`relay:${reason}`, {
+      what: "egress UDP relay losses",
+      fields: { reason, lost, runbook: `${RUNBOOK}#discord` },
     });
   }
   const packets = counterIncreases(prev, current, "quorum_audio_packets_dropped_total").get("");
