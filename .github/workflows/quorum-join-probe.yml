@@ -1,9 +1,11 @@
 # quorum-join-probe: nightly end-to-end join probe for platform drift (#208).
 #
 # The RFC's top risk is that platforms change their web clients and bot joins break, and the
-# shared Vexa deployment is not frozen: hivecommons/vexa syncs from upstream daily
-# (quorum-upstream-sync, 05:23 UTC), so the bot-facing code every Meet, Teams and Zoom meeting
-# depends on can change under us any morning. /healthz and /metrics stay green while meetings
+# shared Vexa deployment is not frozen: hivecommons/vexa is a fork the hive patches directly —
+# its daily upstream sync (quorum-upstream-sync, 05:23 UTC) is paused since 2026-12-27 and
+# resumes only after the port onto upstream's 1.0 tree (docs/vexa-fork-strategy.md) — so the
+# bot-facing code every Meet, Teams and Zoom meeting depends on can change with any new
+# deployed build. /healthz and /metrics stay green while meetings
 # lose their transcript (runbooks/meeting-degraded.md), and #99 showed that class of failure is
 # silent. This probe joins a disposable meeting on each configured platform through the real
 # deployment — with the same Vexa client, URL parser and /ws stream quorum serves with — and
@@ -20,10 +22,12 @@
 # platform's join or transcript path broke.
 #
 # Triggers:
-#   - nightly schedule, after the 05:23 upstream sync and the 06:17 vexa OSV scan;
+#   - nightly schedule, after the 06:17 vexa OSV scan — the 05:23 upstream sync it was slotted
+#     behind is paused since 2026-12-27, resuming after the port (docs/vexa-fork-strategy.md);
 #   - workflow_dispatch, for a manual re-run while diagnosing a red run;
 #   - repository_dispatch (quorum.join-probe.v1), so the drift is caught the morning it lands
-#     rather than at night: the vexa side can dispatch this after each quorum-upstream-sync run.
+#     rather than at night: the vexa side can dispatch this after each quorum-upstream-sync run,
+#     once the sync — paused since 2026-12-27, resuming after the port — runs again.
 #     Wiring that needs a token with actions:write on this repo stored in hivecommons/vexa —
 #     an owner step, recorded in runbooks/join-probe.md;
 #   - pull_request touching the probe, which self-tests it against the bundled fake gateway

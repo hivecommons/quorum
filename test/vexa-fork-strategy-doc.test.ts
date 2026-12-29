@@ -53,6 +53,13 @@ describe("roadmap and compatibility pointers", () => {
     expect(runbook).toMatch(/sync has been paused since 2026-12-27/);
   });
 
+  it("the join-probe workflow's comments do not present the paused sync as running", () => {
+    const workflow = read(".github/workflows/quorum-join-probe.yml");
+    expect(workflow).not.toMatch(/syncs from upstream daily/);
+    expect(workflow).not.toMatch(/after the 05:23 upstream sync and/);
+    expect(workflow).toMatch(/paused since 2026-12-27/);
+  });
+
   it("the probe source and the OKE rebuild steps do not present the paused sync as running", () => {
     expect(read("src/probe.ts")).not.toMatch(/syncs from upstream daily|after each upstream sync/);
     expect(read("deploy/hive-oke/README.md")).toMatch(/has been paused since 2026-12-27/);
