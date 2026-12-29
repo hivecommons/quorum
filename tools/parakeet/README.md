@@ -5,6 +5,12 @@ tracked by [hivecommons/hive#21410](https://github.com/hivecommons/hive/issues/2
 Parakeet TDT 0.6B v3 a better speech-to-text model for Betty than the realtime tier's Whisper
 `base.en`, and what would it cost on a server and on a laptop?
 
+**Dormant by decision on 2026-12-28, see [#205](https://github.com/hivecommons/quorum/issues/205).**
+Against the deployed `base.en` tier with the production prompt, Parakeet did not win: 8.0% word
+error rate (recorded below) against 7.7%, and worse in noise. The realtime tier stays on `base.en`.
+Before reusing this tooling, fix two things: the Parakeet archive was re-uploaded upstream and
+fails the SHA-256 pin in `fetch-models.sh`, and `make-fixture.js` crashes on `sherpa-onnx-node` 2.x.
+
 **Status: opt-in tooling. Nothing in quorum calls it.** Following
 the RFC's direction (Betty is cloud-first; the server variant is the one that matters for her),
 this spike measures Parakeet against `base.en` on the same runtime and ships an
@@ -138,11 +144,10 @@ better on clean speech (7.2% against 5.7%) and it cannot be prompted.
 For Betty the server variant is the useful one, as the RFC said: `server.js` is a drop-in for the
 realtime tier that quorum's client already speaks to.
 
-**Adoption is not decided.** The maintainer's ruling on
-[quorum#205](https://github.com/hivecommons/quorum/issues/205) is benchmark first: this spike
-alone is not enough to adopt Parakeet, because it did not measure the production service, and the
-realtime tier must not switch before the results against the deployed tier are posted on that
-issue. The path, in order:
+**Adoption was declined on 2026-12-28** on
+[quorum#205](https://github.com/hivecommons/quorum/issues/205), after step 1 below ran: this spike
+had not measured the production service, and Parakeet did not beat it. Steps 2 and 3 do not go
+ahead. The path was, in order:
 
 1. Run `bench-http.js` against the deployed faster-whisper `base.en` with the production prompt
    ([below](#bench-against-the-deployed-tier-adoption-step-1)), on the synthetic fixture, and post
