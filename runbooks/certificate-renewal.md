@@ -2,8 +2,11 @@
 
 `meetings-gw`, `stt-gw` and `tts-gw.hivecommons.dev` are served with 90-day Let's Encrypt
 certificates that cert-manager renews about 30 days before they expire
-([deploy/lke](../deploy/lke/README.md)). Nothing alerts on a failed renewal, and nothing is
-visibly wrong until the certificate expires.
+([deploy/lke](../deploy/lke/README.md)). A failed renewal shows nothing wrong in the service
+until the certificate expires. The weekly
+[quorum-cert-expiry](../.github/workflows/quorum-cert-expiry.yml) run is the alert: it fails, and
+sends you here, once a host has under 21 days left, serves a certificate that does not verify, or
+does not answer.
 
 ## Who is affected
 
@@ -13,7 +16,9 @@ connection: Vexa meetings (`meetings-gw`), transcription (`stt-gw`) or speech (`
 ## Check
 
 No cluster access needed. A host listed as `RENEW` has less than 21 days left, so its renewal
-is already overdue (an unreachable host is listed too):
+is already overdue (an unreachable host is listed too). The scheduled check runs a stricter
+version of this ([cert-expiry-check.sh](../.github/scripts/cert-expiry-check.sh)), which also lists
+a host whose certificate does not verify for its name:
 
 ```sh
 for h in meetings-gw stt-gw tts-gw; do
@@ -22,7 +27,9 @@ for h in meetings-gw stt-gw tts-gw; do
 done
 ```
 
-Nothing runs this on a schedule, so run it after every `install.sh` and at least every two weeks.
+[quorum-cert-expiry](../.github/workflows/quorum-cert-expiry.yml) runs it every Monday. After
+every `install.sh`, dispatch that workflow (Actions, quorum-cert-expiry, Run workflow) or run the
+command above.
 
 ## Diagnose
 
