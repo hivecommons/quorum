@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|http_events_rejected_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -66,6 +66,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
 | `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
 | `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
+| `quorum_http_events_rejected_total` rising while `quorum_sse_clients` stays 0     | An events consumer is failing to subscribe: every attempt is answered, none opens a stream       | [Event delivery](#event-delivery) |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                               | [Tool errors](#tool-errors)       |
 | `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                   | [Meetings](#meetings)             |
 | `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                        | [Meetings](#meetings)             |
@@ -550,7 +551,8 @@ this counter: it is a tool error (see [Tool errors](#tool-errors)).
 
 Logs: `sse client connected`, `sse client disconnected` (info, one line per
 consumer; a stream quorum ends itself because the meeting was removed logs no
-disconnect line).
+disconnect line), `sse subscription rejected` (warn, one line a minute at most
+while refusals continue, with the method and status).
 
 Hive consumes the meeting through `GET /events`. Every other signal in this
 runbook is about joining, transcribing and speaking; these two are about
@@ -582,6 +584,17 @@ one reads.
    `sse client disconnected` pairs in stderr. Fix the consumer side (its
    supervision, its token, its reconnect loop); nothing in quorum keeps a
    client connected.
+4. `quorum_http_events_rejected_total` counts subscriptions quorum refused
+   before a stream was established, by status: `405` a non-GET method, `400` a
+   malformed `after_seq`, `404` an unknown `meeting_id` (all four series,
+   `other` included, are exported at `0` from start). A consumer whose every
+   subscribe is rejected never appears in the gauge above — from quorum's side
+   it is indistinguishable from one that never connected — so this counter
+   rising with `quorum_sse_clients` at `0` is the refused-subscription loop:
+   typically a stale or typo'd `meeting_id`, or a bad `after_seq` after a
+   restart. The consumer sees each 4xx answer itself; fix its request, not
+   quorum. While refusals continue, one `sse subscription rejected` warn line
+   a minute names the method and status, never the `meeting_id`.
 
 ## Tool errors
 

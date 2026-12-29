@@ -42,6 +42,8 @@ const MS_PER_S = 1000;
 const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 /** Least time between two `mcp request rejected` warn lines. */
 const MCP_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
+/** Least time between two `sse subscription rejected` warn lines. */
+const SSE_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
@@ -157,6 +159,7 @@ export function createHttpServer(opts: HttpOptions): Server {
 
   function handleEvents(req: IncomingMessage, res: ServerResponse, url: URL): void {
     if (req.method !== "GET") {
+      warnSseRejected(req, HTTP_METHOD_NOT_ALLOWED);
       sendJson(res, HTTP_METHOD_NOT_ALLOWED, { error: "GET only" }, { Allow: "GET" });
       return;
     }
@@ -164,12 +167,14 @@ export function createHttpServer(opts: HttpOptions): Server {
     const afterRaw = url.searchParams.get("after_seq");
     const afterSeq = afterRaw === null ? undefined : nonNegativeInt(afterRaw);
     if (afterRaw !== null && afterSeq === undefined) {
+      warnSseRejected(req, HTTP_BAD_REQUEST);
       sendJson(res, HTTP_BAD_REQUEST, { error: "after_seq must be a non-negative integer" });
       return;
     }
     const registry = quorum.registry;
     const meeting = meetingId ? registry.get(meetingId) : undefined;
     if (meetingId && !meeting) {
+      warnSseRejected(req, HTTP_NOT_FOUND);
       sendJson(res, HTTP_NOT_FOUND, { error: `no meeting ${meetingId}` });
       return;
     }
@@ -288,6 +293,23 @@ export function createHttpServer(opts: HttpOptions): Server {
   }
 
   /**
+   * Counts an /events subscription quorum answers with a 4xx or 5xx. A refused subscription
+   * (wrong method, malformed after_seq, unknown meeting) never establishes a stream, so without
+   * this an operator cannot tell an events consumer whose subscribes quorum rejects from one
+   * that stopped connecting: quorum_sse_clients reads 0 either way.
+   */
+  function countEventsRejected(res: ServerResponse): void {
+    if (!metrics) {
+      return;
+    }
+    res.on("finish", () => {
+      if (res.statusCode >= HTTP_BAD_REQUEST) {
+        metrics.eventsRejected(res.statusCode);
+      }
+    });
+  }
+
+  /**
    * One warn line a minute at most while /mcp refuses requests before they become tool calls: a
    * client whose requests are rejected retries every request, so one line is enough to see it in
    * stderr. Only the method and status are logged, never any body content.
@@ -300,6 +322,22 @@ export function createHttpServer(opts: HttpOptions): Server {
     }
     lastMcpRejectedWarnMs = now;
     log.warn("mcp request rejected", { method: req.method, status });
+  }
+
+  /**
+   * One warn line a minute at most while /events refuses subscriptions before a stream is
+   * established: a consumer whose subscribes are rejected reconnects immediately, so one line is
+   * enough to see it in stderr. Only the method and status are logged, never the meeting_id or
+   * any other caller input.
+   */
+  let lastSseRejectedWarnMs = 0;
+  function warnSseRejected(req: IncomingMessage, status: number): void {
+    const now = Date.now();
+    if (now - lastSseRejectedWarnMs < SSE_REJECTED_WARN_INTERVAL_MS) {
+      return;
+    }
+    lastSseRejectedWarnMs = now;
+    log.warn("sse subscription rejected", { method: req.method, status });
   }
 
   /**
@@ -536,6 +574,7 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     if (url.pathname === "/events") {
+      countEventsRejected(res);
       handleEvents(req, res, url);
       return;
     }

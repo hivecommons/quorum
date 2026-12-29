@@ -198,6 +198,36 @@ describe("HTTP surface", () => {
     }
   });
 
+  it("counts and warns for refused /events subscriptions, never the meeting_id", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      // Three refusals inside one minute: one warn line, on the first of them.
+      const post = await rawRequest("POST", "/events", undefined, true, h2);
+      const badSeq = await rawRequest("GET", "/events?after_seq=abc", undefined, true, h2);
+      const missing = await rawRequest("GET", "/events?meeting_id=m_missing", undefined, true, h2);
+      expect(post.status).toBe(405);
+      expect(badSeq.status).toBe(400);
+      expect(missing.status).toBe(404);
+      const warns = lines.filter((l) => l.msg === "sse subscription rejected");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", method: "POST", status: 405 });
+      expect(JSON.stringify(warns[0])).not.toContain("m_missing");
+      // Every refusal moved its status's counter while the gauge stayed at 0: a consumer whose
+      // subscribes are all rejected is now distinguishable from one that never connected.
+      const text = await (
+        await fetch(h2.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
+      expect(text).toContain('quorum_http_events_rejected_total{status="405"} 1');
+      expect(text).toContain('quorum_http_events_rejected_total{status="400"} 1');
+      expect(text).toContain('quorum_http_events_rejected_total{status="404"} 1');
+      expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    } finally {
+      await h2.close();
+    }
+  });
+
   it("sends heartbeats and pending Discord requests on the global stream", async () => {
     const m = new Meeting({ platform: "discord", bufferSize: 5 });
     m.guildId = "111111";

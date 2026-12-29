@@ -162,6 +162,30 @@ describe("Metrics", () => {
     expect(text).not.toContain('status="500"');
   });
 
+  it("counts rejected /events subscriptions by a bounded status, seeded at 0", () => {
+    const m = new Metrics();
+    // /events exists on every listener, so every status is exported at 0 from construction
+    // (#409): a scraper's increase() sees the first refusal rather than missing it.
+    const before = m.render();
+    expect(before).toContain("# TYPE quorum_http_events_rejected_total counter");
+    expect(before).toContain('quorum_http_events_rejected_total{status="405"} 0');
+    expect(before).toContain('quorum_http_events_rejected_total{status="400"} 0');
+    expect(before).toContain('quorum_http_events_rejected_total{status="404"} 0');
+    expect(before).toContain('quorum_http_events_rejected_total{status="other"} 0');
+    m.eventsRejected(405);
+    m.eventsRejected(405);
+    m.eventsRejected(400);
+    m.eventsRejected(404);
+    m.eventsRejected(500);
+    const text = m.render();
+    expect(text).toContain('quorum_http_events_rejected_total{status="405"} 2');
+    expect(text).toContain('quorum_http_events_rejected_total{status="400"} 1');
+    expect(text).toContain('quorum_http_events_rejected_total{status="404"} 1');
+    // A status outside the fixed set cannot add a series of its own.
+    expect(text).toContain('quorum_http_events_rejected_total{status="other"} 1');
+    expect(text).not.toContain('quorum_http_events_rejected_total{status="500"');
+  });
+
   it("counts Vexa websocket lifecycle events from the fixed event set", () => {
     const m = new Metrics();
     m.vexaWsEvent("reconnect");
