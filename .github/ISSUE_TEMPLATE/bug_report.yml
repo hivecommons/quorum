@@ -16,6 +16,17 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: deployment
+    attributes:
+      label: How do you run quorum?
+      description: A standalone deployment saying so is the second-consumer signal in [docs/roadmap.md](https://github.com/hivecommons/quorum/blob/main/docs/roadmap.md#the-second-consumer-signal).
+      options:
+        - Inside hive
+        - Standalone (my own MCP client / no hive)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
     id: platform
     attributes:
       label: Platform
