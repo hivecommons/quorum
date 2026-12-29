@@ -1,0 +1,1 @@
+The tools test-completeness gate (`npm run check:tools`) now counts a JavaScript module as tested only when a test imports it: a mention of its file name in a comment or string no longer passes. The gate has its own self-test, and takes `--root <dir>` to check another tree (#426).

@@ -3,18 +3,18 @@
 // all — the class recurred three times (#216, #214, score.py). This script walks each tool's
 // logic modules and fails, listing them, when the tool's test/ directory never imports one.
 //
-// A module counts as tested when a file under tools/<tool>/test/ references it: for JS by the
-// module's basename (tests import "../src/dsp.js"), for Python by `import <module>` or
+// A module counts as tested when a file under tools/<tool>/test/ imports it: for JS by a static
+// import, re-export or import() whose relative path resolves to the module (a mention in a
+// comment or string does not count), for Python by `import <module>` or
 // `from <module> import`. Deliberately untested modules are allowlisted below with the reason —
 // a new allowlist entry is a reviewable decision, not a silent gap, and a stale entry (module
 // gone) fails too, so the list cannot rot.
 //
-// Usage: node scripts/check-tools-test-coverage.mjs [tool ...]   (no arguments: every tool)
+// Usage: node scripts/check-tools-test-coverage.mjs [--root <dir>] [tool ...]
+// No tool arguments: every tool. --root checks another tree (the self-test's fixtures).
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Which directories hold each tool's logic modules, and their language. The "." directories are
 // walked flat (top-level files only); "src" directories are walked flat as well, matching how
@@ -43,6 +43,16 @@ const ALLOWLIST = {
 };
 
 const wanted = process.argv.slice(2);
+let repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const rootFlag = wanted.indexOf("--root");
+if (rootFlag !== -1) {
+  const [, root] = wanted.splice(rootFlag, 2);
+  if (!root) {
+    console.error("--root needs a directory");
+    process.exit(2);
+  }
+  repoRoot = resolve(root);
+}
 const toolNames = wanted.length ? wanted : Object.keys(TOOLS);
 for (const name of toolNames) {
   if (!TOOLS[name]) {
@@ -59,37 +69,56 @@ function modulesIn(tool, dir) {
     .map((e) => `tools/${tool}/${dir === "." ? "" : `${dir}/`}${e.name}`);
 }
 
-/** The concatenated text of every file under the tool's test/ directory. */
-function testContent(tool) {
+/** The path and text of every file directly under the tool's test/ directory. */
+function testFiles(tool) {
   const absolute = join(repoRoot, "tools", tool, "test");
   // Files only: the smart-turn job runs `python -m unittest discover` before this gate, which
   // leaves a test/__pycache__/ directory behind, and readFileSync on it fails with EISDIR.
   return readdirSync(absolute, { withFileTypes: true })
     .filter((e) => e.isFile())
-    .map((e) => readFileSync(join(absolute, e.name), "utf8"))
-    .join("\n");
+    .map((e) => {
+      const path = join(absolute, e.name);
+      return { path, text: readFileSync(path, "utf8") };
+    });
 }
 
-/** Does `content` import the module at repo-relative `path`? */
-function references(path, content) {
+// The JS forms that load a module, capturing its specifier. Static imports and re-exports must
+// start their line, and import() must not sit on a comment line, so commented-out code is not
+// counted.
+const JS_IMPORTS = [
+  /^[ \t]*(?:import\s*|(?:import|export)\b[^'"=();]*?\bfrom\s*)["']([^'"]+)["']/gm,
+  /^(?![ \t]*(?:\/[/*]|\*))[^\n]*?\bimport\(\s*["']([^'"]+)["']/gm,
+];
+
+/** Does any of the test `files` import the module at repo-relative `path`? */
+function references(path, files) {
   if (path.endsWith(".js")) {
-    return content.includes(path.split("/").pop());
+    const target = join(repoRoot, path);
+    return files.some((file) =>
+      JS_IMPORTS.some((pattern) =>
+        [...file.text.matchAll(pattern)].some(
+          ([, specifier]) =>
+            specifier.startsWith(".") && resolve(dirname(file.path), specifier) === target,
+        ),
+      ),
+    );
   }
   const module = path.split("/").pop().replace(/\.py$/, "");
-  return new RegExp(`\\b(?:from|import)\\s+${module}\\b`).test(content);
+  const pattern = new RegExp(`\\b(?:from|import)\\s+${module}\\b`);
+  return files.some((file) => pattern.test(file.text));
 }
 
 const untested = [];
 const allowlisted = [];
 const seen = new Set();
 for (const tool of toolNames) {
-  const content = testContent(tool);
+  const files = testFiles(tool);
   for (const dir of TOOLS[tool].dirs) {
     for (const path of modulesIn(tool, dir)) {
       seen.add(path);
       if (path in ALLOWLIST) {
         allowlisted.push(path);
-      } else if (!references(path, content)) {
+      } else if (!references(path, files)) {
         untested.push(path);
       }
     }
