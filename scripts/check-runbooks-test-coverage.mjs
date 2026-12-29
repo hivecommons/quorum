@@ -10,9 +10,11 @@
 // .md", import.meta.url))` — with an optional #anchor, as the alert-to-runbook links carry. A
 // mention in a comment or unquoted prose does not count. Deliberately untested runbooks are
 // allowlisted below with the reason — a new allowlist entry is a reviewable decision, not a
-// silent gap, and a stale entry (runbook gone) fails too, so the list cannot rot. Adding an
-// entry also means adding that runbook to the fixtures of test/runbooks-test-coverage.test.ts,
-// or its "repository's own tree" run reads the entry as stale.
+// silent gap, and a stale entry (runbook gone) fails too, so the list cannot rot. The list is
+// shared by every --root, so an entry also changes test/runbooks-test-coverage.test.ts: its
+// fixture trees lack the runbook and read the entry as stale (exit 1), and its "repository's own
+// tree" test pins "0 allowlisted". Adding an entry means adding that runbook to the fixtures and
+// updating that count.
 //
 // Usage: node scripts/check-runbooks-test-coverage.mjs [--root <dir>]
 // --root checks another tree (the self-test's fixtures). CI runs this gate through
