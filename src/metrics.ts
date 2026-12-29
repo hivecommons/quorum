@@ -264,6 +264,10 @@ export class Metrics {
     "quorum_sse_events_sent_total",
     "SSE events written to connected /events streams, snapshot and replay included.",
   );
+  private readonly sseStalledDisconnects = new CounterFamily(
+    "quorum_sse_stalled_disconnects_total",
+    "SSE /events streams quorum dropped because their consumer stopped reading (the write buffer stayed full past the stall deadline).",
+  );
   private readonly vexaWsEvents = new CounterFamily(
     "quorum_vexa_ws_events_total",
     "Vexa gateway websocket lifecycle events by event.",
@@ -399,6 +403,15 @@ export class Metrics {
   }
 
   /**
+   * An SSE /events stream quorum dropped because its consumer stopped reading: the stream stayed
+   * backpressured past QUORUM_SSE_STALL_DEADLINE_MS. Label-free on purpose, like the Discord
+   * voice counters: a per-scope label would invite per-consumer cardinality.
+   */
+  sseStalledDisconnect(): void {
+    this.sseStalledDisconnects.inc({});
+  }
+
+  /**
    * A Vexa gateway websocket lifecycle event, counted where it is logged: a re-open after a drop
    * (`reconnect`), a non-JSON frame (`dropped_frame`), a ping-watchdog termination
    * (`pong_timeout`) or a socket error (`error`).
@@ -522,6 +535,7 @@ export class Metrics {
       ...this.mcpRejections.render(),
       ...this.sseClients.render(),
       ...this.sseEventsSent.render(),
+      ...this.sseStalledDisconnects.render(),
       ...this.vexaWsEvents.render(),
       ...this.scheduledJoins.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",

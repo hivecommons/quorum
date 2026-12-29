@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -66,6 +66,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
 | `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
 | `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
+| `quorum_sse_stalled_disconnects_total` rising                                     | Meetings transcribe fine but a consumer stopped reading: quorum dropped its stream               | [Event delivery](#event-delivery) |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                               | [Tool errors](#tool-errors)       |
 | `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                   | [Meetings](#meetings)             |
 | `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                        | [Meetings](#meetings)             |
@@ -90,8 +91,8 @@ logs a `metrics alert: …` warn line when one trips and a
 this runbook to open.
 
 Quorum does **not** evaluate the second group, so no `metrics alert:` line is
-logged for failed meetings, Vexa socket events, VAD drops, chat delivery or a
-restart: watch those from an external scraper or compare two reads of
+logged for failed meetings, Vexa socket events, VAD drops, chat delivery,
+dropped stalled consumers or a restart: watch those from an external scraper or compare two reads of
 `/metrics`. (The companion adapter logs its own warn line for VAD drops,
 described under [Transcription](#transcription), and `chat.post` logs its own
 for a confirm that missed, described under [Chat delivery](#chat-delivery).)
@@ -119,6 +120,7 @@ increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
 # external scraper only
 time() - quorum_process_start_time_seconds < 120
 sum(quorum_meetings{state="failed"}) > 0
+increase(quorum_sse_stalled_disconnects_total[5m]) > 0
 sum by (event) (increase(quorum_vexa_ws_events_total[5m])) > 0
 sum by (channel) (increase(quorum_companion_vad_dropped_total[1m])) > 10
 sum by (platform) (increase(quorum_chat_lines_total{delivery="unconfirmed"}[5m])) > 0
@@ -550,15 +552,18 @@ this counter: it is a tool error (see [Tool errors](#tool-errors)).
 
 Logs: `sse client connected`, `sse client disconnected` (info, one line per
 consumer; a stream quorum ends itself because the meeting was removed logs no
-disconnect line).
+disconnect line), `sse client stalled` (warn, once per stall) and
+`sse client dropped after stall` (info, once per drop).
 
 Hive consumes the meeting through `GET /events`. Every other signal in this
 runbook is about joining, transcribing and speaking; these two are about
 delivery to the consumer. A meeting that transcribes fine on quorum's side but
 that hive and Spektacular stop hearing is an event-delivery problem, and
-without them it is invisible: a stalled consumer is indistinguishable from no
-consumer, because quorum keeps writing events and heartbeats into a socket no
-one reads.
+without them it is invisible: a consumer that stalls with its socket still
+open looks exactly like a healthy one, because quorum keeps writing events and
+heartbeats into a socket no one reads. Quorum bounds that: a stream whose
+socket stays full past `QUORUM_SSE_STALL_DEADLINE_MS` (30 s, `0` off) is
+dropped, not buffered without end.
 
 1. `quorum_sse_clients{scope="meeting"}` counts streams for one meeting
    (`?meeting_id=`), `{scope="all"}` the shared stream of every meeting. Hive
@@ -571,8 +576,9 @@ one reads.
    consumer read, so it cannot expose a half-dead consumer: quorum cannot see
    through that connection, it just fills the socket buffer and the counter keeps
    rising. Rising with the gauge at `1` only shows quorum is producing and
-   writing events; a stalled consumer is found on its side (it logs no events)
-   or by `sse client disconnected` lines when the socket finally breaks. Flat
+   writing events; a stalled consumer is found on its side (it logs no events),
+   by `sse client stalled` / `sse client dropped after stall` lines, or by
+   `sse client disconnected` lines when the socket finally breaks. Flat
    while the gauge is above `0` and a meeting transcribes (the transcript
    signals above are healthy) means events are not reaching the stream at all:
    a quorum-side break, not the consumer. Restarting the consumer is safe — it
@@ -582,6 +588,17 @@ one reads.
    `sse client disconnected` pairs in stderr. Fix the consumer side (its
    supervision, its token, its reconnect loop); nothing in quorum keeps a
    client connected.
+4. A consumer that stops reading while its socket stays open (a frozen or
+   paused process, a network path that delivers no reads and no close) logs
+   one `sse client stalled` warn when the first write the socket cannot take
+   lands and — if the stream has not drained by
+   `QUORUM_SSE_STALL_DEADLINE_MS` — one `sse client dropped after stall` info
+   when quorum drops it, counted in `quorum_sse_stalled_disconnects_total`
+   with `quorum_sse_clients` back at its scope's value. A single warn with no
+   drop is a slow consumer that caught up; a rising counter with repeated
+   warn/drop pairs is a consumer that stalls on every reconnect — fix its
+   side. The drop is safe for the consumer: it reconnects with `after_seq`
+   and replays what it missed, the same path as any lost stream.
 
 ## Tool errors
 

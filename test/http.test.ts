@@ -1,9 +1,13 @@
-import { request } from "node:http";
+import { EventEmitter } from "node:events";
+import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PlatformAdapter } from "../src/adapter.js";
-import { bearerMatches } from "../src/http.js";
-import { createLogger } from "../src/log.js";
-import { Meeting } from "../src/meeting.js";
+import { loadConfig } from "../src/config.js";
+import { bearerMatches, createHttpServer } from "../src/http.js";
+import { createLogger, type Logger } from "../src/log.js";
+import { Meeting, Registry, type MeetingState, type QuorumEvent } from "../src/meeting.js";
+import { Metrics } from "../src/metrics.js";
+import type { Quorum } from "../src/service.js";
 import { TOKEN, openSse, startHarness, type Harness } from "./helpers/harness.js";
 
 /** An adapter for /readyz tests: readiness reads only `connected`, so the rest never runs. */
@@ -312,5 +316,244 @@ describe("HTTP surface", () => {
       ok: false,
       error: { code: "platform_unavailable" },
     });
+  });
+});
+/**
+ * Backpressure on /events (#449): a consumer that stops reading while its socket stays open
+ * must be dropped after a deadline instead of buffered without bound, and a consumer that
+ * drains in time must be kept. Driven through createHttpServer with a fake response whose
+ * write() return value the test controls, so the stall is produced directly rather than by
+ * filling real kernel socket buffers.
+ */
+class FakeRes extends EventEmitter {
+  readonly chunks: string[] = [];
+  writableEnded = false;
+  destroyed = false;
+  private full = false;
+
+  /** Makes write() report that the socket cannot take more data (false, needs a drain). */
+  setFull(full: boolean): void {
+    this.full = full;
+  }
+
+  get writableNeedDrain(): boolean {
+    return this.full;
+  }
+
+  writeHead(): void {
+    // headers are irrelevant here; only the write path is under test
+  }
+
+  write(chunk: string): boolean {
+    this.chunks.push(chunk);
+    return !this.full;
+  }
+
+  end(): void {
+    this.writableEnded = true;
+    this.emit("close");
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.emit("close");
+  }
+}
+
+interface StallRig {
+  res: FakeRes;
+  metrics: Metrics;
+  lines: Record<string, unknown>[];
+  emit(event: QuorumEvent): void;
+  close(): Promise<void>;
+}
+
+/** A listening server with one /events stream whose consumer's reading the test controls. */
+function startStallRig(env: Record<string, string>): StallRig {
+  const lines: Record<string, unknown>[] = [];
+  const log: Logger = createLogger("debug", (l) => lines.push(JSON.parse(l)));
+  const metrics = new Metrics();
+  const registry = new Registry(60_000);
+  const config = loadConfig({
+    QUORUM_LISTEN: "127.0.0.1:0",
+    QUORUM_JOIN_NOTICE: "off",
+    ...env,
+  });
+  const server = createHttpServer({
+    quorum: { registry } as unknown as Quorum,
+    config,
+    log,
+    token: TOKEN,
+    metrics,
+  });
+  server.listen(0, "127.0.0.1");
+  const res = new FakeRes();
+  const req = {
+    method: "GET",
+    url: "/events",
+    headers: { authorization: `Bearer ${TOKEN}` },
+  } as unknown as IncomingMessage;
+  server.emit("request", req, res as unknown as ServerResponse);
+  return {
+    res,
+    metrics,
+    lines,
+    emit: (event) => registry.emit(event),
+    close: () =>
+      new Promise((resolve) => {
+        // Always run the close cleanup, so the heartbeat interval and any pending stall
+        // timer never outlive the test.
+        if (!res.destroyed) {
+          if (res.writableEnded) {
+            res.emit("close");
+          } else {
+            res.destroy();
+          }
+        }
+        server.close(() => resolve());
+      }),
+  };
+}
+
+const stateEvent = (state: MeetingState): QuorumEvent => ({
+  type: "state",
+  meeting_id: "m1",
+  state,
+});
+
+describe("SSE backpressure", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("warns once, then drops a stream whose consumer never drains, and counts it", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "50",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.emit(stateEvent("live"));
+      expect(rig.res.chunks).toHaveLength(2); // the retry line, then the event
+      // The consumer stops reading: the socket refuses the next write.
+      rig.res.setFull(true);
+      rig.emit(stateEvent("lobby"));
+      rig.emit(stateEvent("ended"));
+      await sleep(150);
+      const warns = rig.lines.filter((l) => l.msg === "sse client stalled");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", scope: "all", deadline_ms: 50 });
+      const drops = rig.lines.filter((l) => l.msg === "sse client dropped after stall");
+      expect(drops).toHaveLength(1);
+      expect(drops[0]).toMatchObject({ level: "info", scope: "all" });
+      expect(rig.res.destroyed).toBe(true);
+      // Quorum initiated this close, so it has its own line, not the consumer-gone one.
+      expect(rig.lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(0);
+      const text = rig.metrics.render();
+      expect(text).toContain("quorum_sse_stalled_disconnects_total 1");
+      expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+      // Events after the drop are not written to the destroyed stream.
+      const written = rig.res.chunks.length;
+      rig.emit(stateEvent("failed"));
+      expect(rig.res.chunks).toHaveLength(written);
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("keeps a stream that drains before the deadline, and still logs a consumer-side close", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "100",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.res.setFull(true);
+      rig.emit(stateEvent("live"));
+      expect(rig.lines.filter((l) => l.msg === "sse client stalled")).toHaveLength(1);
+      // The consumer reads again before the deadline fires.
+      rig.res.setFull(false);
+      rig.res.emit("drain");
+      await sleep(200);
+      expect(rig.res.destroyed).toBe(false);
+      expect(rig.lines.filter((l) => l.msg === "sse client dropped after stall")).toHaveLength(0);
+      expect(rig.metrics.render()).not.toContain("quorum_sse_stalled_disconnects_total 1");
+      // A close the consumer initiates is still logged, and brings the gauge down.
+      rig.res.destroy();
+      expect(rig.lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(1);
+      expect(rig.metrics.render()).toContain('quorum_sse_clients{scope="all"} 0');
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("turns the drop off with QUORUM_SSE_STALL_DEADLINE_MS=0", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "0",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.res.setFull(true);
+      rig.emit(stateEvent("live"));
+      await sleep(100);
+      expect(rig.lines.filter((l) => l.msg === "sse client stalled")).toHaveLength(0);
+      expect(rig.res.destroyed).toBe(false);
+      expect(rig.metrics.render()).not.toContain("quorum_sse_stalled_disconnects_total 1");
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("stops the heartbeat once the stream has ended, before close clears the interval", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "0",
+      QUORUM_SSE_HEARTBEAT_S: "1",
+    });
+    try {
+      await sleep(1200);
+      expect(rig.res.chunks.filter((c) => c === ": ping\n\n").length).toBeGreaterThanOrEqual(1);
+      // end() reaches close asynchronously once its data has flushed; a heartbeat in that
+      // window would write to a stream that is already over.
+      rig.res.writableEnded = true;
+      const pings = rig.res.chunks.filter((c) => c === ": ping\n\n").length;
+      await sleep(1200);
+      expect(rig.res.chunks.filter((c) => c === ": ping\n\n")).toHaveLength(pings);
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("stops writing events once the stream has ended, before close unsubscribes", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "0",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.emit(stateEvent("live"));
+      const written = rig.res.chunks.length;
+      // A removed meeting ended the stream; close has not fired yet, so the subscription
+      // is still live when the next event lands.
+      rig.res.writableEnded = true;
+      rig.emit(stateEvent("ended"));
+      expect(rig.res.chunks).toHaveLength(written);
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("lifts the deadline when the stream drained without the drain event reaching it", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "50",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.res.setFull(true);
+      rig.emit(stateEvent("live"));
+      expect(rig.lines.filter((l) => l.msg === "sse client stalled")).toHaveLength(1);
+      // The buffer emptied, but the drain event has not been delivered yet when the
+      // deadline fires: the stream is kept, not dropped.
+      rig.res.setFull(false);
+      await sleep(120);
+      expect(rig.res.destroyed).toBe(false);
+      expect(rig.lines.filter((l) => l.msg === "sse client dropped after stall")).toHaveLength(0);
+    } finally {
+      await rig.close();
+    }
   });
 });

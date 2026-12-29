@@ -47,6 +47,7 @@ export const DEFAULTS = {
   wsBackoffMaxMs: 30_000,
   vexaResyncRetryMs: 1000,
   sseHeartbeatS: 15,
+  sseStallDeadlineMs: 30_000,
   meetingRetentionS: 3600,
   maxBodyBytes: 1_048_576,
   echoWindowS: 120,
@@ -147,6 +148,14 @@ export interface Config {
   /** Delay before the one retry of a reconnect resync (QUORUM_VEXA_RESYNC_RETRY_MS). */
   vexaResyncRetryMs: number;
   sseHeartbeatS: number;
+  /**
+   * How long an SSE /events stream may stay unread — a write the socket cannot take — before
+   * quorum drops it (QUORUM_SSE_STALL_DEADLINE_MS; 0 off). A dropped consumer resubscribes with
+   * `after_seq` and replays what it missed; without the deadline a consumer that stalls with its
+   * socket still open makes Node buffer the stream without bound while every metric, log and
+   * alert keeps reporting the feed healthy.
+   */
+  sseStallDeadlineMs: number;
   meetingRetentionS: number;
   maxBodyBytes: number;
   echoWindowS: number;
@@ -472,6 +481,11 @@ export function loadConfig(env: Env = process.env): Config {
       DEFAULTS.vexaResyncRetryMs,
     ),
     sseHeartbeatS: positiveInt(env, "QUORUM_SSE_HEARTBEAT_S", DEFAULTS.sseHeartbeatS),
+    sseStallDeadlineMs: nonNegativeInt(
+      env,
+      "QUORUM_SSE_STALL_DEADLINE_MS",
+      DEFAULTS.sseStallDeadlineMs,
+    ),
     meetingRetentionS: positiveInt(env, "QUORUM_MEETING_RETENTION_S", DEFAULTS.meetingRetentionS),
     maxBodyBytes: positiveInt(env, "QUORUM_MAX_BODY_BYTES", DEFAULTS.maxBodyBytes),
     echoWindowS: positiveInt(env, "QUORUM_ECHO_WINDOW_S", DEFAULTS.echoWindowS),

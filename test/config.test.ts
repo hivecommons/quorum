@@ -55,6 +55,18 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ QUORUM_MAX_MEETINGS: "many" })).toThrow(/QUORUM_MAX_MEETINGS/);
   });
 
+  it("reads QUORUM_SSE_STALL_DEADLINE_MS, with 0 turning the drop off", () => {
+    expect(loadConfig({}).sseStallDeadlineMs).toBe(30_000);
+    expect(loadConfig({ QUORUM_SSE_STALL_DEADLINE_MS: "250" }).sseStallDeadlineMs).toBe(250);
+    expect(loadConfig({ QUORUM_SSE_STALL_DEADLINE_MS: "0" }).sseStallDeadlineMs).toBe(0);
+    expect(() => loadConfig({ QUORUM_SSE_STALL_DEADLINE_MS: "-1" })).toThrow(
+      /QUORUM_SSE_STALL_DEADLINE_MS/,
+    );
+    expect(() => loadConfig({ QUORUM_SSE_STALL_DEADLINE_MS: "soon" })).toThrow(
+      /QUORUM_SSE_STALL_DEADLINE_MS/,
+    );
+  });
+
   it("defaults Discord noise suppression to RNNoise, with the gate settings kept", () => {
     expect(loadConfig({})).toMatchObject({
       noiseSuppression: "rnnoise",
