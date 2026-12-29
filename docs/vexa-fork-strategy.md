@@ -79,7 +79,7 @@ which has taken the 1.0 tree — 1.0 in
 [Vexa-ai/vexa#2137](https://github.com/Vexa-ai/vexa/pull/2137) (2026-12-26),
 1.0.2 in [Vexa-ai/vexa#2139](https://github.com/Vexa-ai/vexa/pull/2139)
 (2026-12-27). The fork no longer tracks upstream `main`: the daily sync is
-paused, and the last synced point — the merge base — is `bbf71c` on upstream's
+paused, and the last synced point — the merge base — is `bbbf71c` on upstream's
 0.13 line. From there the fork is **3184 commits behind** upstream (the 1.0
 restructure; the sync's next run was an unresolvable conflict across ~200
 files, [hivecommons/vexa#105](https://github.com/hivecommons/vexa/pull/105))
