@@ -289,7 +289,7 @@ curl -sN 'http://127.0.0.1:8765/events?meeting_id=<meeting_id>' -H 'Authorizatio
 
 ## Built on
 
-- [Vexa](https://github.com/Vexa-ai/vexa) (Apache-2.0) joins Teams, Meet and Zoom and produces the transcript. Quorum uses [hivecommons/vexa](https://github.com/hivecommons/vexa), a maintained fork that carries patches upstream does not have; [docs/vexa-fork-strategy.md](docs/vexa-fork-strategy.md) records which of them are being offered upstream and which are permanent carries, and [docs/vexa-compatibility.md](docs/vexa-compatibility.md) records what each serves a standalone consumer.
+- [Vexa](https://github.com/Vexa-ai/vexa) (Apache-2.0) joins Teams, Meet and Zoom and produces the transcript. Quorum uses [hivecommons/vexa](https://github.com/hivecommons/vexa), a maintained fork that carries patches upstream does not have; [docs/vexa-fork-strategy.md](docs/vexa-fork-strategy.md) records which of them are being ported onto upstream's 1.0 tree, offered upstream from it, or kept as permanent carries, and [docs/vexa-compatibility.md](docs/vexa-compatibility.md) records what each serves a standalone consumer.
 - [discord.js](https://discord.js.org) and [@discordjs/voice](https://github.com/discordjs/discord.js/tree/main/packages/voice) (Apache-2.0) for Discord, with [@snazzah/davey](https://github.com/Snazzah/davey) (MIT) for DAVE and [opusscript](https://github.com/abalabahaha/opusscript) (MIT) for Opus.
 - [joinly](https://github.com/joinly-ai/joinly) (MIT) is the design reference for exposing a meeting as MCP tools.
 

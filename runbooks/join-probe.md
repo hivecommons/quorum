@@ -94,7 +94,9 @@ setup; a scripted second participant that joins, speaks and leaves is better
 but needs its own credentials.
 
 To also run the probe right after each daily upstream sync (rather than at the
-nightly cron), the `quorum-upstream-sync` workflow in hivecommons/vexa needs a
+nightly cron; the sync is paused since 2026-12-27 and resumes after the port —
+[docs/vexa-fork-strategy.md](../docs/vexa-fork-strategy.md)), the
+`quorum-upstream-sync` workflow in hivecommons/vexa needs a
 step dispatching this repository's `quorum.join-probe.v1` event —
 `gh workflow run quorum-join-probe.yml -R hivecommons/quorum` — which needs a
 token with `actions: write` on hivecommons/quorum stored in hivecommons/vexa.
