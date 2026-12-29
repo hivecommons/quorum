@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { QuorumError, type ToolResult } from "./errors.js";
 import type { Logger } from "./log.js";
 import type { MeetingState, Platform, Registry, StateEvent } from "./meeting.js";
+import type { Metrics } from "./metrics.js";
 
 /**
  * Scheduled joins (docs/contract.md section 1, `meeting.schedule`): a join request held until its
@@ -63,6 +64,8 @@ export interface SchedulerOptions {
   log: Logger;
   /** Most scheduled joins kept pending at once (QUORUM_SCHEDULE_MAX_PENDING). */
   maxPending: number;
+  /** Counts each fire-time outcome, so a join that fails moves a runbook signal, not only a log line. */
+  metrics?: Metrics;
   /** Runs the stored join at fire time: Quorum.join with the schedule id attached. */
   fire: (
     args: Record<string, unknown>,
@@ -85,6 +88,7 @@ export class Scheduler {
     }
     const entry: Entry = { schedule_id: newScheduleId(), at_ms: atMs, args, timer: undefined };
     this.entries.set(entry.schedule_id, entry);
+    this.opts.metrics?.scheduleArmed();
     this.arm(entry);
     return { schedule_id: entry.schedule_id, at_ms: entry.at_ms, args: entry.args };
   }
@@ -149,9 +153,10 @@ export class Scheduler {
   }
 
   /**
-   * Runs the stored join and raises one state event for the outcome: the meeting's current state
-   * with its schedule_id when it fired (so a follower of the unfiltered stream can map the meeting
-   * back to the schedule), or a failed state keyed by the schedule id when it did not.
+   * Runs the stored join, counts the outcome in quorum_scheduled_joins_total and raises one state
+   * event for it: the meeting's current state with its schedule_id when it fired (so a follower of
+   * the unfiltered stream can map the meeting back to the schedule), or a failed state keyed by
+   * the schedule id when it did not.
    */
   private async fire(entry: Entry): Promise<void> {
     this.entries.delete(entry.schedule_id);
@@ -160,6 +165,7 @@ export class Scheduler {
       result = await this.opts.fire(entry.args, entry.schedule_id);
     } catch (err) {
       this.opts.log.error("scheduled join crashed", { schedule: entry.schedule_id });
+      this.opts.metrics?.scheduledJoin("failed");
       this.raise({
         type: "state",
         meeting_id: entry.schedule_id,
@@ -175,6 +181,7 @@ export class Scheduler {
         schedule: entry.schedule_id,
         code: result.error.code,
       });
+      this.opts.metrics?.scheduledJoin("failed");
       this.raise({
         type: "state",
         meeting_id: entry.schedule_id,
@@ -190,6 +197,7 @@ export class Scheduler {
       schedule: entry.schedule_id,
       meeting: result.meeting_id,
     });
+    this.opts.metrics?.scheduledJoin("fired");
     this.raise({
       type: "state",
       meeting_id: result.meeting_id,

@@ -211,6 +211,11 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_sse_events_sent_total{");
     expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
     expect(text).not.toContain("quorum_vexa_ws_events_total{");
+    expect(text).toContain("# TYPE quorum_scheduled_joins_total counter");
+    // No schedule ever armed: no series, like an adapter that is not configured.
+    expect(text).not.toContain("quorum_scheduled_joins_total{");
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).not.toMatch(/^quorum_schedules_pending /m);
   });
 
   it("counts connected SSE clients by scope and the events written to them", () => {
@@ -281,6 +286,42 @@ describe("Metrics", () => {
     const text = m.render();
     expect(text).toContain("# TYPE quorum_meetings gauge");
     expect(text).not.toContain("quorum_meetings{");
+  });
+
+  it("counts scheduled joins by outcome, both series seeded at 0 when the first is armed", () => {
+    const m = new Metrics();
+    m.scheduleArmed();
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_scheduled_joins_total counter");
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 0');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 0');
+    m.scheduledJoin("fired");
+    m.scheduledJoin("failed");
+    m.scheduledJoin("failed");
+    text = m.render();
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 1');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 2');
+    // Arming again seeds nothing new: the outcome label set is fixed at two series.
+    m.scheduleArmed();
+    expect(m.render()).toBe(text);
+  });
+
+  it("reads the pending-schedules gauge from the scheduler at scrape time", () => {
+    const m = new Metrics();
+    let pending = 2;
+    m.schedules(() => pending);
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).toContain("quorum_schedules_pending 2");
+    pending = 0; // a restart drops every schedule: the gauge follows on the next scrape
+    text = m.render();
+    expect(text).toContain("quorum_schedules_pending 0");
+    m.schedules(() => {
+      throw new Error("boom");
+    });
+    text = m.render();
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).not.toMatch(/^quorum_schedules_pending /m);
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {

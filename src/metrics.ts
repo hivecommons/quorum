@@ -23,6 +23,8 @@ export type CompanionChannel = "call" | "mic";
 export type SseScope = "meeting" | "all";
 /** Vexa gateway websocket lifecycle events, counted at the log site that names each one. */
 export type VexaWsEvent = "reconnect" | "dropped_frame" | "pong_timeout" | "error";
+/** The outcome of a scheduled join at fire time: it ran, or it failed and the meeting started without the bot. */
+export type ScheduledJoinOutcome = "fired" | "failed";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -249,8 +251,13 @@ export class Metrics {
     "quorum_companion_vad_dropped_total",
     "Companion utterances the energy VAD discarded as noise (speech under QUORUM_COMPANION_MIN_SPEECH_MS), by channel: audio never sent to transcription.",
   );
+  private readonly scheduledJoins = new CounterFamily(
+    "quorum_scheduled_joins_total",
+    "Scheduled joins by outcome at fire time: fired, or failed so the meeting started without the bot.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   private meetingsProvider: (() => readonly Meeting[]) | undefined;
+  private schedulesProvider: (() => number) | undefined;
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
   private readonly startedAtSec = Math.floor(Date.now() / MS_PER_S);
 
@@ -421,6 +428,30 @@ export class Metrics {
     this.meetingsProvider = provider;
   }
 
+  /**
+   * Registers the scheduler's pending count, read on every scrape for quorum_schedules_pending.
+   * A process with no schedules ever armed exports no series, like an unconfigured adapter.
+   */
+  schedules(provider: () => number): void {
+    this.schedulesProvider = provider;
+  }
+
+  /**
+   * Seeds both scheduled-join outcomes at 0, called when the scheduler first arms a schedule: a
+   * series born at 1 has no earlier sample, so an increase() would miss the first failed join
+   * (#409). Idempotent, so every arm may call it; a process with no schedule ever armed exports
+   * no series (the adapter convention from #313/#265).
+   */
+  scheduleArmed(): void {
+    this.scheduledJoins.seed({ outcome: "fired" });
+    this.scheduledJoins.seed({ outcome: "failed" });
+  }
+
+  /** A scheduled join's outcome at fire time; the schedule id stays in the logs, not here. */
+  scheduledJoin(outcome: ScheduledJoinOutcome): void {
+    this.scheduledJoins.inc({ outcome });
+  }
+
   render(): string {
     const lines = [
       "# HELP quorum_process_start_time_seconds Unix seconds when this process started; a jump between scrapes means quorum restarted and every counter reset with it.",
@@ -447,6 +478,7 @@ export class Metrics {
       ...this.sseClients.render(),
       ...this.sseEventsSent.render(),
       ...this.vexaWsEvents.render(),
+      ...this.scheduledJoins.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
@@ -478,6 +510,19 @@ export class Metrics {
     }
     for (const { labels, value } of meetings.values()) {
       lines.push(`quorum_meetings${renderLabels(labels)} ${value}`);
+    }
+    lines.push(
+      "# HELP quorum_schedules_pending Scheduled joins pending right now, read from the scheduler at scrape time; an abrupt drop to 0 is a restart that dropped them (the caller must re-arm).",
+      "# TYPE quorum_schedules_pending gauge",
+    );
+    if (this.schedulesProvider) {
+      let pending = 0;
+      try {
+        pending = this.schedulesProvider();
+      } catch {
+        // A provider that fails leaves the gauge empty rather than breaking the scrape.
+      }
+      lines.push(`quorum_schedules_pending ${pending}`);
     }
     return lines.join("\n") + "\n";
   }

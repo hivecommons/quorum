@@ -123,8 +123,11 @@ export async function startQuorum(
     registry,
     log,
     maxPending: config.scheduleMaxPending,
+    metrics,
     fire: (args, scheduleId) => quorum.join(args, scheduleId),
   });
+  // The pending gauge is computed from the scheduler on every scrape, like the meetings gauge.
+  metrics.schedules(() => scheduler.list().length);
   const quorum: Quorum = new Quorum({ config, registry, adapters, log, scheduler });
   const server = createHttpServer({ quorum, config, log, token, companion, metrics });
   await new Promise<void>((resolve, reject) => {

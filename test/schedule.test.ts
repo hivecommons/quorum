@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { failure, QuorumError, success, type ToolResult } from "../src/errors.js";
 import { silentLogger } from "../src/log.js";
+import { Metrics } from "../src/metrics.js";
 import {
   Meeting,
   Registry,
@@ -9,7 +10,14 @@ import {
   type StateEvent,
 } from "../src/meeting.js";
 import { Scheduler, newScheduleId, parseScheduleAt } from "../src/schedule.js";
-import { openSse, startHarness, until, type Harness, type SseReader } from "./helpers/harness.js";
+import {
+  openSse,
+  startHarness,
+  TOKEN,
+  until,
+  type Harness,
+  type SseReader,
+} from "./helpers/harness.js";
 
 /** A scheduler over a real registry whose fire the test controls. */
 function rig(
@@ -26,8 +34,9 @@ function rig(
       events.push(e);
     }
   });
-  const scheduler = new Scheduler({ registry, log: silentLogger, maxPending, fire });
-  return { registry, events, scheduler };
+  const metrics = new Metrics();
+  const scheduler = new Scheduler({ registry, log: silentLogger, maxPending, metrics, fire });
+  return { registry, events, metrics, scheduler };
 }
 
 /** A live companion meeting in the registry, as a successful join leaves behind. */
@@ -154,6 +163,49 @@ describe("Scheduler", () => {
         message: "boom",
       },
     ]);
+  });
+
+  it("seeds both scheduled-join outcomes at 0 when a schedule is armed, never before", () => {
+    const { metrics, scheduler } = rig(async () => failure("upstream_error", "unreachable"));
+    // A process with no schedule ever armed exports no series, like an unconfigured adapter.
+    expect(metrics.render()).not.toContain("quorum_scheduled_joins_total{");
+    scheduler.add(Date.now() + 1000, {});
+    const text = metrics.render();
+    // Seeded at 0, so a scraper's increase() sees the first event rather than missing it (#409).
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 0');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 0');
+  });
+
+  it("counts a refused or crashed fire as failed and a run join as fired", async () => {
+    const refused = rig(async () => failure("platform_unavailable", "QUORUM_VEXA_URL is not set"));
+    refused.scheduler.add(Date.now() + 100, {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(refused.metrics.render()).toContain(
+      'quorum_scheduled_joins_total{outcome="failed"} 1',
+    );
+
+    const crashed = rig(async () => {
+      throw new Error("boom");
+    });
+    crashed.scheduler.add(Date.now() + 100, {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(crashed.metrics.render()).toContain(
+      'quorum_scheduled_joins_total{outcome="failed"} 1',
+    );
+
+    const {
+      registry,
+      metrics: firedMetrics,
+      scheduler: firedScheduler,
+    } = rig(async () => {
+      const m = liveMeeting(registry);
+      return success({ meeting_id: m.id, platform: "companion", state: m.state });
+    });
+    firedScheduler.add(Date.now() + 100, {});
+    await vi.advanceTimersByTimeAsync(100);
+    const text = firedMetrics.render();
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 1');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 0');
   });
 
   it("lists earliest first and cancels a pending join, which then never fires", async () => {
@@ -428,6 +480,16 @@ describe("meeting.schedule over MCP", () => {
           e.reason === "rate_limited",
       ),
     );
+
+    // The missed join moves the scheduled-join counter even though no meeting exists for
+    // quorum_meetings to count, and the pending gauge reads the scheduler at scrape time.
+    const scrape = await fetch(h.q.url + "/metrics", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    const text = await scrape.text();
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 1');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 0');
+    expect(text).toContain("quorum_schedules_pending 0");
 
     // An ended meeting frees its slot even while it is still retained for reading.
     expect(await h.call("meeting.leave", { meeting_id: first.meeting_id })).toMatchObject({

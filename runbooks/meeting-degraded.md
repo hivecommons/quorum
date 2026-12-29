@@ -11,7 +11,7 @@ while every configured adapter reports connected, or
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
 Quorum watches for some of them itself: every `QUORUM_METRICS_WATCH_S` (30 s,
-`0` turns the watcher off) it evaluates six of the user-impact expressions below
+`0` turns the watcher off) it evaluates seven of the user-impact expressions below
 and logs a `metrics alert: …` warn line when one trips. The others need an
 external scraper or a manual read.
 
@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -66,6 +66,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                               | [Tool errors](#tool-errors)       |
 | `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                   | [Meetings](#meetings)             |
+| `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                        | [Meetings](#meetings)             |
 | `quorum_meetings{state="live"}` 0 while a meeting should be running               | No meeting is live: either nothing was joined or it already ended                                | [Meetings](#meetings)             |
 | `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it                                      | the process supervisor's logs     |
 
@@ -108,6 +109,7 @@ sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
 increase(quorum_audio_packets_dropped_total[5m]) > 0
+increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
 
 # external scraper only
 time() - quorum_process_start_time_seconds < 120
@@ -182,8 +184,10 @@ service.
 ## Meetings
 
 Logs: `meeting state changed` (one per transition, with `meeting_id`,
-`platform`, `state` and `reason`), `meeting retention sweep` (debug, with how
-many terminal meetings were forgotten).
+`platform`, `state` and `reason`), `scheduled join fired` / `scheduled join
+failed` / `scheduled join crashed` (one per scheduled join at its fire time,
+with the `schedule` id and, when it failed, the error `code`), `meeting
+retention sweep` (debug, with how many terminal meetings were forgotten).
 
 `quorum_meetings` is the only signal about the meetings themselves: the
 adapter gauges and the counters above can all be healthy while every meeting
@@ -206,6 +210,19 @@ zero after a restart.
    `meeting state changed` line before treating it as one.
 4. A quiet quorum (`live` at 0, nothing failing) simply has no meetings:
    nothing is wrong with the service.
+5. A scheduled join that fails at fire time creates no meeting, so
+   `quorum_meetings` never moves for it: the meeting starts without the bot
+   while every other signal stays green. Each outcome is counted in
+   `quorum_scheduled_joins_total{outcome="fired"|"failed"}` (both series are
+   seeded at 0 the first time a schedule is armed, and quorum watches the
+   `failed` one itself), and the warn/error lines above name the schedule
+   and the error code — arguments that no longer validate, the platform
+   refusing the join, the process being at `QUORUM_MAX_MEETINGS`
+   (`rate_limited`) or `fire` crashing. Schedules live in memory only, so a
+   restart drops them (`scheduled joins dropped at shutdown` names the ones
+   lost): `quorum_schedules_pending` reads the scheduler at scrape time, and
+   an abrupt drop to 0 across a restart means the caller has not re-armed
+   what it still needs.
 
 ## Auth
 
