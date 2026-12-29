@@ -2,7 +2,7 @@
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
  * ok/error, the companion routes, status codes and channels, the seven meeting states and five platforms, the Vexa
- * websocket events, the egress relay loss reasons, the build's own version constants), never from caller input: no
+ * websocket events, the egress relay loss reasons, the scheduled-join outcomes, the build's own version constants), never from caller input: no
  * meeting ids, user ids, URLs or error strings.
  */
 
@@ -451,7 +451,8 @@ export class Metrics {
 
   /**
    * Registers the scheduler's pending count, read on every scrape for quorum_schedules_pending.
-   * A process with no schedules ever armed exports no series, like an unconfigured adapter.
+   * app.ts wires the provider unconditionally, so the gauge always exports — 0 when the
+   * scheduler holds no schedules — and only a missing or throwing provider leaves the series out.
    */
   schedules(provider: () => number): void {
     this.schedulesProvider = provider;

@@ -8,7 +8,7 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Seven of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
+ * Eight of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
  * quorum itself — over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
