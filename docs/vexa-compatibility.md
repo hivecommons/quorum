@@ -7,8 +7,9 @@ The standalone story ([README, "Running quorum without hive"](../README.md#runni
 [Vexa-ai/vexa](https://github.com/Vexa-ai/vexa) is the supported gateway for a standalone
 consumer, for everything except spoken replies and in-meeting chat outside Google Meet (and `chat.edit`,
 which no Vexa serves) — those
-need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until the upstreaming queue
-([vexa-fork-strategy.md](vexa-fork-strategy.md)) lands them.** The shared deployment the project
+need the [hivecommons/vexa](https://github.com/hivecommons/vexa) fork until the port onto
+upstream's 1.0 tree and the upstream offers cut from it land them
+([vexa-fork-strategy.md](vexa-fork-strategy.md)).** The shared deployment the project
 itself runs is that fork; an operator who does not want a hive-built deployment layer runs
 upstream and reads the table below.
 
@@ -86,8 +87,10 @@ Statuses quorum maps: `requested` (also `scheduled`), `joining`, `awaiting_admis
 
 ## The verification (2026-12-22)
 
-Verified against upstream `main` at `6b26f7b92` — the same snapshot
-[vexa-fork-strategy.md](vexa-fork-strategy.md) records — by reading the sealed `api.v1` contract,
+Verified against upstream `main` at `6b26f7b92` — the pre-1.0 snapshot the
+[vexa-fork-strategy.md](vexa-fork-strategy.md) decision was taken against; upstream `main` has
+since merged its 1.0 tree, so re-verify against it before relying on this page there — by
+reading the sealed `api.v1` contract,
 the `routes.v1.json` scope rows and the gateway and meeting-api sources. File paths below are in
 Vexa-ai/vexa.
 
@@ -126,9 +129,14 @@ Vexa-ai/vexa.
   the bot already started (the adapter logs the failed stop).
 
 The required-patches list for full parity on upstream Vexa is therefore short: the speak route
-with its playback ledger, and the Teams chat sender (fork #2, #10, #12, #19). Both are
-upstreaming candidates in [vexa-fork-strategy.md](vexa-fork-strategy.md) bucket B; when they
-merge, the table above collapses to "yes" and a standalone consumer no longer needs the fork.
+with its playback ledger, and the Teams chat sender (fork #2, #10, #12, #19). Both are bucket-B
+carries that the port plan ([hivecommons/hive#27483](https://github.com/hivecommons/hive/issues/27483))
+ports onto upstream's 1.0 tree — the speak-status route and its ledger outright, the Teams chat
+work after diffing against 1.0's own capture module; see
+[vexa-fork-strategy.md](vexa-fork-strategy.md), re-sequenced by
+[#438](https://github.com/hivecommons/quorum/issues/438). When the offers cut from the ported
+line merge upstream, the table above collapses to "yes" and a standalone consumer no longer
+needs the fork.
 
 ## Limits
 

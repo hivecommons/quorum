@@ -32,7 +32,7 @@ The RFC's phase list ends with "Calendar auto-join comes after." The decision on
 The decision on which Vexa a standalone consumer runs ([#255](https://github.com/hivecommons/quorum/issues/255), following [#209](https://github.com/hivecommons/quorum/issues/209), which left "your Vexa deployment" undefined) is:
 
 - **A self-hosted upstream Vexa is the supported choice.** It serves everything quorum needs except the two gaps below, recorded route by route in [docs/vexa-compatibility.md](vexa-compatibility.md).
-- **Two gaps still need the fork:** spoken replies (`say`, `say.tone`) and in-meeting chat outside Google Meet. The page shrinks as [#206](https://github.com/hivecommons/quorum/issues/206)'s upstreaming queue lands.
+- **Two gaps still need the fork:** spoken replies (`say`, `say.tone`) and in-meeting chat outside Google Meet. The page shrinks as the fork's port onto upstream's 1.0 tree and the upstream offers cut from it land — the [#206](https://github.com/hivecommons/quorum/issues/206) queue re-sequenced by [#438](https://github.com/hivecommons/quorum/issues/438), recorded in [vexa-fork-strategy.md](vexa-fork-strategy.md).
 
 ## Release-bundle platform support
 

@@ -297,7 +297,9 @@ New tenant: run admin-api `POST /admin/users` (with `max_concurrent_bots`), then
 ## Rebuilding from hivecommons/vexa main
 
 1. Land the change on hivecommons/vexa `main` (a PR, merged with a merge commit). The daily
-   `quorum-upstream-sync.yml` merges upstream `main` in as well.
+   `quorum-upstream-sync.yml` merge of upstream `main` has been paused since 2026-12-27
+   ([docs/vexa-fork-strategy.md](../../docs/vexa-fork-strategy.md)), so until the port onto
+   upstream's 1.0 tree an upstream fix also has to be landed this way, as a cherry-pick.
 2. A push to `main` builds that commit (`quorum-images.yml`, `source=main`). To build by hand:
    `gh workflow run quorum-images.yml --repo hivecommons/vexa --ref main -f source=main -f ref=main`
    (or `-f ref=<sha>`).
