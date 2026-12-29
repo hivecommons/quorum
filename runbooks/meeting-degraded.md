@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -59,6 +59,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent                         | [TTS](#tts)                       |
 | `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy                          | [TTS](#tts)                       |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                      | [Discord](#discord)               |
+| `quorum_chat_lines_total{delivery="unconfirmed"}` rising with `confirmed` flat    | Meet, Teams, Zoom and companion: posted lines may never appear                                   | [Chat delivery](#chat-delivery)   |
 | `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                       | [Discord](#discord)               |
 | `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live              | [Discord](#discord)               |
 | `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                               | [Discord](#discord)               |
@@ -89,10 +90,12 @@ logs a `metrics alert: …` warn line when one trips and a
 this runbook to open.
 
 Quorum does **not** evaluate the second group, so no `metrics alert:` line is
-logged for failed meetings, Vexa socket events, VAD drops or a restart: watch
-those from an external scraper or compare two reads of `/metrics`. (The
-companion adapter logs its own warn line for VAD drops, described under
-[Transcription](#transcription).) The restart expression is left out on
+logged for failed meetings, Vexa socket events, VAD drops, chat delivery or a
+restart: watch those from an external scraper or compare two reads of
+`/metrics`. (The companion adapter logs its own warn line for VAD drops,
+described under [Transcription](#transcription), and `chat.post` logs its own
+for a confirm that missed, described under [Chat delivery](#chat-delivery).)
+The restart expression is left out on
 purpose: a freshly started process is young by definition, so in process it
 would warn on every deploy instead of reporting the exit that preceded it,
 and the process supervisor already sees the restart — read
@@ -118,6 +121,8 @@ time() - quorum_process_start_time_seconds < 120
 sum(quorum_meetings{state="failed"}) > 0
 sum by (event) (increase(quorum_vexa_ws_events_total[5m])) > 0
 sum by (channel) (increase(quorum_companion_vad_dropped_total[1m])) > 10
+sum by (platform) (increase(quorum_chat_lines_total{delivery="unconfirmed"}[5m])) > 0
+  unless sum by (platform) (increase(quorum_chat_lines_total{delivery="confirmed"}[5m])) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
@@ -518,6 +523,28 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    quieter capture (a headset, a closer mic). The same fallback for every
    stream at once is a load failure, which logs
    `discord: RNNoise failed to load` once at start and is not counted here.
+
+## Chat delivery
+
+Logs: `chat line not confirmed by the platform` (at most one line a minute per
+platform, with `meeting_id` and `platform`), `chat delivery could not be read`.
+
+`quorum_chat_lines_total` counts the lines `chat.post` handed to a platform by
+verdict. A line posted without `confirm: true` is never checked and always
+counts as `unconfirmed`, so the counter and its alert expression only mean
+something for a client that posts with `confirm: true`; for any other, a rise
+says nothing about delivery. A send the platform reports as failed is not in
+this counter: it is a tool error (see [Tool errors](#tool-errors)).
+
+1. Meet, Teams and Zoom: the bot did not report the line posted within
+   `QUORUM_CHAT_CONFIRM_TIMEOUT_MS`, or Vexa gave no way to read the verdict (no
+   request id, or no delivery route). Ask someone in the meeting whether the
+   lines appear. `chat delivery could not be read` carries the read's error;
+   check Vexa as in [Vexa](#vexa).
+2. Companion: the companion window did not fetch the line from
+   `/companion/outbox` within the same timeout, so it stopped polling or lost
+   its connection. Check the app on the person's computer and
+   `quorum_companion_requests_rejected_total{route="outbox"}`.
 
 ## Event delivery
 

@@ -633,6 +633,9 @@ describe("alerted counters before their first event", () => {
       "vexa",
       [
         'quorum_upstream_requests_total{service="vexa",outcome="error"}',
+        'quorum_chat_lines_total{platform="google_meet",delivery="unconfirmed"}',
+        'quorum_chat_lines_total{platform="teams",delivery="unconfirmed"}',
+        'quorum_chat_lines_total{platform="zoom",delivery="confirmed"}',
         'quorum_vexa_ws_events_total{event="reconnect"}',
         'quorum_vexa_ws_events_total{event="dropped_frame"}',
         'quorum_vexa_ws_events_total{event="pong_timeout"}',
@@ -647,6 +650,7 @@ describe("alerted counters before their first event", () => {
         'quorum_transcript_segments_dropped_total{adapter="discord"}',
         'quorum_say_delivery_failures_total{reason="synthesize_skip"}',
         'quorum_say_delivery_failures_total{reason="playback_error"}',
+        'quorum_chat_lines_total{platform="discord",delivery="confirmed"}',
         "quorum_discord_voice_rejoins_total",
         'quorum_egress_udp_relay_losses_total{reason="lost"}',
         'quorum_egress_udp_relay_losses_total{reason="setup_failed"}',
@@ -658,6 +662,7 @@ describe("alerted counters before their first event", () => {
       [
         'quorum_upstream_requests_total{service="transcribe",outcome="error"}',
         'quorum_transcript_segments_dropped_total{adapter="companion"}',
+        'quorum_chat_lines_total{platform="companion",delivery="unconfirmed"}',
         'quorum_companion_vad_dropped_total{channel="call"}',
         'quorum_companion_vad_dropped_total{channel="mic"}',
       ],

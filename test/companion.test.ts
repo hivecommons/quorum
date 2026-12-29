@@ -1168,6 +1168,15 @@ describe("companion platform end to end", () => {
       confirm: true,
     });
     expect(unread).toMatchObject({ ok: true, delivery: "unconfirmed" });
+    const metrics = await (
+      await fetch(`${harness().q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain(
+      'quorum_chat_lines_total{platform="companion",delivery="unconfirmed"} 2\n',
+    );
+    expect(metrics).toContain(
+      'quorum_chat_lines_total{platform="companion",delivery="confirmed"} 1\n',
+    );
     expect((await outbox(id, "-1")).status).toBe(400);
     expect((await outbox(id, undefined, "POST")).status).toBe(405);
     expect((await outbox("m_missing")).status).toBe(404);

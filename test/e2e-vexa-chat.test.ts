@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
   openSse,
   startHarness,
   tempDir,
+  TOKEN,
   until,
   writeSecret,
   type Harness,
@@ -201,6 +202,60 @@ describe("chat.post", () => {
     fake.on("POST", /\/chat$/, { status: 200, body: { status: "queued" } });
     const r = await h.call("chat.post", { meeting_id: id, text: "consent", confirm: true });
     expect(r).toMatchObject({ ok: true, delivery: "unconfirmed" });
+  });
+
+  it("counts each delivery verdict and warns once a minute about a confirm that missed", async () => {
+    const warns: Record<string, unknown>[] = [];
+    await h.close();
+    await fresh();
+    h = await start(
+      {},
+      { ...silentLogger, warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }) },
+    );
+    const id = await goLive();
+    const post = (extra: Record<string, unknown> = {}) =>
+      h.call("chat.post", { meeting_id: id, text: "consent", ...extra });
+    const unconfirmed = () =>
+      warns.filter((w) => w.msg === "chat line not confirmed by the platform");
+    const warn = {
+      msg: "chat line not confirmed by the platform",
+      meeting_id: id,
+      platform: "google_meet",
+    };
+
+    // Without confirm nothing was checked, so the line is counted but not warned about.
+    await post();
+    expect(unconfirmed()).toEqual([]);
+
+    fake.on("GET", /\/chat\/req1$/, { status: 200, body: { status: "queued" } });
+    await post({ confirm: true });
+    await post({ confirm: true });
+    expect(unconfirmed()).toEqual([warn]);
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 61_000);
+    try {
+      await post({ confirm: true });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(unconfirmed()).toEqual([warn, warn]);
+
+    fake.on("GET", /\/chat\/req1$/, { status: 200, body: { status: "posted" } });
+    await post({ confirm: true });
+    // A failed send is a tool error, not a delivery verdict.
+    fake.on("GET", /\/chat\/req1$/, { status: 200, body: { status: "failed" } });
+    await post({ confirm: true });
+
+    const metrics = await (
+      await fetch(`${h.q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain(
+      'quorum_chat_lines_total{platform="google_meet",delivery="unconfirmed"} 4\n',
+    );
+    expect(metrics).toContain(
+      'quorum_chat_lines_total{platform="google_meet",delivery="confirmed"} 1\n',
+    );
   });
 
   it("refuses a confirm that is not a boolean", async () => {

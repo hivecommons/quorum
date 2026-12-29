@@ -128,7 +128,7 @@ export async function startQuorum(
   });
   // The pending gauge is computed from the scheduler on every scrape, like the meetings gauge.
   metrics.schedules(() => scheduler.list().length);
-  const quorum: Quorum = new Quorum({ config, registry, adapters, log, scheduler });
+  const quorum: Quorum = new Quorum({ config, registry, adapters, log, scheduler, metrics });
   const server = createHttpServer({ quorum, config, log, token, companion, metrics });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
