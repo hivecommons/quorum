@@ -59,11 +59,23 @@ export function failure(code: ErrorCode, message: string): ToolFailure {
   return { ok: false, error: { code, message } };
 }
 
+/**
+ * What went wrong, in words, for a log line or a tool error; never empty. Node rejects a connection
+ * that failed on every address of a host with an AggregateError whose own message is empty: the
+ * reasons are in `errors`, so those are listed.
+ */
+export function errorText(err: unknown): string {
+  if (!(err instanceof Error)) return String(err) || "unknown error";
+  if (err.message) return err.message;
+  const inner = err instanceof AggregateError ? err.errors : err.cause ? [err.cause] : [];
+  const reasons = [...new Set(inner.map(errorText))].join("; ");
+  return reasons || (err as NodeJS.ErrnoException).code || err.name || "unknown error";
+}
+
 /** Converts anything thrown into a contract error result; unknown errors become upstream_error. */
 export function toFailure(err: unknown): ToolFailure {
   if (err instanceof QuorumError) {
     return failure(err.code, err.message);
   }
-  const message = err instanceof Error ? err.message : String(err);
-  return failure("upstream_error", message);
+  return failure("upstream_error", errorText(err));
 }

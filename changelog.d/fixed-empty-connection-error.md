@@ -1,0 +1,1 @@
+A connection that failed on every address of a host was reported with an empty error, for example `discord login failed` with `"error":""`. The log line, the failed join and the tool error now carry the reasons, such as `connect ECONNREFUSED` (#421).

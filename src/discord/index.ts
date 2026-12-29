@@ -1,5 +1,6 @@
 import type { AdapterFactory } from "../app.js";
 import { readSecretFile } from "../config.js";
+import { errorText } from "../errors.js";
 import { DiscordAdapter } from "./adapter.js";
 import { loadDiscordRuntime } from "./runtime.js";
 import { Transcriber } from "../transcribe.js";
@@ -23,7 +24,7 @@ export function discordAdapters(
       token = readSecretFile(config.discordTokenFile, "QUORUM_DISCORD_TOKEN_FILE");
       runtime = await load();
     } catch (err) {
-      log.error("discord disabled", { error: (err as Error).message });
+      log.error("discord disabled", { error: errorText(err) });
       return {};
     }
     const transcriber = config.transcribeUrl
@@ -68,7 +69,7 @@ export function discordAdapters(
     });
     adapter.start(token).catch((err: unknown) => {
       log.error("discord login failed; Discord tools answer platform_unavailable", {
-        error: (err as Error).message,
+        error: errorText(err),
       });
     });
     return { discord: adapter };

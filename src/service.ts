@@ -7,6 +7,7 @@ import {
   success,
   toFailure,
   type ToolResult,
+  errorText,
 } from "./errors.js";
 import type { Logger } from "./log.js";
 import {
@@ -310,10 +311,10 @@ export class Quorum {
           meeting_id: meeting.id,
           platform: meeting.platform,
           code: err instanceof QuorumError ? err.code : "join_error",
-          error: (err as Error).message,
+          error: errorText(err),
         });
         meeting.setState("failed", err instanceof QuorumError ? err.code : "join_error", {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorText(err),
         });
         this.opts.registry.remove(meeting.id);
         throw err;

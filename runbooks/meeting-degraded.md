@@ -421,10 +421,12 @@ voice server or an egress proxy refusing the connection),
 per speaker per minute), `discord: RNNoise failed; this stream falls back to
 the energy gate`.
 
-1. A failed login is almost always the token in `QUORUM_DISCORD_TOKEN_FILE`
-   (revoked, rotated, or the file is empty). Discord login only happens at
-   start, so after fixing the token restart quorum (hive supervises and restarts
-   it).
+1. The `error` field of a failed login names the cause. A refused token is the
+   one in `QUORUM_DISCORD_TOKEN_FILE` (revoked, rotated, or the file is empty).
+   A connection error such as `connect ECONNREFUSED` is the network or the
+   egress proxy between quorum and Discord, not the token. Discord login only
+   happens at start, so after fixing either one restart quorum (hive supervises
+   and restarts it).
 2. `cannot join voice channel` for one guild while others work is a permission
    on that channel, not an outage.
 3. Missing typed `chat` events with voice working is the MessageContent intent

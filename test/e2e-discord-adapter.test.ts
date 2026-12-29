@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiscordAdapter } from "../src/discord/adapter.js";
 import { HIVE_COMMAND, discordCommand } from "../src/discord/shared.js";
 import { discordAdapters } from "../src/discord/index.js";
@@ -568,5 +568,21 @@ describe("discordAdapters factory", () => {
     expect(out.discord).toBeInstanceOf(DiscordAdapter);
     await new Promise((r) => setTimeout(r, 10));
     expect((out.discord as DiscordAdapter).isReady).toBe(false);
+  });
+
+  it("logs why a login could not connect, although the error has no message of its own", async () => {
+    const rt0 = fakeRuntime();
+    rt0.client.loginError = new AggregateError([new Error("connect ECONNREFUSED 192.0.2.1:443")]);
+    const tok = writeSecret(tempDir(), "t", "token");
+    const error = vi.fn();
+    await discordAdapters(async () => rt0)({
+      ...ctx({ QUORUM_DISCORD_TOKEN_FILE: tok }),
+      log: { ...silentLogger, error },
+    });
+    await vi.waitFor(() =>
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("discord login failed"), {
+        error: "connect ECONNREFUSED 192.0.2.1:443",
+      }),
+    );
   });
 });
