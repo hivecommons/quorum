@@ -72,4 +72,28 @@ describe("roadmap pointer", () => {
     expect(readme).toMatch(/not because hive calls them/);
     expect(readme).toMatch(/no consumer exercises them today/);
   });
+
+  it("records the join-probe deferral with a firing condition (#473)", () => {
+    // #406's Option B deferred the probe's setup with its revisit condition
+    // ("reopen when dedicated probe accounts exist") tracked nowhere, while the
+    // nightly workflow kept skipping with a notice and concluding success. The
+    // deferral now has a recorded home and a concrete event that fires it.
+    expect(roadmap).toMatch(/## The join probe's standing configuration/);
+    expect(roadmap).toMatch(/Vexa 1\.0 port landing in the shared deployment/);
+    expect(roadmap).toMatch(/whichever comes first/);
+    // Unlike the demand-gated deferrals, this one is event-gated: the port is a
+    // drift date on quorum's own calendar, not demand a consumer brings.
+    expect(roadmap).toMatch(/does not ride the second-consumer signal/);
+    // The owner step the condition fires is scoped to one platform, not the
+    // full three-platform matrix #406's Option A implied.
+    expect(roadmap).toMatch(/minimum viable probe/);
+  });
+
+  it("README's join-probe section says the nightly run joins nothing today (#473)", () => {
+    // The section presented the nightly run as the early warning without saying
+    // the secrets are unset; a newcomer believed a synthetic guard was running.
+    expect(readme).toMatch(/inert by decision/);
+    expect(readme).toMatch(/has joined nothing and proves nothing about platforms/);
+    expect(readme).toMatch(/The join probe's standing configuration/);
+  });
 });
