@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|http_client_errors_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -48,6 +48,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | Signal                                                                            | What people see                                                                                  | Go to                             |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                                     | [Auth](#auth)                     |
+| `quorum_http_client_errors_total` rising                                          | Clients cannot connect at all: their requests die at the HTTP parser before any route runs       | [HTTP listener](#http-listener)   |
 | `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls                         | [MCP transport](#mcp-transport)   |
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                                           | [Vexa](#vexa)                     |
 | `quorum_vexa_ws_events_total{event="reconnect"}` rising                           | Meet, Teams and Zoom: the gateway socket is flapping — transcript gaps, a resync on every reopen | [Vexa](#vexa)                     |
@@ -257,6 +258,38 @@ requests, and every other signal in this runbook reads flat.
    that survives a quorum restart is a hive-side change, so fix it there.
 3. Quorum reads the file once, at start, so after fixing the file restart
    quorum (hive supervises and restarts it).
+
+## HTTP listener
+
+Logs: `http client error` (at most one line a minute while it continues),
+with the parser error code and the remote address family, never any request
+bytes.
+
+These connections never became requests: the HTTP parser refused them before
+any route — the bearer check included — ran, so every other signal in this
+runbook reads flat and quorum itself stays healthy. The client sees its
+connection answered with a raw `400 Bad Request` and closed. `quorum_http_client_errors_total`
+counts them from process start (it needs no adapter), and the `code` field
+names the parser's verdict:
+
+- `HPE_INVALID_METHOD` or similar parse codes — the bytes are not HTTP at all.
+  The realistic cause off loopback is a TLS-terminating reverse proxy
+  (the deployment quorum's off-loopback warning asks for) misconfigured to
+  forward TLS bytes instead of terminating them; on loopback it is a client
+  or scanner speaking the wrong protocol to the port.
+- `HPE_HEADER_OVERFLOW` — more headers than the parser takes, usually a client
+  or proxy forwarding an unbounded header set.
+
+1. `curl -fsS http://127.0.0.1:8765/healthz` (the address from `QUORUM_LISTEN`)
+   on the host itself: it answers, so the process is fine and the bytes
+   arriving at the port are not HTTP.
+2. Check what sits in front of the port. A proxy must terminate TLS itself and
+   forward cleartext HTTP to quorum's listener; quorum never terminates TLS.
+   The `remote` family in the warn line tells whether the garbage arrives from
+   the proxy's connection or something else on the network.
+3. A client that sees its requests fail while this counter stays flat is
+   failing somewhere else — its own TLS, or reaching the wrong port — since
+   quorum counts every connection the parser refuses.
 
 ## MCP transport
 

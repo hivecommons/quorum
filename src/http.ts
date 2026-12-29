@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   ChunkGapError,
@@ -42,6 +43,8 @@ const MS_PER_S = 1000;
 const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 /** Least time between two `mcp request rejected` warn lines. */
 const MCP_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
+/** Least time between two `http client error` warn lines. */
+const CLIENT_ERROR_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
@@ -630,6 +633,32 @@ export function createHttpServer(opts: HttpOptions): Server {
       return;
     }
     sendJson(res, HTTP_NOT_FOUND, { error: "not found" });
+  });
+  // A request that fails HTTP parsing never reaches the handler above: with no clientError
+  // listener Node's default answers the socket with a raw 400 and closes it, and nothing else
+  // moves — no log line, no counter. The realistic case is the documented off-loopback
+  // deployment's TLS-terminating proxy misconfigured into forwarding TLS bytes to this
+  // cleartext listener: every client of every route fails while a direct /healthz stays green
+  // and every runbook series reads flat. Mirror the 401 and /mcp door refusals, bounded the
+  // same way: count every one, say why once a minute, and log only the parser error code and
+  // the remote address family — never request bytes, paths or addresses.
+  let lastClientErrorWarnMs = 0;
+  server.on("clientError", (err, socket) => {
+    metrics?.httpClientError();
+    const now = Date.now();
+    if (now - lastClientErrorWarnMs >= CLIENT_ERROR_WARN_INTERVAL_MS) {
+      lastClientErrorWarnMs = now;
+      log.warn("http client error", {
+        code: (err as NodeJS.ErrnoException).code ?? "unknown",
+        remote: (socket as Socket).remoteFamily ?? "unknown",
+      });
+    }
+    // Today's wire behavior, kept: a raw 400 on a socket that can still take it, else nothing.
+    if (socket.writable) {
+      socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+    } else {
+      socket.destroy();
+    }
   });
   return server;
 }

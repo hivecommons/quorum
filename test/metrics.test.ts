@@ -87,6 +87,21 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_http_unauthorized_total{");
   });
 
+  it("counts pre-parse client errors in one label-free series, seeded at 0 from start", () => {
+    const m = new Metrics();
+    // Seeded in the constructor like the stalled-consumer drops: the listener needs no adapter,
+    // so a scraper's increase() must see the first refusal after a restart, not a new series.
+    expect(m.render()).toContain("quorum_http_client_errors_total 0");
+    m.httpClientError();
+    m.httpClientError();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_http_client_errors_total counter");
+    expect(text).toContain("quorum_http_client_errors_total 2");
+    // No code or remote label: the parser's error codes are an open set, so only the warn line
+    // names one, keeping the cardinality rules the file header states.
+    expect(text).not.toContain("quorum_http_client_errors_total{");
+  });
+
   it("counts say delivery failures by reason", () => {
     const m = new Metrics();
     m.sayDeliveryFailed("synthesize_skip");

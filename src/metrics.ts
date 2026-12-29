@@ -228,6 +228,10 @@ export class Metrics {
     "quorum_http_unauthorized_total",
     "Requests answered 401 because the bearer token did not match.",
   );
+  private readonly httpClientErrors = new CounterFamily(
+    "quorum_http_client_errors_total",
+    "Connections whose request failed HTTP parsing at the listener, so no route ever ran.",
+  );
   private readonly sayDeliveryFailures = new CounterFamily(
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
@@ -326,6 +330,14 @@ export class Metrics {
     this.unauthorizedRequests.inc({});
   }
 
+  /**
+   * A connection whose request failed HTTP parsing, refused before any route ran (no code or
+   * remote label: the parser's error codes are an open set, so only the log line names one).
+   */
+  httpClientError(): void {
+    this.httpClientErrors.inc({});
+  }
+
   /** Speech quorum meant to play but did not deliver: a sentence skipped, or playback that failed. */
   sayDeliveryFailed(reason: SayDeliveryReason): void {
     this.sayDeliveryFailures.inc({ reason });
@@ -388,6 +400,9 @@ export class Metrics {
     // Runbook-alerted, and /events needs no adapter: seeded from start so increase() counts the
     // first drop after a restart.
     this.sseStalledDisconnects.seed({});
+    // Refused at the listener, before any route or adapter exists: seeded from start for the
+    // same reason, so the first garbage after a restart is an increase(), not a new series.
+    this.httpClientErrors.seed({});
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */
@@ -528,6 +543,7 @@ export class Metrics {
       ...this.denoiserFallbacks.render(),
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
+      ...this.httpClientErrors.render(),
       ...this.sayDeliveryFailures.render(),
       ...this.chatLines.render(),
       ...this.discordVoiceRejoins.render(),
