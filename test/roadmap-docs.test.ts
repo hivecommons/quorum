@@ -34,4 +34,21 @@ describe("roadmap pointer", () => {
   it("README sends forward work to the tracker and tail decisions to roadmap.md", () => {
     expect(readme).toMatch(/Forward work is tracked in \[`roadmap`-labelled issues\]/);
   });
+
+  it("defines the second-consumer signal the deferred decisions wait on (#445)", () => {
+    // The deferrals revisit "when a consumer needs it", but quorum collects no usage
+    // telemetry, so nothing could observe that demand. #445 defines the signal: a
+    // standalone deployment saying so in the tracker or a support thread.
+    expect(roadmap).toMatch(/## The second-consumer signal/);
+    expect(roadmap).toMatch(/a deployment that says so/);
+    // The response: each demand-gated deferral becomes its own roadmap issue when the
+    // signal fires — not a re-opened decision, and not implied-pending until then.
+    expect(roadmap).toMatch(/declined-until-demand, not implied-pending/);
+    expect(roadmap).toMatch(/filed as its own `roadmap`-labelled issue/);
+  });
+
+  it("README points a standalone deployer at the tracker for help", () => {
+    expect(readme).toMatch(/Standalone and hitting something/);
+    expect(readme).toMatch(/second-consumer signal/);
+  });
 });

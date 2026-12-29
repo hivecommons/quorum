@@ -1,12 +1,13 @@
 /**
  * Dependency-free Prometheus metrics, served by `GET /metrics` (docs/contract.md). Every label
  * value comes from a fixed set (the contract tool list, three upstream services, three adapters,
- * ok/error, the companion routes, status codes and channels, the seven meeting states and five platforms, the Vexa
- * websocket events, the build's own version constants), never from caller input: no meeting ids, user ids, URLs or
- * error strings.
+ * ok/error, the companion routes, status codes and channels, the seven meeting states and five platforms, the two
+ * chat delivery verdicts, the Vexa websocket events, the egress relay loss reasons, the scheduled-join outcomes,
+ * the build's own version constants), never from caller input: no meeting ids, user ids, URLs or error strings.
  */
 
-import type { Meeting } from "./meeting.js";
+import type { ChatDelivery } from "./adapter.js";
+import type { Meeting, Platform } from "./meeting.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 export type Outcome = "ok" | "error";
@@ -23,6 +24,13 @@ export type CompanionChannel = "call" | "mic";
 export type SseScope = "meeting" | "all";
 /** Vexa gateway websocket lifecycle events, counted at the log site that names each one. */
 export type VexaWsEvent = "reconnect" | "dropped_frame" | "pong_timeout" | "error";
+/**
+ * Why a Discord voice connection's egress UDP relay was lost: the proxy dropped the association
+ * (`lost`), or a replacement association never came up (`setup_failed`).
+ */
+export type EgressRelayLossReason = "lost" | "setup_failed";
+/** The outcome of a scheduled join at fire time: it ran, or it failed and the meeting started without the bot. */
+export type ScheduledJoinOutcome = "fired" | "failed";
 
 /** Status codes the companion routes answer with; any other is recorded as `other`. */
 const COMPANION_STATUSES = new Set(["400", "404", "405", "409", "413", "500"]);
@@ -36,6 +44,13 @@ export const DURATION_BUCKETS = [
 ] as const;
 
 const MS_PER_S = 1000;
+
+/** The platforms each adapter serves, for the chat series seeded when it registers. */
+const CHAT_PLATFORMS: Record<AdapterName, readonly Platform[]> = {
+  vexa: ["google_meet", "teams", "zoom"],
+  discord: ["discord"],
+  companion: ["companion"],
+};
 
 type Labels = Record<string, string>;
 
@@ -217,9 +232,17 @@ export class Metrics {
     "quorum_say_delivery_failures_total",
     "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
   );
+  private readonly chatLines = new CounterFamily(
+    "quorum_chat_lines_total",
+    "Lines chat.post handed to a platform, by platform and delivery verdict (unconfirmed includes every line posted without confirm).",
+  );
   private readonly discordVoiceRejoins = new CounterFamily(
     "quorum_discord_voice_rejoins_total",
     "Discord voice connections the watchdog rejoined after a stall.",
+  );
+  private readonly egressUdpRelayLosses = new CounterFamily(
+    "quorum_egress_udp_relay_losses_total",
+    "Egress UDP relays Discord voice lost, by reason: the proxy dropped the association, or a replacement never came up. Each is an audio gap while the meeting stays live.",
   );
   private readonly discordVoiceFailures = new CounterFamily(
     "quorum_discord_voice_failures_total",
@@ -241,6 +264,10 @@ export class Metrics {
     "quorum_sse_events_sent_total",
     "SSE events written to connected /events streams, snapshot and replay included.",
   );
+  private readonly sseStalledDisconnects = new CounterFamily(
+    "quorum_sse_stalled_disconnects_total",
+    "SSE /events streams quorum dropped because their consumer stopped reading (the write buffer stayed full past the stall deadline).",
+  );
   private readonly vexaWsEvents = new CounterFamily(
     "quorum_vexa_ws_events_total",
     "Vexa gateway websocket lifecycle events by event.",
@@ -249,8 +276,13 @@ export class Metrics {
     "quorum_companion_vad_dropped_total",
     "Companion utterances the energy VAD discarded as noise (speech under QUORUM_COMPANION_MIN_SPEECH_MS), by channel: audio never sent to transcription.",
   );
+  private readonly scheduledJoins = new CounterFamily(
+    "quorum_scheduled_joins_total",
+    "Scheduled joins by outcome at fire time: fired, or failed so the meeting started without the bot.",
+  );
   private readonly adapters = new Map<AdapterName, () => boolean>();
   private meetingsProvider: (() => readonly Meeting[]) | undefined;
+  private schedulesProvider: (() => number) | undefined;
   /** Unix seconds captured once at construction, so a jump between scrapes means a restart. */
   private readonly startedAtSec = Math.floor(Date.now() / MS_PER_S);
 
@@ -299,6 +331,11 @@ export class Metrics {
     this.sayDeliveryFailures.inc({ reason });
   }
 
+  /** A line `chat.post` handed to a platform; a failed send throws and is a tool error instead. */
+  chatLine(platform: Platform, delivery: ChatDelivery): void {
+    this.chatLines.inc({ platform, delivery });
+  }
+
   /**
    * The Discord voice watchdog rejoined a channel after a stall. Label-free on purpose: a per-guild
    * or per-channel label would be unbounded.
@@ -310,6 +347,16 @@ export class Metrics {
   /** A Discord meeting ended failed/audio_connection_lost: the rejoin failed or the voice died again. */
   discordVoiceFailure(): void {
     this.discordVoiceFailures.inc({});
+  }
+
+  /**
+   * A Discord voice connection's egress UDP relay was lost: the proxy dropped the association, or
+   * a replacement association failed to set up. Counted where the loss is retried
+   * (recoverLostRelay in src/discord/runtime.ts), not where the error is merely logged: the
+   * meeting stays live through a re-arm, so no other Discord signal moves.
+   */
+  egressUdpRelayLost(reason: EgressRelayLossReason): void {
+    this.egressUdpRelayLosses.inc({ reason });
   }
 
   /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
@@ -338,6 +385,9 @@ export class Metrics {
   constructor() {
     this.sseClients.seed({ scope: "meeting" });
     this.sseClients.seed({ scope: "all" });
+    // Runbook-alerted, and /events needs no adapter: seeded from start so increase() counts the
+    // first drop after a restart.
+    this.sseStalledDisconnects.seed({});
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */
@@ -353,6 +403,15 @@ export class Metrics {
   /** One event written to a connected /events stream: snapshot, replay or live. */
   sseEventSent(): void {
     this.sseEventsSent.inc({});
+  }
+
+  /**
+   * An SSE /events stream quorum dropped because its consumer stopped reading: the stream stayed
+   * backpressured past QUORUM_SSE_STALL_DEADLINE_MS. Label-free on purpose, like the Discord
+   * voice counters: a label naming the consumer or meeting would be unbounded.
+   */
+  sseStalledDisconnect(): void {
+    this.sseStalledDisconnects.inc({});
   }
 
   /**
@@ -376,6 +435,10 @@ export class Metrics {
    * Seeded per adapter: one that is not configured keeps exporting no series.
    */
   private seedAlerted(adapter: AdapterName): void {
+    for (const platform of CHAT_PLATFORMS[adapter]) {
+      this.chatLines.seed({ platform, delivery: "confirmed" });
+      this.chatLines.seed({ platform, delivery: "unconfirmed" });
+    }
     const services: UpstreamService[] = adapter === "vexa" ? ["vexa"] : ["transcribe", "tts"];
     for (const service of services) {
       this.upstreamRequests.seed({ service, outcome: "ok" });
@@ -395,6 +458,8 @@ export class Metrics {
     }
     this.audioPacketsDropped.seed({});
     this.discordVoiceRejoins.seed({});
+    this.egressUdpRelayLosses.seed({ reason: "lost" });
+    this.egressUdpRelayLosses.seed({ reason: "setup_failed" });
     this.sayDeliveryFailures.seed({ reason: "synthesize_skip" });
     this.sayDeliveryFailures.seed({ reason: "playback_error" });
   }
@@ -421,6 +486,31 @@ export class Metrics {
     this.meetingsProvider = provider;
   }
 
+  /**
+   * Registers the scheduler's pending count, read on every scrape for quorum_schedules_pending.
+   * app.ts wires the provider unconditionally, so the gauge always exports — 0 when the
+   * scheduler holds no schedules — and only a missing or throwing provider leaves the series out.
+   */
+  schedules(provider: () => number): void {
+    this.schedulesProvider = provider;
+  }
+
+  /**
+   * Seeds both scheduled-join outcomes at 0, called when the scheduler first arms a schedule: a
+   * series born at 1 has no earlier sample, so an increase() would miss the first failed join
+   * (#409). Idempotent, so every arm may call it; a process with no schedule ever armed exports
+   * no series (the adapter convention from #313/#265).
+   */
+  scheduleArmed(): void {
+    this.scheduledJoins.seed({ outcome: "fired" });
+    this.scheduledJoins.seed({ outcome: "failed" });
+  }
+
+  /** A scheduled join's outcome at fire time; the schedule id stays in the logs, not here. */
+  scheduledJoin(outcome: ScheduledJoinOutcome): void {
+    this.scheduledJoins.inc({ outcome });
+  }
+
   render(): string {
     const lines = [
       "# HELP quorum_process_start_time_seconds Unix seconds when this process started; a jump between scrapes means quorum restarted and every counter reset with it.",
@@ -439,14 +529,18 @@ export class Metrics {
       ...this.companionRejections.render(),
       ...this.unauthorizedRequests.render(),
       ...this.sayDeliveryFailures.render(),
+      ...this.chatLines.render(),
       ...this.discordVoiceRejoins.render(),
+      ...this.egressUdpRelayLosses.render(),
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
       ...this.companionVadDrops.render(),
       ...this.mcpRejections.render(),
       ...this.sseClients.render(),
       ...this.sseEventsSent.render(),
+      ...this.sseStalledDisconnects.render(),
       ...this.vexaWsEvents.render(),
+      ...this.scheduledJoins.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
     ];
@@ -478,6 +572,17 @@ export class Metrics {
     }
     for (const { labels, value } of meetings.values()) {
       lines.push(`quorum_meetings${renderLabels(labels)} ${value}`);
+    }
+    lines.push(
+      "# HELP quorum_schedules_pending Scheduled joins pending right now, read from the scheduler at scrape time; an abrupt drop to 0 is a restart that dropped them (the caller must re-arm).",
+      "# TYPE quorum_schedules_pending gauge",
+    );
+    if (this.schedulesProvider) {
+      try {
+        lines.push(`quorum_schedules_pending ${this.schedulesProvider()}`);
+      } catch {
+        // A provider that fails leaves the gauge empty rather than breaking the scrape.
+      }
     }
     return lines.join("\n") + "\n";
   }

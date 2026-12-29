@@ -82,6 +82,28 @@ describe("cli", () => {
     expect(warns[0]).toContain("reverse proxy");
   });
 
+  it("does not warn for an off-loopback listener marked pod-scope (#448)", async () => {
+    const warns: string[] = [];
+    const infos: string[] = [];
+    const t = io({
+      QUORUM_LISTEN: "0.0.0.0:0",
+      QUORUM_LISTEN_SCOPE: "pod",
+      QUORUM_TOKEN_FILE: writeSecret(tempDir(), "t", TOKEN),
+    });
+    const running = (await main(["serve"], {
+      ...t.io,
+      logger: {
+        ...silentLogger,
+        warn: (msg) => warns.push(msg),
+        info: (msg) => infos.push(msg),
+      },
+    })) as RunningQuorum;
+    await running.close();
+    expect(warns).toHaveLength(0);
+    expect(infos.join("\n")).toContain("pod-scope");
+    expect(infos.join("\n")).toContain("NetworkPolicy");
+  });
+
   it("reports a port already in use", async () => {
     const tok = writeSecret(tempDir(), "t", TOKEN);
     const first = (await main(

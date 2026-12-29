@@ -10,6 +10,14 @@ The issue tracker is the source of truth for forward work; this file keeps no pe
 - **Decided** items carry the [`approved-direction`](https://github.com/hivecommons/quorum/issues?q=is%3Aissue+label%3Aapproved-direction) label or close with the decision recorded in the issue.
 - **Decision records** live in the docs they change — [docs/contract.md](contract.md), the README, or a dedicated file such as [vexa-fork-strategy.md](vexa-fork-strategy.md) — rather than in a list copied here.
 
+## The second-consumer signal
+
+Several decisions recorded below are deferred on demand from a consumer quorum does not have yet. Quorum cannot observe that demand by itself: it collects no usage telemetry (the participant-privacy posture behind [docs/data-handling.md](data-handling.md)), so a standalone deployment could be running today and the revisit conditions would never know. The decision on what counts as the signal, and what happens when it fires ([#445](https://github.com/hivecommons/quorum/issues/445)), is:
+
+- **A second consumer is a deployment that says so.** The signal is a standalone deployment — anyone running quorum without hive — opening an issue or pull request in this tracker, or self-identifying in a support thread (the [Hive Commons Discord](https://hivecommons.dev/discord) or community meeting that [CONTRIBUTING.md](../CONTRIBUTING.md) links). What the deployment runs on does not gate the signal: a deployer on Windows asking for the release bundle counts the same way an integrator whose meetings are not English asking for multilingual speech does.
+- **When the signal fires, the deferred items become issues, not re-opened decisions.** Each demand-gated deferral below — calendar auto-join ([#207](https://github.com/hivecommons/quorum/issues/207)), multilingual speech ([#267](https://github.com/hivecommons/quorum/issues/267)), the non-Linux bundle matrix ([#248](https://github.com/hivecommons/quorum/issues/248)) — is filed as its own `roadmap`-labelled issue at that point, carrying what the consumer actually asked for, and is decided there. Until the signal fires they are declined-until-demand, not implied-pending: nothing in the tracker waits on them.
+- **The tracker stays the only listening mechanism.** No usage telemetry is added to make the signal self-firing. The README's standalone section points a standalone deployer at the tracker for help, so the channel that carries the signal is one a deployer already finds.
+
 ## Calendar auto-join (the RFC's tail)
 
 The RFC's phase list ends with "Calendar auto-join comes after." The decision on that tail ([#207](https://github.com/hivecommons/quorum/issues/207)) is:

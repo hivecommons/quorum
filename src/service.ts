@@ -20,8 +20,12 @@ import {
   type Segment,
   transcriptEvictLogger,
 } from "./meeting.js";
+import type { Metrics } from "./metrics.js";
 import { parseScheduleAt, type ScheduledJoin, type Scheduler } from "./schedule.js";
 import { parseMeetingUrl } from "./urls.js";
+
+/** At most one unconfirmed-chat warn per platform per window: a closed chat misses every line. */
+const UNCONFIRMED_CHAT_WARN_INTERVAL_MS = 60_000;
 
 /**
  * The contract tools (docs/contract.md section 1) over the platform adapters. Every method
@@ -91,6 +95,7 @@ export interface QuorumOptions {
   adapters: Partial<Record<Platform, PlatformAdapter>>;
   log: Logger;
   scheduler: Scheduler;
+  metrics?: Metrics | undefined;
 }
 
 /** The `say` tool's result (docs/contract.md). */
@@ -119,6 +124,8 @@ export class Quorum {
    * however often the meeting re-reaches live or a consumer re-joins it.
    */
   private readonly noticed = new WeakSet<Meeting>();
+  /** When each platform's last unconfirmed-chat warn was written. */
+  private readonly unconfirmedChatWarnedAt = new Map<Platform, number>();
 
   constructor(private readonly opts: QuorumOptions) {
     // The join notice (#240): the moment a meeting first goes live is the earliest a chat line
@@ -524,6 +531,19 @@ export class Quorum {
     });
   }
 
+  private warnUnconfirmedChat(m: Meeting): void {
+    const now = Date.now();
+    const last = this.unconfirmedChatWarnedAt.get(m.platform);
+    if (last !== undefined && now - last < UNCONFIRMED_CHAT_WARN_INTERVAL_MS) {
+      return;
+    }
+    this.unconfirmedChatWarnedAt.set(m.platform, now);
+    this.opts.log.warn("chat line not confirmed by the platform", {
+      meeting_id: m.id,
+      platform: m.platform,
+    });
+  }
+
   chatPost(
     raw: unknown,
   ): Promise<
@@ -536,6 +556,11 @@ export class Quorum {
       const confirm = optionalBool(args, "confirm") ?? false;
       this.requireLive(m);
       const outcome = await this.adapter(m.platform).chat(m, text, { confirm });
+      this.opts.metrics?.chatLine(m.platform, outcome.delivery);
+      // Without confirm nothing was verified, so only a confirmed send that missed is news.
+      if (confirm && outcome.delivery === "unconfirmed") {
+        this.warnUnconfirmedChat(m);
+      }
       return {
         posted_at: new Date().toISOString(),
         delivery: outcome.delivery,

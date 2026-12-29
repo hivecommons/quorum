@@ -11,8 +11,8 @@ while every configured adapter reports connected, or
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
 Quorum watches for some of them itself: every `QUORUM_METRICS_WATCH_S` (30 s,
-`0` turns the watcher off) it evaluates six of the user-impact expressions below
-and logs a `metrics alert: …` warn line when one trips. The others need an
+`0` turns the watcher off) it evaluates eight of the user-impact expressions
+below and logs a `metrics alert: …` warn line when one trips. The others need an
 external scraper or a manual read.
 
 ## Who is affected
@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|discord_voice_failures_total|mcp_requests_rejected_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|vexa_ws_events_total)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -59,13 +59,17 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent                         | [TTS](#tts)                       |
 | `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy                          | [TTS](#tts)                       |
 | `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                      | [Discord](#discord)               |
+| `quorum_chat_lines_total{delivery="unconfirmed"}` rising with `confirmed` flat    | Meet, Teams, Zoom and companion: posted lines may never appear                                   | [Chat delivery](#chat-delivery)   |
 | `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                       | [Discord](#discord)               |
+| `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live              | [Discord](#discord)               |
 | `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                               | [Discord](#discord)               |
 | `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
 | `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
 | `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
+| `quorum_sse_stalled_disconnects_total` rising                                     | Meetings transcribe fine but a consumer stopped reading: quorum dropped its stream               | [Event delivery](#event-delivery) |
 | `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                               | [Tool errors](#tool-errors)       |
 | `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                   | [Meetings](#meetings)             |
+| `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                        | [Meetings](#meetings)             |
 | `quorum_meetings{state="live"}` 0 while a meeting should be running               | No meeting is live: either nothing was joined or it already ended                                | [Meetings](#meetings)             |
 | `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it                                      | the process supervisor's logs     |
 
@@ -87,10 +91,12 @@ logs a `metrics alert: …` warn line when one trips and a
 this runbook to open.
 
 Quorum does **not** evaluate the second group, so no `metrics alert:` line is
-logged for failed meetings, Vexa socket events, VAD drops or a restart: watch
-those from an external scraper or compare two reads of `/metrics`. (The
-companion adapter logs its own warn line for VAD drops, described under
-[Transcription](#transcription).) The restart expression is left out on
+logged for failed meetings, Vexa socket events, VAD drops, chat delivery,
+dropped stalled consumers or a restart: watch those from an external scraper or compare two reads of
+`/metrics`. (The companion adapter logs its own warn line for VAD drops,
+described under [Transcription](#transcription), and `chat.post` logs its own
+for a confirm that missed, described under [Chat delivery](#chat-delivery).)
+The restart expression is left out on
 purpose: a freshly started process is young by definition, so in process it
 would warn on every deploy instead of reporting the exit that preceded it,
 and the process supervisor already sees the restart — read
@@ -107,13 +113,18 @@ sum by (service) (rate(quorum_upstream_requests_total{outcome="error"}[5m]))
 sum by (adapter) (increase(quorum_transcript_segments_dropped_total[5m])) > 0
 sum by (reason) (increase(quorum_say_delivery_failures_total[5m])) > 0
 sum(increase(quorum_discord_voice_rejoins_total[5m])) > 0
+sum by (reason) (increase(quorum_egress_udp_relay_losses_total[5m])) > 0
 increase(quorum_audio_packets_dropped_total[5m]) > 0
+increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
 
 # external scraper only
 time() - quorum_process_start_time_seconds < 120
 sum(quorum_meetings{state="failed"}) > 0
+increase(quorum_sse_stalled_disconnects_total[5m]) > 0
 sum by (event) (increase(quorum_vexa_ws_events_total[5m])) > 0
 sum by (channel) (increase(quorum_companion_vad_dropped_total[1m])) > 10
+sum by (platform) (increase(quorum_chat_lines_total{delivery="unconfirmed"}[5m])) > 0
+  unless sum by (platform) (increase(quorum_chat_lines_total{delivery="confirmed"}[5m])) > 0
 ```
 
 The upstream error ratio counts every retry, so it can rise while each segment
@@ -123,7 +134,11 @@ is speech that is actually lost, and so is a rising
 transcription. A rising `quorum_discord_voice_rejoins_total`
 is intermittent deafness in Discord: each count is one voice connection that
 died silently and was recovered by the watchdog, so a meeting that looks live
-lost its audio for up to the watchdog window. When the rejoin cannot recover
+lost its audio for up to the watchdog window. A rising
+`quorum_egress_udp_relay_losses_total` is the same symptom with a different
+cause: the egress proxy dropping Discord voice's UDP associations (or failing
+to replace them), each loss re-armed on a backoff while the connection stays
+Ready — see [Discord](#discord). When the rejoin cannot recover
 the connection the meeting ends `failed` with reason `audio_connection_lost`
 instead, counted in `quorum_discord_voice_failures_total`. The restart alert
 fires for any process that started within the last two minutes, so a fresh
@@ -182,8 +197,10 @@ service.
 ## Meetings
 
 Logs: `meeting state changed` (one per transition, with `meeting_id`,
-`platform`, `state` and `reason`), `meeting retention sweep` (debug, with how
-many terminal meetings were forgotten).
+`platform`, `state` and `reason`), `scheduled join fired` / `scheduled join
+failed` / `scheduled join crashed` (one per scheduled join at its fire time,
+with the `schedule` id and, when it failed, the error `code`), `meeting
+retention sweep` (debug, with how many terminal meetings were forgotten).
 
 `quorum_meetings` is the only signal about the meetings themselves: the
 adapter gauges and the counters above can all be healthy while every meeting
@@ -206,6 +223,19 @@ zero after a restart.
    `meeting state changed` line before treating it as one.
 4. A quiet quorum (`live` at 0, nothing failing) simply has no meetings:
    nothing is wrong with the service.
+5. A scheduled join that fails at fire time creates no meeting, so
+   `quorum_meetings` never moves for it: the meeting starts without the bot
+   while every other signal stays green. Each outcome is counted in
+   `quorum_scheduled_joins_total{outcome="fired"|"failed"}` (both series are
+   seeded at 0 the first time a schedule is armed, and quorum watches the
+   `failed` one itself), and the warn/error lines above name the schedule
+   and the error code — arguments that no longer validate, the platform
+   refusing the join, the process being at `QUORUM_MAX_MEETINGS`
+   (`rate_limited`) or `fire` crashing. Schedules live in memory only, so a
+   restart drops them (`scheduled joins dropped at shutdown` names the ones
+   lost): `quorum_schedules_pending` reads the scheduler at scrape time, and
+   an abrupt drop to 0 across a restart means the caller has not re-armed
+   what it still needs.
 
 ## Auth
 
@@ -416,6 +446,7 @@ Logs: `discord login failed; Discord tools answer platform_unavailable`,
 `discord: voice connection stalled; rejoining the channel`,
 `discord: voice connection error` (its `error` field has the cause, such as a
 voice server or an egress proxy refusing the connection),
+`discord: egress UDP relay re-armed` (info, one per recovery, with the delay),
 `discord: meeting failed, the audio connection was lost`,
 `discord: dropping undecodable packets; speech is being lost` (at most one line
 per speaker per minute), `discord: RNNoise failed; this stream falls back to
@@ -445,7 +476,22 @@ the energy gate`.
    that keeps flapping shows as a rising rejoin counter rather than only these
    log lines; the gateway gauge stays 1 throughout, because the bot's Discord
    login is unaffected by a voice stall.
-5. The bot silent in every guild at once - no voice state updates, no
+5. With `QUORUM_EGRESS_PROXY` pointing at a socks5:// proxy, Discord voice's
+   audio rides a UDP association through that proxy. When the proxy drops the
+   association mid-meeting the connection stays Ready, so the watchdog in step
+   4 cannot see it either: quorum re-arms the connection itself, on a backoff
+   that grows with each loss in a row (five losses are re-armed; a sixth in a
+   row destroys the connection and the meeting ends `failed` with reason
+   `audio_connection_lost` instead), and each loss is
+   counted in `quorum_egress_udp_relay_losses_total` — `lost` for a dropped
+   association, `setup_failed` for a replacement that never came up. Each
+   re-arm logs `egress UDP relay re-armed` at info with its delay. A relay that
+   held for a minute starts a new row, so a proxy that drops the association
+   every few minutes rises here meeting after meeting while every other Discord
+   signal stays flat — the bot is intermittently deaf and mute in a meeting
+   that still looks live. That is the proxy, not Discord: follow
+   [Egress proxy](#egress-proxy).
+6. The bot silent in every guild at once - no voice state updates, no
    messages, no interactions, meetings frozen - with
    `quorum_adapter_connected{adapter="discord"}` at 0 is a lost gateway
    connection (a network partition, an invalidated session) that outlived
@@ -459,7 +505,7 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    A gauge that flaps 1-0-1 within the grace window is a brief disconnect that
    recovered on its own; a sustained 0 with repeated `gateway connection lost`
    lines points at the network path or the bot token rather than quorum.
-6. `quorum_audio_packets_dropped_total` counts Opus packets quorum could not
+7. `quorum_audio_packets_dropped_total` counts Opus packets quorum could not
    decode — each 20 ms of a speaker's speech lost before transcription is ever
    attempted, so it rises while
    `quorum_upstream_requests_total{service="transcribe"}` stays flat and every
@@ -470,7 +516,7 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    only). Nothing to fix on quorum's side: the loss is on the receive path
    between Discord and the bot. If the connection died outright, the watchdog
    in step 4 takes over instead.
-7. `quorum_audio_denoiser_fallback_total` counts speaker streams whose RNNoise
+8. `quorum_audio_denoiser_fallback_total` counts speaker streams whose RNNoise
    denoiser failed and now run on the energy gate alone. The audio keeps
    flowing, but the gate cannot carry a noisy room, so room noise reaches
    transcription: the transcript gains false or garbled segments while every
@@ -480,19 +526,44 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
    stream at once is a load failure, which logs
    `discord: RNNoise failed to load` once at start and is not counted here.
 
+## Chat delivery
+
+Logs: `chat line not confirmed by the platform` (at most one line a minute per
+platform, with `meeting_id` and `platform`), `chat delivery could not be read`.
+
+`quorum_chat_lines_total` counts the lines `chat.post` handed to a platform by
+verdict. A line posted without `confirm: true` is never checked and always
+counts as `unconfirmed`, so the counter and its alert expression only mean
+something for a client that posts with `confirm: true`; for any other, a rise
+says nothing about delivery. A send the platform reports as failed is not in
+this counter: it is a tool error (see [Tool errors](#tool-errors)).
+
+1. Meet, Teams and Zoom: the bot did not report the line posted within
+   `QUORUM_CHAT_CONFIRM_TIMEOUT_MS`, or Vexa gave no way to read the verdict (no
+   request id, or no delivery route). Ask someone in the meeting whether the
+   lines appear. `chat delivery could not be read` carries the read's error;
+   check Vexa as in [Vexa](#vexa).
+2. Companion: the companion window did not fetch the line from
+   `/companion/outbox` within the same timeout, so it stopped polling or lost
+   its connection. Check the app on the person's computer and
+   `quorum_companion_requests_rejected_total{route="outbox"}`.
+
 ## Event delivery
 
 Logs: `sse client connected`, `sse client disconnected` (info, one line per
 consumer; a stream quorum ends itself because the meeting was removed logs no
-disconnect line).
+disconnect line), `sse client stalled` (warn, once per stall) and
+`sse client dropped after stall` (info, once per drop).
 
 Hive consumes the meeting through `GET /events`. Every other signal in this
-runbook is about joining, transcribing and speaking; these two are about
+runbook is about joining, transcribing and speaking; the signals here are about
 delivery to the consumer. A meeting that transcribes fine on quorum's side but
 that hive and Spektacular stop hearing is an event-delivery problem, and
-without them it is invisible: a stalled consumer is indistinguishable from no
-consumer, because quorum keeps writing events and heartbeats into a socket no
-one reads.
+without them it is invisible: a consumer that stalls with its socket still
+open looks exactly like a healthy one, because quorum keeps writing events and
+heartbeats into a socket no one reads. Quorum bounds that: a stream whose
+socket stays full past `QUORUM_SSE_STALL_DEADLINE_MS` (30 s, `0` off) is
+dropped, not buffered without end.
 
 1. `quorum_sse_clients{scope="meeting"}` counts streams for one meeting
    (`?meeting_id=`), `{scope="all"}` the shared stream of every meeting. Hive
@@ -505,8 +576,9 @@ one reads.
    consumer read, so it cannot expose a half-dead consumer: quorum cannot see
    through that connection, it just fills the socket buffer and the counter keeps
    rising. Rising with the gauge at `1` only shows quorum is producing and
-   writing events; a stalled consumer is found on its side (it logs no events)
-   or by `sse client disconnected` lines when the socket finally breaks. Flat
+   writing events; a stalled consumer is found on its side (it logs no events),
+   by `sse client stalled` / `sse client dropped after stall` lines, or by
+   `sse client disconnected` lines when the socket finally breaks. Flat
    while the gauge is above `0` and a meeting transcribes (the transcript
    signals above are healthy) means events are not reaching the stream at all:
    a quorum-side break, not the consumer. Restarting the consumer is safe — it
@@ -516,6 +588,19 @@ one reads.
    `sse client disconnected` pairs in stderr. Fix the consumer side (its
    supervision, its token, its reconnect loop); nothing in quorum keeps a
    client connected.
+4. A consumer that stops reading while its socket stays open (a frozen or
+   paused process, a network path that delivers no reads and no close) logs
+   one `sse client stalled` warn when the first write the socket cannot take
+   lands and — if the stream has not drained by
+   `QUORUM_SSE_STALL_DEADLINE_MS` — one `sse client dropped after stall` info
+   when quorum drops it, counted in `quorum_sse_stalled_disconnects_total`
+   with `quorum_sse_clients` back at its scope's value (the counter reads `0`
+   from start). A single warn with no drop is a slow consumer that caught up, or
+   a meeting removed while its stream was stalled: quorum closes that stream at
+   the same deadline without the drop line or count. A rising counter with repeated
+   warn/drop pairs is a consumer that stalls on every reconnect — fix its
+   side. The drop is safe for the consumer: it reconnects with `after_seq`
+   and replays what it missed, the same path as any lost stream.
 
 ## Tool errors
 

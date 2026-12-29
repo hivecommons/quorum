@@ -2,7 +2,7 @@ import type { AdapterFactory } from "../app.js";
 import { readSecretFile } from "../config.js";
 import { errorText } from "../errors.js";
 import { DiscordAdapter } from "./adapter.js";
-import { loadDiscordRuntime } from "./runtime.js";
+import { loadDiscordRuntime, type RelayTelemetry } from "./runtime.js";
 import { Transcriber } from "../transcribe.js";
 import { TtsClient } from "../tts.js";
 import type { DiscordRuntime } from "./types.js";
@@ -12,7 +12,7 @@ import type { DiscordRuntime } from "./types.js";
  * until the gateway is ready (or if login fails) Discord tools answer platform_unavailable.
  */
 export function discordAdapters(
-  load: () => Promise<DiscordRuntime> = loadDiscordRuntime,
+  load: (telemetry: RelayTelemetry) => Promise<DiscordRuntime> = loadDiscordRuntime,
 ): AdapterFactory {
   return async ({ config, registry, log, metrics }) => {
     if (!config.discordTokenFile) {
@@ -22,7 +22,9 @@ export function discordAdapters(
     let runtime: DiscordRuntime;
     try {
       token = readSecretFile(config.discordTokenFile, "QUORUM_DISCORD_TOKEN_FILE");
-      runtime = await load();
+      // The relay-recovery telemetry: each lost or unreplaced egress UDP relay is counted and each
+      // re-armed connection logged, so a flapping proxy moves a runbook signal.
+      runtime = await load({ metrics, log });
     } catch (err) {
       log.error("discord disabled", { error: errorText(err) });
       return {};

@@ -10,7 +10,8 @@
 # transcript.jsonl: mono 16 kHz signed 16-bit little-endian PCM, no header.
 #
 # Refuses to continue when: CONSENT.md is missing, a WAV is not 16-bit PCM,
-# a transcript entry falls outside its case, or ffmpeg/ffprobe/jq are absent.
+# a transcript entry falls outside its case, <fixture-dir> already holds
+# phrase-*.raw files, or ffmpeg/ffprobe/jq are absent.
 
 set -euo pipefail
 
@@ -39,6 +40,13 @@ for required in manifest.json transcript.jsonl; do
     exit 1
   fi
 done
+
+# score.py scores every phrase-*.raw it finds, so phrases left from an earlier
+# run would be mixed into this one.
+if compgen -G "$FIXTURE/phrase-*.raw" >/dev/null; then
+  echo "refusing: $FIXTURE already holds phrase-*.raw files; remove them or use an empty directory" >&2
+  exit 1
+fi
 
 mkdir -p "$FIXTURE"
 
@@ -83,7 +91,8 @@ for case_file in "${CASE_FILES[@]}"; do
     fi
     n=$((n + 1))
     out=$(printf 'phrase-%02d.raw' "$n")
-    ffmpeg -v error -i "$RECORDING/$case_file" -ss "$start" -to "$end" \
+    # -nostdin: the loop reads the transcript on stdin, which ffmpeg would consume.
+    ffmpeg -nostdin -v error -i "$RECORDING/$case_file" -ss "$start" -to "$end" \
       -ac 1 -ar 16000 -f s16le "$FIXTURE/$out"
     bytes=$(wc -c <"$FIXTURE/$out" | tr -d ' ')
     if [ "$bytes" -lt 320 ] || [ $((bytes % 2)) -ne 0 ]; then

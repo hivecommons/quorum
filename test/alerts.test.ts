@@ -43,6 +43,16 @@ const rejoin = (value: number): Sample => ({
   labels: {},
   value,
 });
+const relayLoss = (reason: string, value: number): Sample => ({
+  name: "quorum_egress_udp_relay_losses_total",
+  labels: { reason },
+  value,
+});
+const scheduledJoin = (outcome: string, value: number): Sample => ({
+  name: "quorum_scheduled_joins_total",
+  labels: { outcome },
+  value,
+});
 const snap = (t: number, samples: Sample[]): Snapshot => ({ t, samples });
 
 describe("parseExposition", () => {
@@ -194,6 +204,38 @@ describe("evaluateAlerts", () => {
     ).toBe(false);
   });
 
+  it("fires per reason for lost egress UDP relays, not while the counter is flat", () => {
+    const firing = evaluateAlerts([
+      snap(0, [relayLoss("lost", 2), relayLoss("setup_failed", 1)]),
+      snap(300_000, [relayLoss("lost", 4), relayLoss("setup_failed", 1)]),
+    ]);
+    expect(firing.get("relay:lost")).toMatchObject({
+      what: "egress UDP relay losses",
+      fields: { reason: "lost", lost: 2, runbook: "runbooks/meeting-degraded.md#discord" },
+    });
+    expect(firing.has("relay:setup_failed")).toBe(false); // flat: no replacement failures rose
+    const flat = [snap(0, [relayLoss("lost", 4)]), snap(300_000, [relayLoss("lost", 4)])];
+    expect(evaluateAlerts(flat).has("relay:lost")).toBe(false);
+  });
+
+  it("fires when scheduled joins failed over the window, not while they only fired", () => {
+    const firing = evaluateAlerts([
+      snap(0, [scheduledJoin("fired", 1), scheduledJoin("failed", 0)]),
+      snap(300_000, [scheduledJoin("fired", 4), scheduledJoin("failed", 2)]),
+    ]);
+    expect(firing.get("scheduled:failed")).toMatchObject({
+      what: "scheduled joins failed",
+      fields: { failed: 2, runbook: "runbooks/meeting-degraded.md#meetings" },
+    });
+    expect(firing.has("scheduled:fired")).toBe(false); // only outcome="failed" is an alert
+    expect(
+      evaluateAlerts([
+        snap(0, [scheduledJoin("fired", 1), scheduledJoin("failed", 0)]),
+        snap(300_000, [scheduledJoin("fired", 5), scheduledJoin("failed", 0)]),
+      ]).has("scheduled:failed"),
+    ).toBe(false);
+  });
+
   it("does not evaluate the restart expression: a young process is a deploy, not an incident", () => {
     // time() - quorum_process_start_time_seconds < 120 is the runbook's one deliberate exception:
     // in process it would warn on every boot, and the supervisor already sees the restart.
@@ -235,7 +277,11 @@ describe("evaluateAlerts", () => {
         sayFailure("synthesize_skip", 1),
         sayFailure("playback_error", 1),
         rejoin(1),
+        relayLoss("lost", 1),
+        relayLoss("setup_failed", 1),
         packets(1),
+        scheduledJoin("fired", 1),
+        scheduledJoin("failed", 1),
       ]),
     ]);
     expect([...firing.keys()].sort()).toEqual([
@@ -243,8 +289,11 @@ describe("evaluateAlerts", () => {
       "adapter:vexa",
       "audio:packets",
       "dropped:discord",
+      "relay:lost",
+      "relay:setup_failed",
       "say:playback_error",
       "say:synthesize_skip",
+      "scheduled:failed",
       "upstream:transcribe",
       "upstream:tts",
       "upstream:vexa",
@@ -345,6 +394,7 @@ describe("UserImpactAlerts", () => {
     m.sayDeliveryFailed("synthesize_skip");
     m.discordVoiceRejoin();
     m.audioPacketDropped();
+    m.scheduledJoin("failed");
     tick();
     expect(lines.filter((l) => l.level === "warn").map((l) => l.msg)).toEqual([
       "metrics alert: upstream error ratio above 20%",
@@ -352,6 +402,7 @@ describe("UserImpactAlerts", () => {
       "metrics alert: say delivery failures",
       "metrics alert: discord voice watchdog rejoins",
       "metrics alert: audio packets dropped",
+      "metrics alert: scheduled joins failed",
     ]);
     expect(
       lines.find((l) => l.msg === "metrics alert: upstream error ratio above 20%"),
@@ -371,6 +422,10 @@ describe("UserImpactAlerts", () => {
     ).toMatchObject({ rejoined: 1, runbook: "runbooks/meeting-degraded.md#discord" });
     expect(lines.find((l) => l.msg === "metrics alert: audio packets dropped")).toMatchObject({
       dropped: 1,
+    });
+    expect(lines.find((l) => l.msg === "metrics alert: scheduled joins failed")).toMatchObject({
+      failed: 1,
+      runbook: "runbooks/meeting-degraded.md#meetings",
     });
   });
 

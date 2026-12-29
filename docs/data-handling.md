@@ -96,5 +96,6 @@ file exist to cover. Concretely:
 4. **Tune the knobs.** `QUORUM_MEETING_RETENTION_S` and `QUORUM_TRANSCRIPT_BUFFER` bound how
    long and how far back quorum itself serves meeting content; lower them for a stricter
    posture.
-5. **Keep the token on loopback or behind TLS.** The bearer token is the only authentication on
-   `/mcp` and `/events`; the README's deployment notes cover the listening address.
+5. **Keep the token on loopback, behind TLS, or behind a pod-network ingress restriction.** The
+   bearer token is the only authentication on `/mcp` and `/events`; the README's deployment notes
+   cover the listening address and its trust scope.

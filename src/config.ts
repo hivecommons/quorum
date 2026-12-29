@@ -47,6 +47,7 @@ export const DEFAULTS = {
   wsBackoffMaxMs: 30_000,
   vexaResyncRetryMs: 1000,
   sseHeartbeatS: 15,
+  sseStallDeadlineMs: 30_000,
   meetingRetentionS: 3600,
   maxBodyBytes: 1_048_576,
   echoWindowS: 120,
@@ -97,9 +98,24 @@ export const DEFAULTS = {
 
 export type DiscordCommandScope = "guild" | "global" | "off";
 
+/**
+ * The listener's trust scope (QUORUM_LISTEN_SCOPE, #448): `pod` marks the listener as reached
+ * only by pods an ingress NetworkPolicy admits in the same cluster — hive's pod mode
+ * (hivecommons/hive#27251). Undefined: the default posture, where an off-loopback listen draws
+ * the TLS-proxy warning.
+ */
+export type ListenScope = "pod";
+
 export interface Config {
   host: string;
   port: number;
+  /**
+   * The listener's trust scope (QUORUM_LISTEN_SCOPE, #448): `pod` says the listener is reached
+   * only by pods an ingress NetworkPolicy admits in the same cluster, so an off-loopback listen
+   * is the decided deployment (hive's pod mode) rather than a TLS-proxy candidate. Undefined:
+   * the default posture, with the off-loopback warning.
+   */
+  listenScope: ListenScope | undefined;
   tokenFile: string | undefined;
   vexaUrl: string | undefined;
   vexaApiKeyFile: string | undefined;
@@ -147,6 +163,14 @@ export interface Config {
   /** Delay before the one retry of a reconnect resync (QUORUM_VEXA_RESYNC_RETRY_MS). */
   vexaResyncRetryMs: number;
   sseHeartbeatS: number;
+  /**
+   * How long an SSE /events stream may stay unread — a write the socket cannot take — before
+   * quorum drops it (QUORUM_SSE_STALL_DEADLINE_MS; 0 off). A dropped consumer resubscribes with
+   * `after_seq` and replays what it missed; without the deadline a consumer that stalls with its
+   * socket still open makes Node buffer the stream without bound while every metric, log and
+   * alert keeps reporting the feed healthy.
+   */
+  sseStallDeadlineMs: number;
   meetingRetentionS: number;
   maxBodyBytes: number;
   echoWindowS: number;
@@ -338,6 +362,19 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/**
+ * QUORUM_LISTEN_SCOPE: `pod` marks the listener pod-scope (#448). Unset: the default posture.
+ * Any other value is refused, so a consumer that misconfigures the marking fails loudly instead
+ * of silently keeping the off-loopback warning whose advice the deployment contradicts.
+ */
+function listenScope(env: Env): ListenScope | undefined {
+  const v = optional(env, "QUORUM_LISTEN_SCOPE");
+  if (v === undefined || v === "pod") {
+    return v;
+  }
+  throw new Error(`QUORUM_LISTEN_SCOPE must be pod or unset, got ${JSON.stringify(v)}`);
+}
+
 /** Discord's rule for a slash command name: 1-32 lowercase letters, digits, `-` or `_`. */
 const DISCORD_COMMAND_NAME = /^[-_a-z0-9]{1,32}$/;
 
@@ -414,6 +451,7 @@ export function loadConfig(env: Env = process.env): Config {
   return {
     host,
     port,
+    listenScope: listenScope(env),
     tokenFile: optional(env, "QUORUM_TOKEN_FILE"),
     vexaUrl: optional(env, "QUORUM_VEXA_URL")?.replace(/\/+$/, ""),
     vexaApiKeyFile: optional(env, "QUORUM_VEXA_API_KEY_FILE"),
@@ -472,6 +510,11 @@ export function loadConfig(env: Env = process.env): Config {
       DEFAULTS.vexaResyncRetryMs,
     ),
     sseHeartbeatS: positiveInt(env, "QUORUM_SSE_HEARTBEAT_S", DEFAULTS.sseHeartbeatS),
+    sseStallDeadlineMs: nonNegativeInt(
+      env,
+      "QUORUM_SSE_STALL_DEADLINE_MS",
+      DEFAULTS.sseStallDeadlineMs,
+    ),
     meetingRetentionS: positiveInt(env, "QUORUM_MEETING_RETENTION_S", DEFAULTS.meetingRetentionS),
     maxBodyBytes: positiveInt(env, "QUORUM_MAX_BODY_BYTES", DEFAULTS.maxBodyBytes),
     echoWindowS: positiveInt(env, "QUORUM_ECHO_WINDOW_S", DEFAULTS.echoWindowS),

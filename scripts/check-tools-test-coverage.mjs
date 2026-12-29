@@ -6,9 +6,10 @@
 // A module counts as tested when a file under tools/<tool>/test/ imports it: for JS by a static
 // import, re-export or import() whose relative path resolves to the module (a mention in a
 // comment or string does not count), for Python by `import <module>` or
-// `from <module> import`. Deliberately untested modules are allowlisted below with the reason —
-// a new allowlist entry is a reviewable decision, not a silent gap, and a stale entry (module
-// gone) fails too, so the list cannot rot.
+// `from <module> import`. A shell script cannot be imported, so it counts when a test names it in
+// a quoted path outside a comment, which is how a test runs one (#435). Deliberately untested
+// modules are allowlisted below with the reason — a new allowlist entry is a reviewable decision,
+// not a silent gap, and a stale entry (module gone) fails too, so the list cannot rot.
 //
 // Usage: node scripts/check-tools-test-coverage.mjs [--root <dir>] [tool ...]
 // No tool arguments: every tool. --root checks another tree (the self-test's fixtures).
@@ -18,7 +19,8 @@ import { fileURLToPath } from "node:url";
 
 // Which directories hold each tool's logic modules, and their language. The "." directories are
 // walked flat (top-level files only); "src" directories are walked flat as well, matching how
-// the tools lay their modules out.
+// the tools lay their modules out. Shell scripts are not configured here: every .sh file of a tool
+// is walked, wherever it sits, so a script in a new directory cannot be missed.
 const TOOLS = {
   "betty-sim": { dirs: ["src"], extension: ".js" },
   parakeet: { dirs: ["src", "."], extension: ".js" },
@@ -40,6 +42,10 @@ const ALLOWLIST = {
   "tools/parakeet/make-fixture.js": "CLI harness driving the native Kokoro TTS",
   "tools/parakeet/score.js": "CLI harness spawning real engine child processes",
   "tools/parakeet/server.js": "service entry point loading the native engine",
+  // Shell scripts that are gated by running them, or cannot run in CI at all.
+  "tools/parakeet/fetch-models.sh": "run by the parakeet-tools and parakeet-bench workflows",
+  "tools/smart-turn/fetch-model.sh": "run by the sidecar image build in the ci smart-turn job",
+  "tools/betty-sim/scripts/run-realistic.sh": "manual harness, needs a live Discord room",
 };
 
 const wanted = process.argv.slice(2);
@@ -69,6 +75,18 @@ function modulesIn(tool, dir) {
     .map((e) => `tools/${tool}/${dir === "." ? "" : `${dir}/`}${e.name}`);
 }
 
+/** Every shell script of the tool outside test/, dependencies and dot directories. */
+function shellScriptsIn(tool, dir = ".") {
+  return readdirSync(join(repoRoot, "tools", tool, dir), { withFileTypes: true }).flatMap((e) => {
+    const path = dir === "." ? e.name : `${dir}/${e.name}`;
+    if (e.isDirectory()) {
+      const skipped = e.name.startsWith(".") || e.name === "node_modules" || path === "test";
+      return skipped ? [] : shellScriptsIn(tool, path);
+    }
+    return e.isFile() && e.name.endsWith(".sh") ? [`tools/${tool}/${path}`] : [];
+  });
+}
+
 /** The path and text of every file directly under the tool's test/ directory. */
 function testFiles(tool) {
   const absolute = join(repoRoot, "tools", tool, "test");
@@ -90,7 +108,7 @@ const JS_IMPORTS = [
   /^(?![ \t]*(?:\/[/*]|\*))[^\n]*?\bimport\(\s*["']([^'"]+)["']/gm,
 ];
 
-/** Does any of the test `files` import the module at repo-relative `path`? */
+/** Does any of the test `files` import the module, or name the script, at repo-relative `path`? */
 function references(path, files) {
   if (path.endsWith(".js")) {
     const target = join(repoRoot, path);
@@ -103,6 +121,14 @@ function references(path, files) {
       ),
     );
   }
+  if (path.endsWith(".sh")) {
+    const name = path.split("/").pop().replaceAll(".", "\\.");
+    const pattern = new RegExp(
+      `^(?![ \\t]*(?:#|/[/*]|\\*))[^\\n]*["'\`](?:[^"'\`\\n]*/)?${name}["'\`]`,
+      "m",
+    );
+    return files.some((file) => pattern.test(file.text));
+  }
   const module = path.split("/").pop().replace(/\.py$/, "");
   const pattern = new RegExp(`\\b(?:from|import)\\s+${module}\\b`);
   return files.some((file) => pattern.test(file.text));
@@ -113,14 +139,13 @@ const allowlisted = [];
 const seen = new Set();
 for (const tool of toolNames) {
   const files = testFiles(tool);
-  for (const dir of TOOLS[tool].dirs) {
-    for (const path of modulesIn(tool, dir)) {
-      seen.add(path);
-      if (path in ALLOWLIST) {
-        allowlisted.push(path);
-      } else if (!references(path, files)) {
-        untested.push(path);
-      }
+  const modules = TOOLS[tool].dirs.flatMap((dir) => modulesIn(tool, dir));
+  for (const path of [...modules, ...shellScriptsIn(tool)]) {
+    seen.add(path);
+    if (path in ALLOWLIST) {
+      allowlisted.push(path);
+    } else if (!references(path, files)) {
+      untested.push(path);
     }
   }
 }
@@ -132,7 +157,9 @@ const staleChecked = Object.keys(ALLOWLIST).filter(
 );
 
 if (untested.length) {
-  console.error("tools/ modules with no test importing them:");
+  console.error(
+    "tools/ modules with no test importing them (for a shell script, naming its path):",
+  );
   for (const path of untested) {
     console.error(`  ${path} — add a test under tools/${path.split("/")[1]}/test/ or allowlist it`);
   }

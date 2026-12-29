@@ -34,6 +34,8 @@ import {
   transcriptionsUrl,
 } from "../src/transcribe.js";
 import { TtsClient, speechUrl } from "../src/tts.js";
+import type { Logger } from "../src/log.js";
+import { Metrics } from "../src/metrics.js";
 import { FakeTts, pcm24, pcm48 } from "./helpers/fakeDiscord.js";
 
 function stereo(buf: Buffer): [number, number][] {
@@ -631,6 +633,51 @@ describe("loadDiscordRuntime", () => {
     expect(errors).toContain("the egress proxy dropped or failed to set up 6 UDP relays in a row");
     vi.advanceTimersByTime(60_000);
     expect(again).toHaveBeenCalledTimes(10);
+  });
+
+  it("counts each lost egress relay and logs each re-arm", async () => {
+    const m = new Metrics();
+    m.adapter("discord", () => true); // seeds the alerted counters at 0
+    const lines: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      debug: () => undefined,
+      info: (msg, fields) => lines.push({ msg, fields }),
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    const rt = await loadDiscordRuntime({ metrics: m, log });
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const conn = rt.voice.joinVoiceChannel({
+      guildId: "111111",
+      channelId: "666666",
+      adapterCreator: () => ({ sendPayload: () => true, destroy: () => undefined }),
+      selfDeaf: false,
+      selfMute: true,
+    }) as unknown as VoiceConnection;
+    const again = vi.spyOn(conn, "configureNetworking").mockImplementation(() => undefined);
+    // An initial join whose association never came up is @discordjs/voice's to report, not ours
+    // to count or retry.
+    conn.emit("error", new EgressAssociationSetupError(new Error("connection refused")));
+    vi.advanceTimersByTime(60_000);
+    expect(again).not.toHaveBeenCalled();
+    expect(m.render()).toContain('quorum_egress_udp_relay_losses_total{reason="setup_failed"} 0');
+    // A relay the proxy drops: counted as lost, re-armed at once with the delay logged.
+    conn.emit("error", new EgressAssociationLostError());
+    vi.advanceTimersByTime(1);
+    expect(again).toHaveBeenCalledTimes(1);
+    // A replacement that never comes up: counted as setup_failed, re-armed after the backoff.
+    conn.emit("error", new EgressAssociationSetupError(new Error("connection refused")));
+    vi.advanceTimersByTime(1_000);
+    expect(again).toHaveBeenCalledTimes(2);
+    const text = m.render();
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="lost"} 1');
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="setup_failed"} 1');
+    expect(lines).toEqual([
+      { msg: "discord: egress UDP relay re-armed", fields: { delay_ms: 0 } },
+      { msg: "discord: egress UDP relay re-armed", fields: { delay_ms: 1_000 } },
+    ]);
+    conn.destroy();
   });
 
   it("retries a replacement UDP relay that fails to set up", async () => {

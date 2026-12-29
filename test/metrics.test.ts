@@ -209,8 +209,17 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_sse_clients{scope="all"} 0');
     expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
     expect(text).not.toContain("quorum_sse_events_sent_total{");
+    expect(text).toContain("# TYPE quorum_sse_stalled_disconnects_total counter");
+    // Seeded at 0 so a scraper's increase() counts the first drop after a restart.
+    expect(text).toContain("quorum_sse_stalled_disconnects_total 0");
+    expect(text).not.toContain("quorum_sse_stalled_disconnects_total{");
     expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
     expect(text).not.toContain("quorum_vexa_ws_events_total{");
+    expect(text).toContain("# TYPE quorum_scheduled_joins_total counter");
+    // No schedule ever armed: no series, like an adapter that is not configured.
+    expect(text).not.toContain("quorum_scheduled_joins_total{");
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).not.toMatch(/^quorum_schedules_pending /m);
   });
 
   it("counts connected SSE clients by scope and the events written to them", () => {
@@ -237,6 +246,17 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
   });
 
+  it("counts streams dropped because their consumer stopped reading, without labels", () => {
+    const m = new Metrics();
+    m.sseStalledDisconnect();
+    m.sseStalledDisconnect();
+    const text = m.render();
+    expect(text).toContain("quorum_sse_stalled_disconnects_total 2");
+    // Label-free like the Discord voice counters: a per-scope or per-consumer label would
+    // invite unbounded cardinality.
+    expect(text).not.toContain("quorum_sse_stalled_disconnects_total{");
+  });
+
   it("counts watchdog voice rejoins and audio-loss failures without labels", () => {
     const m = new Metrics();
     m.discordVoiceRejoin();
@@ -250,6 +270,24 @@ describe("Metrics", () => {
     // A per-guild or per-channel label would be unbounded, so the series carry no labels at all.
     expect(text).not.toContain("quorum_discord_voice_rejoins_total{");
     expect(text).not.toContain("quorum_discord_voice_failures_total{");
+  });
+
+  it("counts lost egress UDP relays by reason", () => {
+    const m = new Metrics();
+    m.egressUdpRelayLost("lost");
+    m.egressUdpRelayLost("lost");
+    m.egressUdpRelayLost("setup_failed");
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_egress_udp_relay_losses_total counter");
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="lost"} 2');
+    expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="setup_failed"} 1');
+    // The only label is the fixed reason set: no guild, channel or error string. A family
+    // aggregates per label set, so the two "lost" events are one series at 2, and only these
+    // two series exist: a third would mean a label beyond the fixed reason set.
+    const series = [
+      ...text.matchAll(/^quorum_egress_udp_relay_losses_total(\{[^}]*\}) \d+$/gm),
+    ].map((m) => m[1] ?? "");
+    expect(series.sort()).toEqual(['{reason="lost"}', '{reason="setup_failed"}']);
   });
 
   it("counts meetings by state and platform, read from the registry at scrape time", () => {
@@ -281,6 +319,42 @@ describe("Metrics", () => {
     const text = m.render();
     expect(text).toContain("# TYPE quorum_meetings gauge");
     expect(text).not.toContain("quorum_meetings{");
+  });
+
+  it("counts scheduled joins by outcome, both series seeded at 0 when the first is armed", () => {
+    const m = new Metrics();
+    m.scheduleArmed();
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_scheduled_joins_total counter");
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 0');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 0');
+    m.scheduledJoin("fired");
+    m.scheduledJoin("failed");
+    m.scheduledJoin("failed");
+    text = m.render();
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="fired"} 1');
+    expect(text).toContain('quorum_scheduled_joins_total{outcome="failed"} 2');
+    // Arming again seeds nothing new: the outcome label set is fixed at two series.
+    m.scheduleArmed();
+    expect(m.render()).toBe(text);
+  });
+
+  it("reads the pending-schedules gauge from the scheduler at scrape time", () => {
+    const m = new Metrics();
+    let pending = 2;
+    m.schedules(() => pending);
+    let text = m.render();
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).toContain("quorum_schedules_pending 2");
+    pending = 0; // a restart drops every schedule: the gauge follows on the next scrape
+    text = m.render();
+    expect(text).toContain("quorum_schedules_pending 0");
+    m.schedules(() => {
+      throw new Error("boom");
+    });
+    text = m.render();
+    expect(text).toContain("# TYPE quorum_schedules_pending gauge");
+    expect(text).not.toMatch(/^quorum_schedules_pending /m);
   });
 
   it("escapes label values and treats a throwing adapter probe as down", () => {
@@ -574,6 +648,9 @@ describe("alerted counters before their first event", () => {
       "vexa",
       [
         'quorum_upstream_requests_total{service="vexa",outcome="error"}',
+        'quorum_chat_lines_total{platform="google_meet",delivery="unconfirmed"}',
+        'quorum_chat_lines_total{platform="teams",delivery="unconfirmed"}',
+        'quorum_chat_lines_total{platform="zoom",delivery="confirmed"}',
         'quorum_vexa_ws_events_total{event="reconnect"}',
         'quorum_vexa_ws_events_total{event="dropped_frame"}',
         'quorum_vexa_ws_events_total{event="pong_timeout"}',
@@ -588,7 +665,10 @@ describe("alerted counters before their first event", () => {
         'quorum_transcript_segments_dropped_total{adapter="discord"}',
         'quorum_say_delivery_failures_total{reason="synthesize_skip"}',
         'quorum_say_delivery_failures_total{reason="playback_error"}',
+        'quorum_chat_lines_total{platform="discord",delivery="confirmed"}',
         "quorum_discord_voice_rejoins_total",
+        'quorum_egress_udp_relay_losses_total{reason="lost"}',
+        'quorum_egress_udp_relay_losses_total{reason="setup_failed"}',
         "quorum_audio_packets_dropped_total",
       ],
     ],
@@ -597,6 +677,7 @@ describe("alerted counters before their first event", () => {
       [
         'quorum_upstream_requests_total{service="transcribe",outcome="error"}',
         'quorum_transcript_segments_dropped_total{adapter="companion"}',
+        'quorum_chat_lines_total{platform="companion",delivery="unconfirmed"}',
         'quorum_companion_vad_dropped_total{channel="call"}',
         'quorum_companion_vad_dropped_total{channel="mic"}',
       ],
