@@ -27,6 +27,9 @@ const ALLOWLISTED: Record<string, string> = {
   "tools/parakeet/make-fixture.js": "",
   "tools/parakeet/score.js": "",
   "tools/parakeet/server.js": "",
+  "tools/parakeet/fetch-models.sh": "",
+  "tools/smart-turn/fetch-model.sh": "",
+  "tools/betty-sim/scripts/run-realistic.sh": "",
 };
 
 /** A fixture root holding `files` (path -> text) on top of the allowlisted modules. */
@@ -125,10 +128,43 @@ describe("scripts/check-tools-test-coverage.mjs", () => {
     expect(outcome.stderr).toContain("tools/smart-turn/score.py");
   });
 
+  it.each([
+    ["a top-level script", "tools/smart-turn/prepare.sh"],
+    ["a script in a directory no tool configures", "tools/smart-turn/a/b/prepare.sh"],
+  ])("fails on %s that no test names (#435)", async (_label, script) => {
+    const outcome = await invoke("--root", fixture({ [script]: "" }), "smart-turn");
+    expect(outcome.code).toBe(1);
+    expect(outcome.stderr).toContain(script);
+  });
+
+  it.each([
+    ["a path component", 'SCRIPT = os.path.join(TOOL, "fixture", "prepare.sh")\n', 0],
+    ["a relative path", 'const script = "../fixture/prepare.sh";\n', 0],
+    ["a Python comment", '# runs "prepare.sh"\n', 1],
+    ["a JavaScript comment", '// runs "prepare.sh"\n', 1],
+    ["prose", '"""Tests for prepare.sh, run by hand."""\n', 1],
+    ["a longer name", 'SCRIPT = "re-prepare.sh"\n', 1],
+  ])("given a shell script named by %s", async (_label, testText, code) => {
+    const root = fixture({
+      "tools/smart-turn/fixture/prepare.sh": "",
+      "tools/smart-turn/test/test_prepare.py": testText,
+    });
+    expect((await invoke("--root", root, "smart-turn")).code).toBe(code);
+  });
+
+  it("does not ask for tests of shell scripts in test/, dependencies or dot directories", async () => {
+    const root = fixture({
+      "tools/smart-turn/test/helper.sh": "",
+      "tools/smart-turn/node_modules/dep/install.sh": "",
+      "tools/smart-turn/.venv/bin/activate.sh": "",
+    });
+    expect((await invoke("--root", root, "smart-turn")).code).toBe(0);
+  });
+
   it("passes allowlisted modules without a test and counts them", async () => {
     const outcome = await invoke("--root", fixture({}), "betty-sim", "parakeet");
     expect(outcome.code).toBe(0);
-    expect(outcome.stdout).toContain("0 tools/ module(s) tested, 6 allowlisted");
+    expect(outcome.stdout).toContain("0 tools/ module(s) tested, 8 allowlisted");
   });
 
   it("fails on an allowlist entry whose module is gone", async () => {

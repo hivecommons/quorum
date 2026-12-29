@@ -94,6 +94,9 @@ jobs:
           cache-dependency-path: tools/smart-turn/requirements.txt
       - run: pip install -r requirements.txt
         working-directory: tools/smart-turn
+      # test/test_prepare.py runs fixture/prepare.sh, which needs ffmpeg and ffprobe; the runner
+      # image ships jq but not ffmpeg.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # The model is not downloaded, so the model shape test is skipped.
       - name: smart-turn unit tests
         run: python -m unittest discover -s test -v

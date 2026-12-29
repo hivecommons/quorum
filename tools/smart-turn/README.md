@@ -59,7 +59,8 @@ Without `--token` the server refuses to start unless `--insecure`
 (`SMART_TURN_ALLOW_UNAUTHENTICATED=1`) is given; the token can also come from
 `SMART_TURN_TOKEN`. The bind defaults to `127.0.0.1`.
 
-Tests (the model shape test needs `SMART_TURN_MODEL`):
+Tests (the model shape test needs `SMART_TURN_MODEL`; the `fixture/prepare.sh` tests need
+`ffmpeg`, `ffprobe` and `jq`, and are skipped without them outside CI):
 
 ```
 SMART_TURN_MODEL=./smart-turn-v3.2-cpu.onnx python -m unittest discover -s test -v

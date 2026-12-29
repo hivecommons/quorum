@@ -75,7 +75,8 @@ tools/smart-turn/fixture/prepare.sh /path/to/recording-dir /path/to/fixture-dir
 `prepare.sh` converts every case WAV to mono 16 kHz s16le `phrase-NN.raw`
 (one file per utterance, cut at the sentence boundaries from
 `transcript.jsonl`), and refuses to continue if a source is not 16-bit PCM
-WAV or a transcript entry falls outside its case. Then:
+WAV, a transcript entry falls outside its case, or the fixture directory
+already holds `phrase-*.raw` files from an earlier run. Then:
 
 ```bash
 python3.12 -m venv .venv && . .venv/bin/activate
