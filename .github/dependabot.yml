@@ -21,6 +21,11 @@ updates:
     directory: /tools/parakeet
     schedule:
       interval: weekly
+    ignore:
+      # Held at 1.12.40 on purpose (#424). sherpa-onnx 2.x dropped the phonemizer Kokoro needs
+      # to speak words outside its lexicon, so make-fixture.js crashes; and the native
+      # sherpa-onnx-<platform> packages must match the version in tools/parakeet/package.json.
+      - dependency-name: "sherpa-onnx-*"
   - package-ecosystem: pip
     directory: /tools/smart-turn
     schedule:

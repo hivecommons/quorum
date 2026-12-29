@@ -4,7 +4,8 @@
 # summary and as a comment on #205. It decides nothing and switches nothing.
 #
 # Setup (owner, once): the repository secrets TRANSCRIPTION_SERVICE_URL (the deployed tier's base
-# URL) and TRANSCRIPTION_SERVICE_TOKEN (its X-API-Key). Then run it from the Actions tab.
+# URL) and TRANSCRIPTION_SERVICE_TOKEN (its X-API-Key). Then run it from the Actions tab. To keep
+# the token out of GitHub, run tools/parakeet/bench-job.yaml in the service's cluster instead.
 #
 # workflow_dispatch is the only trigger, and the job runs only from the default branch: the token
 # must never reach pull-request or unmerged code.
@@ -35,8 +36,11 @@ jobs:
           SERVICE_URL: ${{ secrets.TRANSCRIPTION_SERVICE_URL }}
           TRANSCRIPTION_SERVICE_TOKEN: ${{ secrets.TRANSCRIPTION_SERVICE_TOKEN }}
         run: |
-          if [ -z "$SERVICE_URL" ] || [ -z "$TRANSCRIPTION_SERVICE_TOKEN" ]; then
-            echo "::error::set the TRANSCRIPTION_SERVICE_URL and TRANSCRIPTION_SERVICE_TOKEN repository secrets"
+          missing=()
+          [ -n "$SERVICE_URL" ] || missing+=(TRANSCRIPTION_SERVICE_URL)
+          [ -n "$TRANSCRIPTION_SERVICE_TOKEN" ] || missing+=(TRANSCRIPTION_SERVICE_TOKEN)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Repository secret not set: ${missing[*]}. To bench without putting the token in GitHub, use the in-cluster Job: tools/parakeet/README.md, 'Bench from inside the cluster'."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +57,7 @@ jobs:
       - name: Fetch the models and build the fixture
         working-directory: tools/parakeet
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           ./fetch-models.sh ./models
           node make-fixture.js
       - name: Bench the deployed tier

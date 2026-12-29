@@ -1,0 +1,46 @@
+# Everything the parakeet bench does that needs no secret, run on any pull request that touches it:
+# the pinned downloads, the fixture and both local engines. Without this, a dependency bump that
+# breaks make-fixture.js merges green and is only found when someone next runs the bench (#424).
+# Separate from ci.yml because it downloads about 1.3 GB, which other pull requests need not wait on.
+name: parakeet-tools
+
+on:
+  pull_request:
+    paths:
+      - "tools/parakeet/**"
+      - ".github/workflows/parakeet-tools.yml"
+      - ".github/workflows/parakeet-bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parakeet-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash # with pipefail, so `score.js | tee` fails when score.js does
+        working-directory: tools/parakeet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: ./fetch-models.sh ./models kokoro
+      # One line first, so a dependency bump that breaks the phonemizer fails quickly and clearly.
+      - name: Smoke-test make-fixture.js on one line
+        run: node make-fixture.js --limit 1 --out ./smoke
+      - run: ./fetch-models.sh ./models parakeet whisper
+      - name: Build the fixture
+        run: node make-fixture.js
+      - name: Score the local engines
+        run: node score.js | tee -a "$GITHUB_STEP_SUMMARY"

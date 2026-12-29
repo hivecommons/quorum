@@ -1,0 +1,95 @@
+# Runs the full bench inside the cluster that holds the transcription service's token, so the
+# token is never copied out of it. A template: README, "Bench from inside the cluster", has the
+# commands that fill in the __PLACEHOLDERS__, read the scorecard and delete the Job.
+#
+# The token reaches only the `bench` container, through secretKeyRef. Everything downloaded from
+# the internet is installed and run by `prepare`, which does not have it. (`bench` does load the
+# packages `prepare` installed; the lockfile pins them.)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: parakeet-bench
+  labels:
+    created-by: parakeet-bench
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2700
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        created-by: parakeet-bench
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 8Gi
+      initContainers:
+        - name: prepare
+          image: docker.io/library/node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: HOME
+              value: /work
+          resources:
+            requests: { cpu: "2", memory: 2Gi }
+            limits: { cpu: "2", memory: 6Gi }
+          volumeMounts:
+            - name: work
+              mountPath: /work
+          command: [bash, -euo, pipefail, -c]
+          args:
+            - |
+              cd /work
+              git clone -q https://github.com/hivecommons/quorum.git
+              cd quorum
+              git checkout -q __COMMIT__
+              npm ci --no-audit --no-fund
+              npm run build
+              cd tools/parakeet
+              npm ci --no-audit --no-fund
+              ./fetch-models.sh ./models
+              node make-fixture.js
+              node score.js --threads 2 > score.md
+      containers:
+        - name: bench
+          image: docker.io/library/node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: HOME
+              value: /work
+            - name: SERVICE_URL
+              value: "__SERVICE_URL__"
+            - name: TRANSCRIPTION_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: "__SECRET_NAME__"
+                  key: "__SECRET_KEY__"
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { cpu: "2", memory: 2Gi }
+          volumeMounts:
+            - name: work
+              mountPath: /work
+          command: [bash, -euo, pipefail, -c]
+          args:
+            - |
+              cd /work/quorum/tools/parakeet
+              node bench-http.js --url "$SERVICE_URL" --condition all > bench.json
+              node src/report.js bench.json score.md "in-cluster Job" __COMMIT__

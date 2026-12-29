@@ -8,7 +8,8 @@
 //   laptop   300-3400 Hz band, a small-room echo and pink noise at 15 dB SNR (laptop speakers
 //            picked up by a laptop microphone)
 //
-// Usage: node make-fixture.js [--models ./models] [--out ./fixture]
+// Usage: node make-fixture.js [--models ./models] [--out ./fixture] [--limit N]
+// --limit N speaks only the first N lines (4 clips each): CI's smoke test.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -32,6 +33,7 @@ const { values } = parseArgs({
     models: { type: "string", default: "./models" },
     out: { type: "string", default: "./fixture" },
     threads: { type: "string", default: "4" },
+    limit: { type: "string", default: String(PHRASES.length) },
   },
 });
 
@@ -71,9 +73,10 @@ for (const c of Object.keys(CONDITIONS)) {
   mkdirSync(join(values.out, c), { recursive: true });
 }
 
-PHRASES.forEach((p, i) => {
+PHRASES.slice(0, Number(values.limit)).forEach((p, i) => {
   const voice = VOICES[i % VOICES.length];
   const audio = tts.generate({ text: p.text, sid: voice.sid, speed: 1.0 });
+  if (!audio.samples?.length) throw new Error(`Kokoro produced no audio for: ${p.text}`);
   const speech = pad(resample(audio.samples, audio.sampleRate, SAMPLE_RATE), SAMPLE_RATE, 300, 300);
   const id = `p${String(i).padStart(2, "0")}`;
   for (const [c, fn] of Object.entries(CONDITIONS)) {

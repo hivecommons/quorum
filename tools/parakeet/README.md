@@ -8,8 +8,8 @@ Parakeet TDT 0.6B v3 a better speech-to-text model for Betty than the realtime t
 **Dormant by decision on 2026-12-28, see [#205](https://github.com/hivecommons/quorum/issues/205).**
 Against the deployed `base.en` tier with the production prompt, Parakeet did not win: 8.0% word
 error rate (recorded below) against 7.7%, and worse in noise. The realtime tier stays on `base.en`.
-Before reusing this tooling, fix two things: the Parakeet archive was re-uploaded upstream and
-fails the SHA-256 pin in `fetch-models.sh`, and `make-fixture.js` crashes on `sherpa-onnx-node` 2.x.
+The bench still runs, for anyone who wants to re-check: see
+[Bench from inside the cluster](#bench-from-inside-the-cluster).
 
 **Status: opt-in tooling. Nothing in quorum calls it.** Following
 the RFC's direction (Betty is cloud-first; the server variant is the one that matters for her),
@@ -22,7 +22,7 @@ shipped separately (see [On-device transcription route](#on-device-transcription
 
 | file              | what it does                                                                                                                                                                                                                                                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fetch-models.sh` | downloads the pinned model archives (SHA-256 checked) from the sherpa-onnx releases                                                                                                                                                                                                                                           |
+| `fetch-models.sh` | downloads the pinned models, SHA-256 checked (see [Model pins](#model-pins))                                                                                                                                                                                                                                                  |
 | `make-fixture.js` | builds the synthetic fixture: 20 meeting lines (11 addressed to Betty) spoken by Kokoro v0.19 in four voices, in four conditions, 80 clips                                                                                                                                                                                    |
 | `score.js`        | WER, hotword recall, decode latency, real-time factor, CPU time, load time and peak memory per engine, each engine in its own process                                                                                                                                                                                         |
 | `server.js`       | an OpenAI-compatible `POST /v1/audio/transcriptions` serving Parakeet (or `base.en`), the same wire shape as the shared transcription service: X-API-Key auth when `API_TOKEN` is set (constant-time check), 503 + `Retry-After` while busy. Binds `127.0.0.1` by default and refuses an unauthenticated bind beyond loopback |
@@ -35,8 +35,8 @@ Apache-2.0, ONNX Runtime inside). That is the same runtime family Meetily uses f
 ## Run
 
 ```
-npm install
-./fetch-models.sh ./models            # about 1 GB download, 1.4 GB unpacked
+npm ci
+./fetch-models.sh ./models            # about 1.3 GB download
 node make-fixture.js                  # about 90 s on two cores
 node score.js --threads 2 --json results/score.json
 node --test test/*.test.js            # unit tests, no models needed
@@ -57,7 +57,24 @@ constant time, like the main service's bearer check).
 
 `sherpa-onnx-node` is pinned to 1.12.40: 2.x dropped the bundled espeak-ng phonemizer, so Kokoro
 can no longer speak words outside its lexicon (`rationguard`, `promptargs`), which the fixture
-needs.
+needs. The native `sherpa-onnx-<platform>` packages are held at the same version by `overrides` in
+`package.json` (the Node package alone accepts any later 1.x), and Dependabot ignores both. The
+`parakeet-tools` workflow builds the fixture and scores both engines on every pull request that
+touches this directory.
+
+### Model pins
+
+`fetch-models.sh` checks the SHA-256 of every download. Upstream
+[replaces its release archives in place](https://github.com/k2-fsa/sherpa-onnx/pull/4510) and says
+it will keep doing so, so Parakeet and Whisper are downloaded from a fixed commit of the
+publisher's Hugging Face repository instead. Kokoro still comes from a release archive.
+
+The Parakeet pin (2026-12-28) is not the export the scorecard below measured. Upstream re-exported
+it on 2026-12-14 to keep 29 encoder convolutions in float32, because the old int8 encoder dropped
+speech ([k2-fsa/sherpa-onnx#4509](https://github.com/k2-fsa/sherpa-onnx/issues/4509)). The decoder,
+joiner and tokens did not change.
+
+To move a pin, read what upstream changed first, then update the commit and the checksums together.
 
 ## Scorecard (2026-12-08)
 
@@ -178,7 +195,7 @@ exactly as in a meeting; only the server differs.
 ```
 npm run build                # at the repository root: quorum's own Transcriber
 cd tools/parakeet
-npm install && ./fetch-models.sh ./models && node make-fixture.js   # once; ~1 GB, ~90 s
+npm ci && ./fetch-models.sh ./models && node make-fixture.js   # once; ~1.3 GB, ~90 s
 node bench-http.js --url https://stt-gw.hivecommons.dev --condition all
 ```
 
@@ -193,6 +210,42 @@ scorecard's machine is described above).
 If the deployed tier still loses on the accuracy columns, the next steps are the verdict's 2 and
 3: Parakeet as a model choice in the shared transcription service (hivecommons/vexa), then
 hotword biasing. If it does not, the realtime tier stays on `base.en`.
+
+### Bench from inside the cluster
+
+This is the way to run the bench without copying the service token anywhere. `bench-job.yaml` is a
+Kubernetes Job that runs in the namespace holding the token's Secret and reads it by reference. It
+also scores Parakeet and the local `base.en` on the same fixture. It takes about 5 minutes and
+sends the service 80 short clips, one at a time, so avoid running it during a meeting.
+
+Fill in these five values. The first four describe your own deployment:
+
+| variable      | what it is                                                                |
+| ------------- | ------------------------------------------------------------------------- |
+| `NAMESPACE`   | the namespace with the transcription service and the token's Secret       |
+| `SERVICE_URL` | the service's in-cluster base URL, such as `http://<service>:<port>`      |
+| `SECRET_NAME` | the Secret that holds the service token                                   |
+| `SECRET_KEY`  | the key in that Secret (`kubectl describe secret` lists keys, not values) |
+| `COMMIT`      | the quorum commit to run; it must be pushed to GitHub                     |
+
+```
+NAMESPACE=... SERVICE_URL=... SECRET_NAME=... SECRET_KEY=... COMMIT=$(git rev-parse HEAD)
+
+# Start it
+sed -e "s|__SERVICE_URL__|$SERVICE_URL|" -e "s|__SECRET_NAME__|$SECRET_NAME|" \
+    -e "s|__SECRET_KEY__|$SECRET_KEY|" -e "s|__COMMIT__|$COMMIT|" bench-job.yaml |
+  kubectl apply -n "$NAMESPACE" -f -
+
+# Wait, then read the scorecard
+kubectl wait -n "$NAMESPACE" --for=condition=complete --timeout=30m job/parakeet-bench
+kubectl logs -n "$NAMESPACE" job/parakeet-bench -c bench
+
+# If it failed, the preparation log usually says why
+kubectl logs -n "$NAMESPACE" job/parakeet-bench -c prepare
+
+# Delete it (it also expires an hour after finishing)
+kubectl delete -n "$NAMESPACE" job/parakeet-bench
+```
 
 ## On-device transcription route (RFC Q3)
 
