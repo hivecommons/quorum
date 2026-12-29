@@ -47,12 +47,24 @@ export async function startQuorum(
 ): Promise<RunningQuorum> {
   const token = readSecretFile(config.tokenFile, "QUORUM_TOKEN_FILE");
   if (!LOOPBACK.has(config.host)) {
-    log.warn(
-      "QUORUM_LISTEN is not a loopback address; quorum serves cleartext HTTP where the bearer token is the only authentication - put a TLS-terminating reverse proxy or tunnel in front of it before exposing it to a network you do not fully trust (README, Putting quorum on a network)",
-      {
-        host: config.host,
-      },
-    );
+    if (config.listenScope === "pod") {
+      // #448: the listener is explicitly marked pod-scope, so the off-loopback warning's
+      // TLS-proxy advice would contradict the decided deployment. Say the true obligation
+      // instead: the bearer token plus the ingress restriction is the security boundary.
+      log.info(
+        "QUORUM_LISTEN is not a loopback address and QUORUM_LISTEN_SCOPE=pod: the listener is marked same-cluster pod-scope - the bearer token plus the ingress NetworkPolicy that admits only the consumer's pods is the boundary, so keep that policy default-deny (README, Putting quorum on a network)",
+        {
+          host: config.host,
+        },
+      );
+    } else {
+      log.warn(
+        "QUORUM_LISTEN is not a loopback address; quorum serves cleartext HTTP where the bearer token is the only authentication - put a TLS-terminating reverse proxy or tunnel in front of it before exposing it to a network you do not fully trust (README, Putting quorum on a network)",
+        {
+          host: config.host,
+        },
+      );
+    }
   }
   const metrics = new Metrics();
   const registry = new Registry(config.meetingRetentionS * MS_PER_S, log);

@@ -302,6 +302,19 @@ describe("loadConfig: QUORUM_JOIN_NOTICE", () => {
   });
 });
 
+describe("loadConfig: QUORUM_LISTEN_SCOPE", () => {
+  it("defaults to the host posture: unset, so an off-loopback listen warns", () => {
+    expect(loadConfig({}).listenScope).toBeUndefined();
+  });
+
+  it("reads pod and refuses an unknown scope", () => {
+    expect(loadConfig({ QUORUM_LISTEN_SCOPE: "pod" }).listenScope).toBe("pod");
+    expect(() => loadConfig({ QUORUM_LISTEN_SCOPE: "cluster" })).toThrow(/QUORUM_LISTEN_SCOPE/);
+    // Empty reads as unset, like every other optional variable.
+    expect(loadConfig({ QUORUM_LISTEN_SCOPE: "" }).listenScope).toBeUndefined();
+  });
+});
+
 describe("parseListen", () => {
   it.each([
     ["127.0.0.1:8765", "127.0.0.1", 8765],
