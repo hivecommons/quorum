@@ -28,6 +28,7 @@
     "test:mutation": "stryker run",
     "test:tools": "node --test tools/betty-sim/test/*.test.js tools/parakeet/test/*.test.js",
     "check:tools": "node scripts/check-tools-test-coverage.mjs",
+    "check:runbooks": "node scripts/check-runbooks-test-coverage.mjs",
     "smoke": "node scripts/smoke.mjs dist/quorum.mjs",
     "load:meetings": "node scripts/load-meetings.mjs"
   },
