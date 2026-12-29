@@ -1,0 +1,1 @@
+The bug and feature issue forms now ask "How do you run quorum?" (inside hive, standalone, or not sure) as a required field, so a standalone deployment that says so on the form is recorded as the second-consumer signal in docs/roadmap.md without any usage telemetry.

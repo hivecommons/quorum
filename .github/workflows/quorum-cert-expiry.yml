@@ -1,0 +1,47 @@
+# quorum-cert-expiry: scheduled check that the shared meetings certificates are renewing (#479).
+#
+# meetings-gw, stt-gw and tts-gw.hivecommons.dev carry every hive's Vexa meetings, transcription
+# and speech on 90-day Let's Encrypt certificates that cert-manager renews about 30 days before
+# expiry (deploy/lke). A failed renewal is silent until the certificate expires and all three
+# services fail at once. This reads the certificate each host actually serves — no cluster access,
+# no secrets — and fails when one has under 21 days left (its renewal is overdue), does not verify
+# for its hostname, or is unreachable. Like quorum-join-probe and quorum-scan-vexa, the failed
+# scheduled run IS the alert; there is no separate notification channel.
+#
+# On a red run, follow runbooks/certificate-renewal.md.
+#
+# Triggers:
+#   - weekly schedule: renewal is due at 30 days left and the run fails at 21, so a stalled
+#     renewal is reported with at least two weeks to spare;
+#   - workflow_dispatch, to re-check after every deploy/lke/install.sh run;
+#   - pull_request touching the check, which runs the same check against the live hosts.
+name: quorum-cert-expiry
+
+on:
+  schedule:
+    - cron: "29 7 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quorum-cert-expiry.yml
+      - .github/scripts/cert-expiry-check.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quorum-cert-expiry-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the served certificates
+        run: >-
+          bash .github/scripts/cert-expiry-check.sh
+          meetings-gw.hivecommons.dev stt-gw.hivecommons.dev tts-gw.hivecommons.dev
