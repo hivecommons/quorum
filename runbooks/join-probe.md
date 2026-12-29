@@ -48,19 +48,25 @@ Restart it and re-run the workflow (workflow_dispatch on
 ## One platform
 
 One red platform is the drift this probe exists to catch — the platform's web
-client changed under Vexa's bot, or the morning's upstream sync brought a
-change that broke it.
+client changed under Vexa's bot, or a newly deployed Vexa build broke it.
 
-1. Check what changed that morning: the `quorum-upstream-sync` runs in
-   [hivecommons/vexa](https://github.com/hivecommons/vexa/actions) list the
-   upstream commits pulled, and the deployment's image tag comes from the
-   Helm values in this repo (`deploy/`), which pin exact tags.
+1. Check whether the deployed Vexa build changed since the last green run. The
+   deployment runs the exact tags pinned in this repo's Helm values:
+   `git log -p -- deploy/base/values.yaml` shows when `quorum.vexaCommit` and
+   the image tags last moved, and comparing the old and new commit in
+   [hivecommons/vexa](https://github.com/hivecommons/vexa/commits/main) lists
+   the changes that came with them. If the pin did not move, suspect the
+   platform's web client. Do not look for a `quorum-upstream-sync` run from
+   that morning: the daily upstream sync has been paused since 2026-12-27
+   ([docs/vexa-fork-strategy.md](../docs/vexa-fork-strategy.md)), so the fork
+   changes only through its own commits until the port onto upstream's 1.0
+   tree lands.
 2. Re-run the probe once by hand (`workflow_dispatch`) to rule out a transient.
 3. If it is still red, the deployment is running a bot that cannot join that
    platform. Mitigation is [rolling the meetings service
    back](meeting-degraded.md#rolling-back-the-meetings-service), and an
    issue on hivecommons/vexa naming the platform, the failure text and the
-   upstream commits of that morning. Meetings on the other platforms are
+   deployed `quorum.vexaCommit`. Meetings on the other platforms are
    unaffected; meetings on the broken platform will fail the same way for
    users — treat it as user-impacting.
 4. A leftover probe bot (a run that crashed before leaving) does not cause
@@ -93,11 +99,11 @@ Rooms that stay open (a standing test room per platform) are the simplest
 setup; a scripted second participant that joins, speaks and leaves is better
 but needs its own credentials.
 
-To also run the probe right after each daily upstream sync (rather than at the
-nightly cron; the sync is paused since 2026-12-27 and resumes after the port —
-[docs/vexa-fork-strategy.md](../docs/vexa-fork-strategy.md)), the
-`quorum-upstream-sync` workflow in hivecommons/vexa needs a
-step dispatching this repository's `quorum.join-probe.v1` event —
+The daily upstream sync has been paused since 2026-12-27 and resumes only after
+the port ([docs/vexa-fork-strategy.md](../docs/vexa-fork-strategy.md)). Once it
+runs again, to also run the probe right after each sync (rather than only at
+the nightly cron), the `quorum-upstream-sync` workflow in hivecommons/vexa
+needs a step dispatching this repository's `quorum.join-probe.v1` event —
 `gh workflow run quorum-join-probe.yml -R hivecommons/quorum` — which needs a
 token with `actions: write` on hivecommons/quorum stored in hivecommons/vexa.
 That wiring is an owner step: it touches repository secrets and the vexa

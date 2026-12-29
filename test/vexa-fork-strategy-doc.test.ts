@@ -45,4 +45,16 @@ describe("roadmap and compatibility pointers", () => {
     expect(readme).not.toMatch(/syncs from upstream daily/);
     expect(readme).toMatch(/sync is paused since 2026-12-27/);
   });
+
+  it("the join-probe runbook does not send a red-probe triage to the paused sync's runs", () => {
+    const runbook = read("runbooks/join-probe.md");
+    expect(runbook).not.toMatch(/morning's upstream sync/);
+    expect(runbook).not.toMatch(/upstream\s+commits\s+(pulled|of that morning)/);
+    expect(runbook).toMatch(/sync has been paused since 2026-12-27/);
+  });
+
+  it("the probe source and the OKE rebuild steps do not present the paused sync as running", () => {
+    expect(read("src/probe.ts")).not.toMatch(/syncs from upstream daily|after each upstream sync/);
+    expect(read("deploy/hive-oke/README.md")).toMatch(/has been paused since 2026-12-27/);
+  });
 });
