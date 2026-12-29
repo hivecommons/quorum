@@ -261,13 +261,13 @@ describe("Metrics", () => {
     expect(text).toContain("# TYPE quorum_egress_udp_relay_losses_total counter");
     expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="lost"} 2');
     expect(text).toContain('quorum_egress_udp_relay_losses_total{reason="setup_failed"} 1');
-    // The only label is the fixed reason set: no guild, channel or error string.
-    const series = text.match(/quorum_egress_udp_relay_losses_total\{[^}]*\}/g) ?? [];
-    expect(series.sort()).toEqual([
-      '{reason="lost"}',
-      '{reason="lost"}',
-      '{reason="setup_failed"}',
-    ]);
+    // The only label is the fixed reason set: no guild, channel or error string. A family
+    // aggregates per label set, so the two "lost" events are one series at 2, and only these
+    // two series exist: a third would mean a label beyond the fixed reason set.
+    const series = [
+      ...text.matchAll(/^quorum_egress_udp_relay_losses_total(\{[^}]*\}) \d+$/gm),
+    ].map((m) => m[1] ?? "");
+    expect(series.sort()).toEqual(['{reason="lost"}', '{reason="setup_failed"}']);
   });
 
   it("counts meetings by state and platform, read from the registry at scrape time", () => {
