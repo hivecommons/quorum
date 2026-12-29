@@ -39,4 +39,10 @@ describe("roadmap and compatibility pointers", () => {
   it("compatibility doc no longer names the queue as what lands the fork-only gaps", () => {
     expect(read("docs/vexa-compatibility.md")).not.toMatch(/until the upstreaming queue/);
   });
+
+  it("README's join-probe section does not present the paused sync as running", () => {
+    const readme = read("README.md");
+    expect(readme).not.toMatch(/syncs from upstream daily/);
+    expect(readme).toMatch(/sync is paused since 2026-12-27/);
+  });
 });
