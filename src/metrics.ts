@@ -264,6 +264,10 @@ export class Metrics {
     "quorum_sse_events_sent_total",
     "SSE events written to connected /events streams, snapshot and replay included.",
   );
+  private readonly sseStalledDisconnects = new CounterFamily(
+    "quorum_sse_stalled_disconnects_total",
+    "SSE /events streams quorum dropped because the consumer stopped reading and the unsent buffer passed its bound.",
+  );
   private readonly vexaWsEvents = new CounterFamily(
     "quorum_vexa_ws_events_total",
     "Vexa gateway websocket lifecycle events by event.",
@@ -393,6 +397,11 @@ export class Metrics {
     this.sseClients.dec({ scope });
   }
 
+  /** A stalled /events stream was dropped. Label-free: a per-consumer label would be unbounded. */
+  sseStalledDisconnect(): void {
+    this.sseStalledDisconnects.inc({});
+  }
+
   /** One event written to a connected /events stream: snapshot, replay or live. */
   sseEventSent(): void {
     this.sseEventsSent.inc({});
@@ -442,6 +451,7 @@ export class Metrics {
     }
     this.audioPacketsDropped.seed({});
     this.discordVoiceRejoins.seed({});
+    this.sseStalledDisconnects.seed({});
     this.egressUdpRelayLosses.seed({ reason: "lost" });
     this.egressUdpRelayLosses.seed({ reason: "setup_failed" });
     this.sayDeliveryFailures.seed({ reason: "synthesize_skip" });
@@ -515,6 +525,7 @@ export class Metrics {
       ...this.sayDeliveryFailures.render(),
       ...this.chatLines.render(),
       ...this.discordVoiceRejoins.render(),
+      ...this.sseStalledDisconnects.render(),
       ...this.egressUdpRelayLosses.render(),
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),

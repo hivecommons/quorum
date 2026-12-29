@@ -175,6 +175,7 @@ Behaviour targets: act on final segments only; ask at pauses longer than `SPEK_M
 | `quorum_process_start_time_seconds` | gauge | none: unix seconds when this process started, set once at startup; a jump between scrapes means quorum restarted and every counter reset with it |
 | `quorum_build_info` | gauge | `version`, `contract`: the same values `GET /healthz` reports, fixed at 1, so the versions deployed across a fleet are one query |
 | `quorum_sse_clients` | gauge | `scope` (`meeting`, `all`): SSE `/events` streams currently connected, by subscription mode — one meeting's stream (`?meeting_id=`) or the shared stream of every meeting |
+| `quorum_sse_stalled_disconnects_total` | counter | none: `/events` streams quorum dropped because the consumer stopped reading and over 1 MiB sat unsent; the consumer resubscribes with `after_seq`. Each logs `sse client stalled` (warn) and `sse client dropped` (info) |
 | `quorum_sse_events_sent_total` | counter | none: events written to connected `/events` streams, the connection snapshot, replay and live events alike |
 | `quorum_meetings` | gauge | `state` (`requested`, `joining`, `lobby`, `live`, `ended`, `failed`, `blocked`), `platform` (`google_meet`, `teams`, `zoom`, `discord`, `companion`): meetings quorum is tracking right now |
 | `quorum_vexa_ws_events_total` | counter | `event` (`reconnect`, `dropped_frame`, `pong_timeout`, `error`): Vexa gateway websocket lifecycle events, counted where they are logged |

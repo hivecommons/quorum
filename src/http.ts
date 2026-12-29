@@ -43,6 +43,11 @@ const UNAUTHORIZED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 /** Least time between two `mcp request rejected` warn lines. */
 const MCP_REJECTED_WARN_INTERVAL_MS = 60 * MS_PER_S;
 const SSE_RETRY_MS = 2000;
+/**
+ * Bytes a /events stream may hold unsent before quorum drops it. A consumer that stopped reading
+ * but never closed would otherwise grow the process without bound; it resubscribes with after_seq.
+ */
+const SSE_MAX_BUFFERED_BYTES = 1024 * 1024;
 /** Longest `reason` kept from a companion speech report. */
 const SPEECH_REASON_MAX_CHARS = 200;
 
@@ -185,9 +190,25 @@ export function createHttpServer(opts: HttpOptions): Server {
     const scope: SseScope = meeting ? "meeting" : "all";
     metrics?.sseClientConnected(scope);
     log.info("sse client connected", { scope });
+    // A socket that stops reading without closing makes res.write() buffer in memory; past the
+    // bound the stream is destroyed, which fires "close" and runs the normal cleanup.
+    let stalled = false;
+    const dropIfStalled = (accepted: boolean): void => {
+      if (stalled || accepted || res.writableLength <= SSE_MAX_BUFFERED_BYTES) {
+        return;
+      }
+      stalled = true;
+      metrics?.sseStalledDisconnect();
+      log.warn("sse client stalled", { scope, buffered_bytes: res.writableLength });
+      log.info("sse client dropped", { scope });
+      res.destroy();
+    };
     const write = (e: QuorumEvent): void => {
+      if (stalled) {
+        return;
+      }
       const id = "seq" in e ? `id: ${e.seq}\n` : "";
-      res.write(`${id}data: ${JSON.stringify(e)}\n\n`);
+      dropIfStalled(res.write(`${id}data: ${JSON.stringify(e)}\n\n`));
       metrics?.sseEventSent();
     };
     const current = (m: {
@@ -223,7 +244,10 @@ export function createHttpServer(opts: HttpOptions): Server {
         res.end();
       }
     });
-    const heartbeat = setInterval(() => res.write(": ping\n\n"), config.sseHeartbeatS * MS_PER_S);
+    const heartbeat = setInterval(
+      () => dropIfStalled(res.write(": ping\n\n")),
+      config.sseHeartbeatS * MS_PER_S,
+    );
     res.on("close", () => {
       clearInterval(heartbeat);
       unsubscribe();
@@ -233,7 +257,7 @@ export function createHttpServer(opts: HttpOptions): Server {
       // close is the consumer going away, which nothing else records.
       // A shutdown (the server has stopped listening) destroys the socket too, so it is quorum's
       // own close and not logged either.
-      if (!res.writableEnded && server.listening) {
+      if (!res.writableEnded && !stalled && server.listening) {
         log.info("sse client disconnected", { scope });
       }
     });

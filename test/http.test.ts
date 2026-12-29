@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import { connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PlatformAdapter } from "../src/adapter.js";
 import { bearerMatches } from "../src/http.js";
@@ -297,6 +298,52 @@ describe("HTTP surface", () => {
       await new Promise((r) => setTimeout(r, 50));
       expect(lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(1);
       late.close();
+    } finally {
+      await h2.close().catch(() => undefined);
+    }
+  });
+
+  it("drops a /events consumer that stops reading instead of buffering without bound", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const h2 = await startHarness({}, undefined, log);
+    try {
+      const m = new Meeting({ platform: "zoom", bufferSize: 5, state: "live" });
+      h2.q.quorum.registry.add(m);
+      const sock = connect(Number(new URL(h2.q.url).port), "127.0.0.1");
+      sock.pause();
+      sock.write(
+        `GET /events?meeting_id=${m.id} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${TOKEN}\r\n\r\n`,
+      );
+      const scrape = async (): Promise<string> =>
+        (
+          await fetch(h2.q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+        ).text();
+      for (
+        let i = 0;
+        i < 150 && !(await scrape()).includes('quorum_sse_clients{scope="meeting"} 1');
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const big = "x".repeat(256 * 1024);
+      for (let i = 0; i < 100; i++) {
+        m.addSegment({
+          key: `k${i}`,
+          speaker: { id: "s", name: "S" },
+          text: big,
+          start: i,
+          end: i + 1,
+          final: true,
+        });
+      }
+      const text = await scrape();
+      expect(text).toContain("quorum_sse_stalled_disconnects_total 1");
+      expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+      expect(lines.some((l) => l.msg === "sse client stalled" && l.level === "warn")).toBe(true);
+      expect(lines.some((l) => l.msg === "sse client dropped" && l.level === "info")).toBe(true);
+      expect(lines.some((l) => l.msg === "sse client disconnected")).toBe(false);
+      sock.destroy();
     } finally {
       await h2.close().catch(() => undefined);
     }
