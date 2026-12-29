@@ -51,4 +51,25 @@ describe("roadmap pointer", () => {
     expect(readme).toMatch(/Standalone and hitting something/);
     expect(readme).toMatch(/second-consumer signal/);
   });
+
+  it("records the scheduled-join surface's real status, demand-gated (#457)", () => {
+    // The surface shipped named for hive, but hive's Calendar runs its own scheduler
+    // and never calls the schedule tools, so no consumer exercises them. The old
+    // revisit condition ("now that scheduled join is in use") and #217's "hive re-arms
+    // on boot" persistence assumption rested on that adoption; the persistence
+    // revisit now rides the second-consumer signal instead.
+    expect(roadmap).toMatch(/hive's Calendar runs its own scheduler/);
+    expect(roadmap).toMatch(/No consumer exercises the surface today/);
+    expect(roadmap).not.toMatch(/now that scheduled join is in use/);
+    expect(roadmap).toMatch(/a real consumer scheduling a join/);
+    // #217's in-memory default joins the demand-gated deferrals the signal lists.
+    expect(roadmap).toMatch(/scheduled-join persistence decision/);
+  });
+
+  it("README qualifies the schedule tools in hive's tool inventory (#457)", () => {
+    // The tool list read as load-bearing for hive when nothing exercises it; the
+    // inventory now says hive never calls the schedule tools and whom they serve.
+    expect(readme).toMatch(/not because hive calls them/);
+    expect(readme).toMatch(/no consumer exercises them today/);
+  });
 });
