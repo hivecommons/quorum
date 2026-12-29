@@ -97,9 +97,24 @@ export const DEFAULTS = {
 
 export type DiscordCommandScope = "guild" | "global" | "off";
 
+/**
+ * The listener's trust scope (QUORUM_LISTEN_SCOPE, #448): `pod` marks the listener as reached
+ * only by pods an ingress NetworkPolicy admits in the same cluster — hive's pod mode
+ * (hivecommons/hive#27251). Undefined: the default posture, where an off-loopback listen draws
+ * the TLS-proxy warning.
+ */
+export type ListenScope = "pod";
+
 export interface Config {
   host: string;
   port: number;
+  /**
+   * The listener's trust scope (QUORUM_LISTEN_SCOPE, #448): `pod` says the listener is reached
+   * only by pods an ingress NetworkPolicy admits in the same cluster, so an off-loopback listen
+   * is the decided deployment (hive's pod mode) rather than a TLS-proxy candidate. Undefined:
+   * the default posture, with the off-loopback warning.
+   */
+  listenScope: ListenScope | undefined;
   tokenFile: string | undefined;
   vexaUrl: string | undefined;
   vexaApiKeyFile: string | undefined;
@@ -338,6 +353,19 @@ function commandScope(env: Env): DiscordCommandScope {
   throw new Error(`QUORUM_DISCORD_COMMANDS must be guild, global or off, got ${JSON.stringify(v)}`);
 }
 
+/**
+ * QUORUM_LISTEN_SCOPE: `pod` marks the listener pod-scope (#448). Unset: the default posture.
+ * Any other value is refused, so a consumer that misconfigures the marking fails loudly instead
+ * of silently keeping the off-loopback warning whose advice the deployment contradicts.
+ */
+function listenScope(env: Env): ListenScope | undefined {
+  const v = optional(env, "QUORUM_LISTEN_SCOPE");
+  if (v === undefined || v === "pod") {
+    return v;
+  }
+  throw new Error(`QUORUM_LISTEN_SCOPE must be pod or unset, got ${JSON.stringify(v)}`);
+}
+
 /** Discord's rule for a slash command name: 1-32 lowercase letters, digits, `-` or `_`. */
 const DISCORD_COMMAND_NAME = /^[-_a-z0-9]{1,32}$/;
 
@@ -414,6 +442,7 @@ export function loadConfig(env: Env = process.env): Config {
   return {
     host,
     port,
+    listenScope: listenScope(env),
     tokenFile: optional(env, "QUORUM_TOKEN_FILE"),
     vexaUrl: optional(env, "QUORUM_VEXA_URL")?.replace(/\/+$/, ""),
     vexaApiKeyFile: optional(env, "QUORUM_VEXA_API_KEY_FILE"),
