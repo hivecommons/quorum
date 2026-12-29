@@ -15,11 +15,12 @@ import { VexaStream, type VexaFrame } from "./vexa/stream.js";
 /**
  * The join probe: quorum's early warning for platform drift (the RFC's top risk). Platforms
  * change their web clients and bot joins break with no signal but the people in the meeting
- * (#99's silent Discord loss is the shape of it), and the vexa fork syncs from upstream daily,
- * so the bot-facing code quorum depends on can change under it any morning. The probe joins a
+ * (#99's silent Discord loss is the shape of it), and the vexa fork the hive patches is not frozen
+ * either (its daily upstream sync is paused since 2026-12-27, see docs/vexa-fork-strategy.md), so
+ * the bot-facing code quorum depends on can change with any new deployed build. The probe joins a
  * disposable meeting through a real Vexa deployment with the same client, URL parser and /ws
  * stream the server uses, and asserts within bounds that the bot goes live and a transcript
- * segment arrives. It is run nightly (and after each upstream sync) by
+ * segment arrives. It is run nightly by
  * .github/workflows/quorum-join-probe.yml; see README "Join probe" and runbooks/join-probe.md.
  */
 

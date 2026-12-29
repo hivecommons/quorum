@@ -190,9 +190,66 @@ export function createHttpServer(opts: HttpOptions): Server {
     const scope: SseScope = meeting ? "meeting" : "all";
     metrics?.sseClientConnected(scope);
     log.info("sse client connected", { scope });
+    // Backpressure: res.write() returning false means the socket cannot take more data, and a
+    // consumer that stops reading while its socket stays open would otherwise make Node buffer
+    // the stream without bound while every gauge, counter and log line still reports the feed
+    // healthy. The first refused write logs one warn and starts a deadline
+    // (QUORUM_SSE_STALL_DEADLINE_MS; 0 off); a stream that has not drained by then is dropped —
+    // its consumer's documented recovery is to resubscribe with after_seq, since every event
+    // carries a seq and replayAfter exists for exactly that.
+    let stalled = false;
+    let droppedStalled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStall = (): void => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+      }
+      stalled = false;
+    };
+    const dropStalled = (): void => {
+      stallTimer = undefined;
+      if (!stalled || res.destroyed) {
+        return;
+      }
+      // end() (a removed meeting) makes writableNeedDrain read false with the buffer still full,
+      // and close only fires once that data flushes. Still open at the deadline, the stream is
+      // destroyed; quorum had already closed it, so it is not counted as a stall drop.
+      if (res.writableEnded) {
+        res.destroy();
+        return;
+      }
+      if (!res.writableNeedDrain) {
+        // Drained since the stall was noted, without the drain event reaching us yet: the
+        // consumer is reading again, so the deadline is lifted rather than enforced.
+        clearStall();
+        return;
+      }
+      droppedStalled = true;
+      metrics?.sseStalledDisconnect();
+      log.info("sse client dropped after stall", { scope });
+      // Destroying (not end()) frees the buffer at once: end() would queue its finish behind
+      // data a consumer that never reads cannot receive, and the close cleanup below would
+      // wait on it.
+      res.destroy();
+    };
+    const noteBackpressure = (): void => {
+      if (stalled || res.destroyed || config.sseStallDeadlineMs === 0) {
+        return;
+      }
+      stalled = true;
+      log.warn("sse client stalled", { scope, deadline_ms: config.sseStallDeadlineMs });
+      stallTimer = setTimeout(dropStalled, config.sseStallDeadlineMs);
+    };
+    res.on("drain", clearStall);
     const write = (e: QuorumEvent): void => {
+      if (res.destroyed || res.writableEnded) {
+        return; // a stream already dropped or ended; its consumer resubscribes with after_seq
+      }
       const id = "seq" in e ? `id: ${e.seq}\n` : "";
-      res.write(`${id}data: ${JSON.stringify(e)}\n\n`);
+      if (!res.write(`${id}data: ${JSON.stringify(e)}\n\n`)) {
+        noteBackpressure();
+      }
       metrics?.sseEventSent();
     };
     const current = (m: {
@@ -228,17 +285,30 @@ export function createHttpServer(opts: HttpOptions): Server {
         res.end();
       }
     });
-    const heartbeat = setInterval(() => res.write(": ping\n\n"), config.sseHeartbeatS * MS_PER_S);
+    const heartbeat = setInterval(() => {
+      // The interval is cleared on close, but end() (a removed meeting) and destroy() (a dropped
+      // stall) both reach close asynchronously: a heartbeat written in that window would write
+      // to a stream that is already over.
+      if (res.writableEnded || res.destroyed) {
+        return;
+      }
+      if (!res.write(": ping\n\n")) {
+        noteBackpressure();
+      }
+    }, config.sseHeartbeatS * MS_PER_S);
     res.on("close", () => {
+      if (stallTimer !== undefined) {
+        clearTimeout(stallTimer);
+      }
       clearInterval(heartbeat);
       unsubscribe();
       offRemoved();
       metrics?.sseClientDisconnected(scope);
-      // A stream quorum ended itself (the meeting was removed) is the normal end; any other
-      // close is the consumer going away, which nothing else records.
-      // A shutdown (the server has stopped listening) destroys the socket too, so it is quorum's
-      // own close and not logged either.
-      if (!res.writableEnded && server.listening) {
+      // A stream quorum ended itself (the meeting was removed) and a stream quorum dropped after
+      // a stall (its own line above) are quorum's own closes; any other close is the consumer
+      // going away, which nothing else records. A shutdown (the server has stopped listening)
+      // destroys the socket too, so it is quorum's own close and not logged either.
+      if (!droppedStalled && !res.writableEnded && server.listening) {
         log.info("sse client disconnected", { scope });
       }
     });

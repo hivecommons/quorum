@@ -233,6 +233,10 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_sse_clients{scope="all"} 0');
     expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
     expect(text).not.toContain("quorum_sse_events_sent_total{");
+    expect(text).toContain("# TYPE quorum_sse_stalled_disconnects_total counter");
+    // Seeded at 0 so a scraper's increase() counts the first drop after a restart.
+    expect(text).toContain("quorum_sse_stalled_disconnects_total 0");
+    expect(text).not.toContain("quorum_sse_stalled_disconnects_total{");
     expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
     expect(text).not.toContain("quorum_vexa_ws_events_total{");
     expect(text).toContain("# TYPE quorum_scheduled_joins_total counter");
@@ -264,6 +268,17 @@ describe("Metrics", () => {
     text = m.render();
     expect(text).toContain('quorum_sse_clients{scope="all"} 0');
     expect(text).toContain('quorum_sse_clients{scope="meeting"} 1');
+  });
+
+  it("counts streams dropped because their consumer stopped reading, without labels", () => {
+    const m = new Metrics();
+    m.sseStalledDisconnect();
+    m.sseStalledDisconnect();
+    const text = m.render();
+    expect(text).toContain("quorum_sse_stalled_disconnects_total 2");
+    // Label-free like the Discord voice counters: a per-scope or per-consumer label would
+    // invite unbounded cardinality.
+    expect(text).not.toContain("quorum_sse_stalled_disconnects_total{");
   });
 
   it("counts watchdog voice rejoins and audio-loss failures without labels", () => {
