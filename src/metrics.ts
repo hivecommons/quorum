@@ -385,6 +385,9 @@ export class Metrics {
   constructor() {
     this.sseClients.seed({ scope: "meeting" });
     this.sseClients.seed({ scope: "all" });
+    // Runbook-alerted, and /events needs no adapter: seeded from start so increase() counts the
+    // first drop after a restart.
+    this.sseStalledDisconnects.seed({});
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */
@@ -405,7 +408,7 @@ export class Metrics {
   /**
    * An SSE /events stream quorum dropped because its consumer stopped reading: the stream stayed
    * backpressured past QUORUM_SSE_STALL_DEADLINE_MS. Label-free on purpose, like the Discord
-   * voice counters: a per-scope label would invite per-consumer cardinality.
+   * voice counters: a label naming the consumer or meeting would be unbounded.
    */
   sseStalledDisconnect(): void {
     this.sseStalledDisconnects.inc({});

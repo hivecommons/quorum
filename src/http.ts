@@ -207,6 +207,13 @@ export function createHttpServer(opts: HttpOptions): Server {
       if (!stalled || res.destroyed) {
         return;
       }
+      // end() (a removed meeting) makes writableNeedDrain read false with the buffer still full,
+      // and close only fires once that data flushes. Still open at the deadline, the stream is
+      // destroyed; quorum had already closed it, so it is not counted as a stall drop.
+      if (res.writableEnded) {
+        res.destroy();
+        return;
+      }
       if (!res.writableNeedDrain) {
         // Drained since the stall was noted, without the drain event reaching us yet: the
         // consumer is reading again, so the deadline is lifted rather than enforced.

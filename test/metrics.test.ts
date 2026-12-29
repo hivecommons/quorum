@@ -210,6 +210,8 @@ describe("Metrics", () => {
     expect(text).toContain("# TYPE quorum_sse_events_sent_total counter");
     expect(text).not.toContain("quorum_sse_events_sent_total{");
     expect(text).toContain("# TYPE quorum_sse_stalled_disconnects_total counter");
+    // Seeded at 0 so a scraper's increase() counts the first drop after a restart.
+    expect(text).toContain("quorum_sse_stalled_disconnects_total 0");
     expect(text).not.toContain("quorum_sse_stalled_disconnects_total{");
     expect(text).toContain("# TYPE quorum_vexa_ws_events_total counter");
     expect(text).not.toContain("quorum_vexa_ws_events_total{");

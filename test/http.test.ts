@@ -337,7 +337,7 @@ class FakeRes extends EventEmitter {
   }
 
   get writableNeedDrain(): boolean {
-    return this.full;
+    return this.full && !this.writableEnded; // Node reads false once end() is called
   }
 
   writeHead(): void {
@@ -351,7 +351,9 @@ class FakeRes extends EventEmitter {
 
   end(): void {
     this.writableEnded = true;
-    this.emit("close");
+    if (!this.full) {
+      this.emit("close"); // a full socket cannot flush, so close never follows
+    }
   }
 
   destroy(): void {
@@ -364,16 +366,20 @@ interface StallRig {
   res: FakeRes;
   metrics: Metrics;
   lines: Record<string, unknown>[];
+  registry: Registry;
   emit(event: QuorumEvent): void;
   close(): Promise<void>;
 }
 
 /** A listening server with one /events stream whose consumer's reading the test controls. */
-function startStallRig(env: Record<string, string>): StallRig {
+function startStallRig(env: Record<string, string>, meeting?: Meeting): StallRig {
   const lines: Record<string, unknown>[] = [];
   const log: Logger = createLogger("debug", (l) => lines.push(JSON.parse(l)));
   const metrics = new Metrics();
   const registry = new Registry(60_000);
+  if (meeting) {
+    registry.add(meeting);
+  }
   const config = loadConfig({
     QUORUM_LISTEN: "127.0.0.1:0",
     QUORUM_JOIN_NOTICE: "off",
@@ -390,7 +396,7 @@ function startStallRig(env: Record<string, string>): StallRig {
   const res = new FakeRes();
   const req = {
     method: "GET",
-    url: "/events",
+    url: meeting ? `/events?meeting_id=${meeting.id}` : "/events",
     headers: { authorization: `Bearer ${TOKEN}` },
   } as unknown as IncomingMessage;
   server.emit("request", req, res as unknown as ServerResponse);
@@ -398,6 +404,7 @@ function startStallRig(env: Record<string, string>): StallRig {
     res,
     metrics,
     lines,
+    registry,
     emit: (event) => registry.emit(event),
     close: () =>
       new Promise((resolve) => {
@@ -532,6 +539,29 @@ describe("SSE backpressure", () => {
       rig.res.writableEnded = true;
       rig.emit(stateEvent("ended"));
       expect(rig.res.chunks).toHaveLength(written);
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("destroys a stalled stream whose meeting was removed, without counting a drop", async () => {
+    const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
+    const rig = startStallRig(
+      { QUORUM_SSE_STALL_DEADLINE_MS: "50", QUORUM_SSE_HEARTBEAT_S: "3600" },
+      meeting,
+    );
+    try {
+      rig.res.setFull(true);
+      meeting.setState("live");
+      rig.registry.remove(meeting.id);
+      expect(rig.res.writableEnded).toBe(true);
+      await sleep(120);
+      expect(rig.res.destroyed).toBe(true);
+      const text = rig.metrics.render();
+      expect(text).toContain('quorum_sse_clients{scope="meeting"} 0');
+      expect(text).toContain("quorum_sse_stalled_disconnects_total 0");
+      expect(rig.lines.filter((l) => l.msg === "sse client dropped after stall")).toHaveLength(0);
+      expect(rig.lines.filter((l) => l.msg === "sse client disconnected")).toHaveLength(0);
     } finally {
       await rig.close();
     }

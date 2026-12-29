@@ -556,7 +556,7 @@ disconnect line), `sse client stalled` (warn, once per stall) and
 `sse client dropped after stall` (info, once per drop).
 
 Hive consumes the meeting through `GET /events`. Every other signal in this
-runbook is about joining, transcribing and speaking; these two are about
+runbook is about joining, transcribing and speaking; the signals here are about
 delivery to the consumer. A meeting that transcribes fine on quorum's side but
 that hive and Spektacular stop hearing is an event-delivery problem, and
 without them it is invisible: a consumer that stalls with its socket still
@@ -594,8 +594,10 @@ dropped, not buffered without end.
    lands and — if the stream has not drained by
    `QUORUM_SSE_STALL_DEADLINE_MS` — one `sse client dropped after stall` info
    when quorum drops it, counted in `quorum_sse_stalled_disconnects_total`
-   with `quorum_sse_clients` back at its scope's value. A single warn with no
-   drop is a slow consumer that caught up; a rising counter with repeated
+   with `quorum_sse_clients` back at its scope's value (the counter reads `0`
+   from start). A single warn with no drop is a slow consumer that caught up, or
+   a meeting removed while its stream was stalled: quorum closes that stream at
+   the same deadline without the drop line or count. A rising counter with repeated
    warn/drop pairs is a consumer that stalls on every reconnect — fix its
    side. The drop is safe for the consumer: it reconnects with `after_seq`
    and replays what it missed, the same path as any lost stream.
