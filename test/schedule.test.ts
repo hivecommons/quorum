@@ -180,18 +180,14 @@ describe("Scheduler", () => {
     const refused = rig(async () => failure("platform_unavailable", "QUORUM_VEXA_URL is not set"));
     refused.scheduler.add(Date.now() + 100, {});
     await vi.advanceTimersByTimeAsync(100);
-    expect(refused.metrics.render()).toContain(
-      'quorum_scheduled_joins_total{outcome="failed"} 1',
-    );
+    expect(refused.metrics.render()).toContain('quorum_scheduled_joins_total{outcome="failed"} 1');
 
     const crashed = rig(async () => {
       throw new Error("boom");
     });
     crashed.scheduler.add(Date.now() + 100, {});
     await vi.advanceTimersByTimeAsync(100);
-    expect(crashed.metrics.render()).toContain(
-      'quorum_scheduled_joins_total{outcome="failed"} 1',
-    );
+    expect(crashed.metrics.render()).toContain('quorum_scheduled_joins_total{outcome="failed"} 1');
 
     const {
       registry,

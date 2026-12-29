@@ -1,8 +1,19 @@
 import type { VoiceConnection } from "@discordjs/voice";
+import type { Logger } from "../log.js";
+import type { Metrics } from "../metrics.js";
 import type { DiscordRuntime, OpusDecoderLike, OpusEncoderLike } from "./types.js";
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from "../audio.js";
 import { activeEgress } from "../egress/index.js";
 import { EgressAssociationLostError, EgressAssociationSetupError } from "../egress/udp.js";
+
+/**
+ * What the relay recovery reports: the counter the runbook's Discord table alerts on, and the log
+ * that names each re-arm. Both optional so a runtime loaded without them (tests) stays quiet.
+ */
+export interface RelayTelemetry {
+  metrics?: Metrics;
+  log?: Logger;
+}
 
 /**
  * Waits before each new setup when relays are lost in a row. The first is immediate, since one
@@ -20,15 +31,21 @@ const RELAY_STABLE_MS = 60_000;
  * IP discovery on a socket that will never answer, so without this the meeting stays live and
  * silent. Hence the connection is destroyed when the relay keeps getting lost or replaced in vain,
  * which ends the meeting instead of leaving it live and silent.
+ *
+ * Each counted loss is one audio gap in a meeting that stays live, so it is counted in
+ * `quorum_egress_udp_relay_losses_total` (the watchdog rejoin and packet-drop counters cannot see
+ * it: the connection never leaves Ready and no packet arrives to fail decoding), and each re-arm
+ * logs one info line naming the delay — the recovery itself is otherwise entirely silent.
  */
-function recoverLostRelay(connection: VoiceConnection): void {
+function recoverLostRelay(connection: VoiceConnection, telemetry: RelayTelemetry = {}): void {
   let losses = 0;
   let setUpAt = Date.now();
   // Not in every state's type, hence Reflect. Compared by identity: a new object means a new setup.
   // If @discordjs/voice renames the field, that comparison silently stops telling them apart.
   const networking = (): unknown => Reflect.get(connection.state, "networking");
   connection.on("error", (err) => {
-    if (err instanceof EgressAssociationSetupError) {
+    const setupFailed = err instanceof EgressAssociationSetupError;
+    if (setupFailed) {
       // A replacement that never came up is only ours to retry once a recovery is under way; the
       // initial join's failure is @discordjs/voice's to report through its own state machine.
       if (losses === 0) return;
@@ -38,6 +55,7 @@ function recoverLostRelay(connection: VoiceConnection): void {
     if (Date.now() - setUpAt >= RELAY_STABLE_MS) losses = 0;
     const delay = RELAY_RETRY_DELAYS_MS[losses];
     losses += 1;
+    telemetry.metrics?.egressUdpRelayLost(setupFailed ? "setup_failed" : "lost");
     if (delay === undefined) {
       connection.emit(
         "error",
@@ -51,6 +69,7 @@ function recoverLostRelay(connection: VoiceConnection): void {
       // Left, or set up again by Discord during the wait.
       if (connection.state.status === "destroyed" || networking() !== lost) return;
       setUpAt = Date.now();
+      telemetry.log?.info("discord: egress UDP relay re-armed", { delay_ms: delay });
       connection.configureNetworking();
     }, delay).unref();
   });
@@ -119,7 +138,7 @@ export function confineOpusBuffers(instance: OpusScratch): void {
  * would make prism-media require() an Opus module at runtime, and its opusscript path loads the
  * .wasm build, which the single-file bundle does not carry.
  */
-export async function loadDiscordRuntime(): Promise<DiscordRuntime> {
+export async function loadDiscordRuntime(telemetry: RelayTelemetry = {}): Promise<DiscordRuntime> {
   const [discord, voice, opus] = await Promise.all([
     import("discord.js"),
     import("@discordjs/voice"),
@@ -146,7 +165,7 @@ export async function loadDiscordRuntime(): Promise<DiscordRuntime> {
         const connection = voice.joinVoiceChannel(
           opts as Parameters<typeof voice.joinVoiceChannel>[0],
         );
-        recoverLostRelay(connection);
+        recoverLostRelay(connection, telemetry);
         return connection as unknown as ReturnType<DiscordRuntime["voice"]["joinVoiceChannel"]>;
       },
       entersState: (target, status, timeoutMs) =>
