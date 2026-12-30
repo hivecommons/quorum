@@ -1,0 +1,1 @@
+- The smart-turn sidecar image now runs as an unprivileged user instead of root (#505).

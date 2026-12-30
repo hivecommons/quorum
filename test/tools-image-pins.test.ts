@@ -39,4 +39,15 @@ describe("tools Dockerfile base-image pins", () => {
     );
     expect(dockerfile).toContain(`FROM python:3.12-slim@${PYTHON_SLIM_DIGEST}\n`);
   });
+
+  it("switches every tools image to a non-root USER", () => {
+    // #505: a parsing bug in the sidecar must not land as root. The last USER line wins,
+    // so it must name a non-root user (by name or uid) in every tools Dockerfile.
+    for (const url of TOOL_DOCKERFILES) {
+      const dockerfile = readFileSync(url, "utf8");
+      const users = [...dockerfile.matchAll(/^USER\s+(\S+)/gm)].map((m) => m[1] ?? "");
+      expect(users, url.pathname).not.toHaveLength(0);
+      expect(users.at(-1), url.pathname).not.toMatch(/^(root|0)(:|$)/);
+    }
+  });
 });

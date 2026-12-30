@@ -14,6 +14,11 @@ COPY server.py score.py fetch-model.sh ./
 # Pinned model (BSD-2-Clause); fetch-model.sh verifies the SHA-256.
 RUN ./fetch-model.sh /app
 
+# Nothing at runtime needs root (#505): the model is fetched at build time, the port is
+# unprivileged, and the server only reads /app. test/tools-image-pins.test.ts guards the USER.
+RUN useradd --system --no-create-home --uid 10001 smartturn
+USER 10001
+
 # Loopback by default (#245): the token gate is the auth boundary, and a wider bind is a
 # deployment's explicit choice (-e SMART_TURN_HOST=0.0.0.0). SMART_TURN_TOKEN is required
 # to start unless SMART_TURN_ALLOW_UNAUTHENTICATED=1 opts into running without it.
