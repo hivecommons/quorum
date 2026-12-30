@@ -45,6 +45,12 @@ unauthenticated sidecar is always a deliberate choice rather than a default.
 The model is `smart-turn-v3.2-cpu.onnx` (BSD-2-Clause, `pipecat-ai/smart-turn-v3`), 8,679,182
 bytes. It is fetched by `fetch-model.sh` with a pinned SHA-256 and is not committed.
 
+The Python dependencies get the same integrity check: `requirements.txt` lists every
+distribution file of every pinned release (the three top-level pins plus the transitive
+closure `--require-hashes` needs) with its PyPI SHA-256, and CI and the Dockerfile install
+with `pip install --require-hashes` (#520). A plain `pip install -r requirements.txt` verifies
+the hashes too, since pip checks any hash the file carries.
+
 ## Run
 
 ```

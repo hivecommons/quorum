@@ -8,7 +8,10 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# requirements.txt is fully hash-pinned (#520): --require-hashes makes pip verify
+# every wheel against its PyPI SHA-256, the same integrity check fetch-model.sh
+# applies to the model below.
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY server.py score.py fetch-model.sh ./
 # Pinned model (BSD-2-Clause); fetch-model.sh verifies the SHA-256.

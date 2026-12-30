@@ -11,6 +11,14 @@ import { describe, expect, it } from "vitest";
  */
 
 const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+const dockerfile = readFileSync(
+  new URL("../tools/smart-turn/Dockerfile", import.meta.url),
+  "utf8",
+);
+const requirements = readFileSync(
+  new URL("../tools/smart-turn/requirements.txt", import.meta.url),
+  "utf8",
+);
 
 describe("smart-turn sidecar image CI", () => {
   it("builds the tools/smart-turn image", () => {
@@ -41,5 +49,33 @@ describe("smart-turn sidecar image CI", () => {
     expect(ci).toMatch(/-e SMART_TURN_TOKEN -e SMART_TURN_HOST=0\.0\.0\.0 smart-turn-sidecar\n/);
     // The token gate itself: a probe without the key must be refused.
     expect(ci).toMatch(/if \[ "\$status" != "401" \]/);
+  });
+
+  it("installs the Python dependencies with --require-hashes (#520)", () => {
+    // The exact-version pins alone trusted TLS transport: a wheel replaced on PyPI under
+    // an already-released version would enter the image unchecked — the one unverified
+    // download in the build once the base image was digest-pinned and the model
+    // SHA-256-checked. Both installs (the CI host Python and the Dockerfile) must verify
+    // every wheel against the hashes in requirements.txt.
+    expect(ci).toMatch(/pip install --require-hashes -r requirements\.txt\n/);
+    expect(dockerfile).toMatch(/--no-cache-dir --require-hashes -r requirements\.txt\n/);
+  });
+
+  it("hash-pins every requirement in tools/smart-turn/requirements.txt (#520)", () => {
+    // --require-hashes only verifies what the file pins. Every entry — the three reviewed
+    // top-level pins and the transitive closure --require-hashes makes pip need — must be
+    // an exact pin carrying at least one sha256, or a replaced wheel installs unchecked.
+    const entries = requirements
+      .replace(/\\\n/g, " ")
+      .split("\n")
+      .filter((line) => line !== "" && !line.startsWith("#"));
+    expect(entries.length, `${entries.length} pinned requirements`).toBeGreaterThanOrEqual(30);
+    for (const entry of entries) {
+      expect(entry, entry).toMatch(/^[\w.-]+==\S+(\s+--hash=sha256:[0-9a-f]{64})+$/);
+    }
+    // The three reviewed top-level pins stay recognizable as the file's head.
+    for (const pin of ["numpy==", "onnxruntime==", "transformers=="]) {
+      expect(requirements).toContain(`\n${pin}`);
+    }
   });
 });
