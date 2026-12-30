@@ -35,8 +35,6 @@ export interface FakeRow {
 
 export class FakeVexa {
   readonly requests: RecordedRequest[] = [];
-  /** Requests whose response has been fully sent, in completion order. */
-  readonly answered: RecordedRequest[] = [];
   readonly rows: FakeRow[] = [];
   readonly sockets = new Set<WebSocket>();
   readonly subscribeFrames: unknown[] = [];
@@ -124,7 +122,6 @@ export class FakeVexa {
     };
     this.requests.push(rec);
     const reply = await this.reply(rec);
-    res.once("finish", () => this.answered.push(rec));
     res.writeHead(reply.status, { "Content-Type": "application/json", ...reply.headers });
     res.end(
       reply.body === undefined

@@ -3,6 +3,7 @@ import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
   openSse,
+  resyncAppliedLogger,
   startHarness,
   tempDir,
   until,
@@ -18,11 +19,13 @@ beforeAll(async () => {
 });
 afterAll(() => fake.stop());
 
-/** Whether this harness's feed has opened and its first REST read has been answered. */
+/** Whether this harness's feed has opened and its first row read has been applied. */
 let feedSynced = false;
+const resyncLog = resyncAppliedLogger();
 
 function start(env: Record<string, string> = {}, log: Logger = silentLogger): Promise<Harness> {
   feedSynced = false;
+  resyncLog.reset();
   return startHarness(
     {
       QUORUM_VEXA_URL: fake.url,
@@ -38,7 +41,7 @@ function start(env: Record<string, string> = {}, log: Logger = silentLogger): Pr
       ...env,
     },
     undefined,
-    log,
+    resyncLog.wrap(log),
   );
 }
 
@@ -51,7 +54,6 @@ async function fresh(): Promise<void> {
 beforeEach(async () => {
   fake.reset();
   fake.requests.length = 0;
-  fake.answered.length = 0;
   fake.rows.length = 0;
   await fresh();
   h = await start();
@@ -66,8 +68,8 @@ async function joinMeet(extra: Record<string, unknown> = {}): Promise<string> {
   await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
   if (!feedSynced) {
     // The feed opens on a harness's first join, and the adapter then reads the bot's row once
-    // over REST. Let that answer land before a test sends frames, or it could undo them.
-    await until(() => fake.answered.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
+    // over REST and applies it. Wait for that apply, or it could undo frames sent next.
+    await until(resyncLog.applied);
     feedSynced = true;
   }
   return r.meeting_id as string;

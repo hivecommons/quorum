@@ -123,3 +123,37 @@ export async function until(pred: () => boolean, timeoutMs = 3000): Promise<void
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+
+/** The debug line src/vexa/adapter.ts logs once a feed-open resync's row read is applied. */
+export const VEXA_RESYNC_APPLIED = "vexa: feed resync applied";
+
+/**
+ * Watches for the adapter's resync-apply debug line: the deterministic signal that the row
+ * read a feed's opening triggers has been applied, which a harness joins and then waits for
+ * instead of sleeping past the read (the line fires even when no row is found, so the wait
+ * cannot hang). A harness runs on `wrap(log)` whatever logger a test hands it, so the wait
+ * sees the line through any of them; `reset()` once per harness, before its feed opens, or
+ * the previous harness's line satisfies the wait.
+ */
+export function resyncAppliedLogger(): {
+  wrap(log: Logger): Logger;
+  reset(): void;
+  applied(): boolean;
+} {
+  let seen = false;
+  return {
+    wrap: (log) => ({
+      ...log,
+      debug: (msg, fields) => {
+        if (msg === VEXA_RESYNC_APPLIED) {
+          seen = true;
+        }
+        log.debug(msg, fields);
+      },
+    }),
+    reset: () => {
+      seen = false;
+    },
+    applied: () => seen,
+  };
+}

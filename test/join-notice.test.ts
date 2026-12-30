@@ -3,8 +3,9 @@ import { DEFAULT_JOIN_NOTICE } from "../src/config.js";
 import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
-  TOKEN,
+  resyncAppliedLogger,
   startHarness,
+  TOKEN,
   tempDir,
   until,
   writeSecret,
@@ -26,9 +27,9 @@ beforeAll(async () => {
 });
 afterAll(() => fake.stop());
 
-const SYNC_SETTLE_MS = 20;
-/** Whether this harness's feed has opened and its first REST read has been answered. */
+/** Whether this harness's feed has opened and its first row read has been applied. */
 let feedSynced = false;
+const resyncLog = resyncAppliedLogger();
 
 interface Line {
   level: string;
@@ -45,6 +46,7 @@ const log: Logger = {
 
 function start(env: Record<string, string | undefined> = {}): Promise<Harness> {
   feedSynced = false;
+  resyncLog.reset();
   lines.length = 0;
   return startHarness(
     {
@@ -57,7 +59,7 @@ function start(env: Record<string, string | undefined> = {}): Promise<Harness> {
       ...env,
     },
     undefined,
-    log,
+    resyncLog.wrap(log),
   );
 }
 
@@ -88,9 +90,8 @@ async function joinMeet(extra: Record<string, unknown> = {}): Promise<string> {
   await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
   if (!feedSynced) {
     // The feed opens on a harness's first join, and the adapter then reads the bot's row once
-    // over REST. Let that answer land before a test sends frames, or it could undo them.
-    await until(() => fake.requests.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
-    await new Promise((res) => setTimeout(res, SYNC_SETTLE_MS));
+    // over REST and applies it. Wait for that apply, or it could undo frames sent next.
+    await until(resyncLog.applied);
     feedSynced = true;
   }
   return r.meeting_id as string;
