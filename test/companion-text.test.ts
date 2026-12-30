@@ -202,7 +202,11 @@ describe("companion text segments", () => {
     expect(metrics).toContain(`${rejected("400")} 5`);
     expect(metrics).toContain(`${rejected("404")} 1`);
     expect(metrics).toContain(`${rejected("405")} 1`);
-    expect(metrics).not.toContain('route="audio"');
+    // The audio route was never requested: its series are the ones seeded at 0 when the
+    // companion adapter registers (#513), so none of them may have moved.
+    expect(metrics).not.toMatch(
+      /quorum_companion_requests_rejected_total\{route="audio"[^}]*\} [1-9]/,
+    );
   });
 
   it("keeps the audio route working unchanged alongside the flag", async () => {

@@ -238,7 +238,9 @@ describe("Discord voice watchdog", () => {
     // The stall and the recovery are counted, not only logged; no meeting was lost to audio.
     const recovered = await metricsText();
     expect(recovered).toMatch(/^quorum_discord_voice_rejoins_total 1$/m);
-    expect(recovered).not.toMatch(/^quorum_discord_voice_failures_total \d/m);
+    // Seeded at 0 when the Discord adapter registers (#513), so "no meeting was lost to
+    // audio" reads 0, not a missing series.
+    expect(recovered).toMatch(/^quorum_discord_voice_failures_total 0$/m);
     const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
     const conn = rt.connections[1];
     conn?.speaking.emit("start", "500001");

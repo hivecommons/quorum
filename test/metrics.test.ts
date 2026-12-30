@@ -75,8 +75,11 @@ describe("Metrics", () => {
     expect(text).not.toContain('status="418"');
   });
 
-  it("counts unauthorized requests in one label-free series", () => {
+  it("counts unauthorized requests in one label-free series, seeded at 0 from start", () => {
     const m = new Metrics();
+    // Seeded in the constructor like the client errors: auth runs on the listener, before any
+    // route or adapter, so a scraper's increase() must see the first refusal after a restart.
+    expect(m.render()).toContain("quorum_http_unauthorized_total 0");
     m.httpUnauthorized();
     m.httpUnauthorized();
     m.httpUnauthorized();
@@ -198,8 +201,15 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_audio_denoiser_fallback_total{");
   });
 
-  it("counts rejected /mcp requests by a bounded status", () => {
+  it("counts rejected /mcp requests by a bounded status, seeded at 0", () => {
     const m = new Metrics();
+    // /mcp exists on every listener, so every status is exported at 0 from construction, like
+    // the /events rejections: a scraper's increase() sees the first refusal, not a new series.
+    const before = m.render();
+    expect(before).toContain('quorum_mcp_requests_rejected_total{status="405"} 0');
+    expect(before).toContain('quorum_mcp_requests_rejected_total{status="400"} 0');
+    expect(before).toContain('quorum_mcp_requests_rejected_total{status="413"} 0');
+    expect(before).toContain('quorum_mcp_requests_rejected_total{status="other"} 0');
     m.mcpRejected(405);
     m.mcpRejected(405);
     m.mcpRejected(413);
@@ -761,6 +771,8 @@ describe("alerted counters before their first event", () => {
         'quorum_say_delivery_failures_total{reason="playback_error"}',
         'quorum_chat_lines_total{platform="discord",delivery="confirmed"}',
         "quorum_discord_voice_rejoins_total",
+        "quorum_discord_voice_failures_total",
+        "quorum_audio_denoiser_fallback_total",
         'quorum_egress_udp_relay_losses_total{reason="lost"}',
         'quorum_egress_udp_relay_losses_total{reason="setup_failed"}',
         "quorum_audio_packets_dropped_total",
@@ -775,6 +787,9 @@ describe("alerted counters before their first event", () => {
         'quorum_chat_lines_total{platform="companion",delivery="unconfirmed"}',
         'quorum_companion_vad_dropped_total{channel="call"}',
         'quorum_companion_vad_dropped_total{channel="mic"}',
+        'quorum_companion_requests_rejected_total{route="segments",status="400"}',
+        'quorum_companion_requests_rejected_total{route="segments",status="other"}',
+        'quorum_companion_requests_rejected_total{route="audio",status="409"}',
         'quorum_say_tones_total{platform="companion",outcome="dropped"}',
       ],
     ],
@@ -795,7 +810,24 @@ describe("alerted counters before their first event", () => {
     const text = m.render();
     expect(text).not.toContain('adapter="companion"');
     expect(text).not.toContain("quorum_companion_vad_dropped_total{");
+    expect(text).not.toContain("quorum_companion_requests_rejected_total{");
     expect(text).not.toContain("\nquorum_discord_voice_rejoins_total ");
+    expect(text).not.toContain("\nquorum_discord_voice_failures_total ");
+    expect(text).not.toContain("\nquorum_audio_denoiser_fallback_total ");
     expect(text).not.toContain("\nquorum_egress_tunnel_failures_total ");
+  });
+
+  it("seeds both outcomes of every contract tool at 0 from start", () => {
+    const m = new Metrics();
+    // A tool call needs no adapter either, and the runbook's Tool errors row watches
+    // {outcome="error"} rise, so the first failed call after a restart must be an
+    // increase(), not a new series (#513).
+    for (const tool of TOOLS) {
+      expect(sample(m, `quorum_tool_calls_total{tool="${tool.name}",outcome="ok"}`)).toBe(true);
+      expect(sample(m, `quorum_tool_calls_total{tool="${tool.name}",outcome="error"}`)).toBe(true);
+    }
+    // A name outside the contract is bounded to "unknown", which stays unseeded: a client
+    // calling outside the contract is not an outage the runbook's Tool errors row diagnoses.
+    expect(m.render()).not.toContain('tool="unknown"');
   });
 });

@@ -10,6 +10,7 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { ChatDelivery } from "./adapter.js";
 import type { Meeting, Platform } from "./meeting.js";
+import { TOOLS } from "./mcp.js";
 import { CONTRACT_VERSION, VERSION } from "./version.js";
 
 export type Outcome = "ok" | "error";
@@ -506,6 +507,23 @@ export class Metrics {
     // Refused at the listener, before any route or adapter exists: seeded from start for the
     // same reason, so the first garbage after a restart is an increase(), not a new series.
     this.httpClientErrors.seed({});
+    // The same every-listener class for a wrong bearer: the runbook's Auth row watches this
+    // counter rise, so the first refusal after a restart must be an increase() (#513).
+    this.unauthorizedRequests.seed({});
+    // /mcp exists on every listener too, so its rejection statuses seed unconditionally like
+    // the /events ones above: the runbook's MCP transport row watches them rise (#513).
+    for (const status of ["400", "405", "413", "other"]) {
+      this.mcpRejections.seed({ status });
+    }
+    // A tool call needs no adapter either, and the runbook's Tool errors row watches
+    // {outcome="error"} rise: every contract tool's both outcomes seed from start, so a
+    // scraper's increase() counts the first failed call after a restart (#513). The tool
+    // label is bounded by TOOLS (an unknown name counts as "unknown", which stays unseeded:
+    // a client calling outside the contract is not a quorum outage the runbook diagnoses).
+    for (const tool of TOOLS) {
+      this.toolCalls.seed({ tool: tool.name, outcome: "ok" });
+      this.toolCalls.seed({ tool: tool.name, outcome: "error" });
+    }
   }
 
   /** An SSE /events stream established; `scope` is its subscription mode. */
@@ -576,10 +594,23 @@ export class Metrics {
       this.companionVadDrops.seed({ channel: "mic" });
       this.companionWatchdogFires.seed({});
       this.sayDeliveryFailures.seed({ reason: "playback_error" });
+      // The companion routes exist only with this adapter, and both label sets are fixed, so
+      // every route × status series seeds: the runbook's Transcription row watches
+      // {route="segments"} rise, and a series born at 1 would hide the first refusal (#513).
+      for (const route of ["audio", "segments", "outbox", "speech"] as const) {
+        for (const status of [...COMPANION_STATUSES, "other"]) {
+          this.companionRejections.seed({ route, status });
+        }
+      }
       return;
     }
     this.audioPacketsDropped.seed({});
     this.discordVoiceRejoins.seed({});
+    // The runbook's Discord row pairs the rejoins above with the meetings they could not save,
+    // and watches the denoiser fallback rise: both seed so the first event after a restart is
+    // an increase(), not a new series (#513).
+    this.discordVoiceFailures.seed({});
+    this.denoiserFallbacks.seed({});
     this.egressUdpRelayLosses.seed({ reason: "lost" });
     this.egressUdpRelayLosses.seed({ reason: "setup_failed" });
     this.sayDeliveryFailures.seed({ reason: "synthesize_skip" });
