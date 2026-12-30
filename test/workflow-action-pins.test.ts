@@ -48,6 +48,7 @@ describe("workflow action pins", () => {
     // Guards the discovery itself: an empty or mis-globbed list would pass vacuously, and a new
     // workflow file joins this set in the same change that adds it.
     expect(WORKFLOWS.map((workflow) => workflow.name).sort()).toEqual([
+      "ai-credit-check.yml",
       "ci-rerun-request.yml",
       "ci.yml",
       "hive-workflow-applier.yml",
