@@ -391,6 +391,7 @@ describe("evaluateAlerts", () => {
       "say",
       "scheduled",
       "upstream",
+      "vexa",
       "voice",
     ];
     expect(evaluated).toHaveLength(inProcess.length);
