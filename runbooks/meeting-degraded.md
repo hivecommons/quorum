@@ -346,9 +346,11 @@ status names the refusal:
 ## Vexa
 
 Logs: `vexa ws closed`, `vexa ws error`, `vexa ws error frame`, `vexa ws: no
-pong, reconnecting`, `vexa ws: no API key, retrying`, `vexa: resync failed`.
-The error frames come from the gateway itself and carry the `meeting_id` and
-Vexa `native_id` they could be routed to.
+pong, reconnecting`, `vexa ws: no API key, retrying`, `vexa: resync failed`,
+`vexa: feed resync applied` (debug, with `meeting_id`, the success
+counterpart of the resync-failed warn). The error frames come from the
+gateway itself and carry the `meeting_id` and Vexa `native_id` they could be
+routed to.
 
 1. Quorum reconnects the websocket on its own with jittered backoff up to
    `QUORUM_VEXA_WS_BACKOFF_MAX_MS` (30 s). A gauge that is 0 for longer than
@@ -379,8 +381,10 @@ Vexa `native_id` they could be routed to.
    retry, `QUORUM_VEXA_RESYNC_RETRY_MS` later) means the gateway answered the
    websocket but not that REST read, and the meeting named in the line keeps
    its old state: nothing re-reads it while the socket stays up, so only
-   another reconnect whose resync succeeds corrects it. Each give-up counts
-   once in `quorum_vexa_resync_failures_total` (exported at 0 when
+   another reconnect whose resync succeeds corrects it — the debug line
+   `vexa: feed resync applied` (at `QUORUM_LOG_LEVEL=debug`) is what confirms
+   that correction landed, naming the meeting it reconciled. Each give-up
+   counts once in `quorum_vexa_resync_failures_total` (exported at 0 when
    `QUORUM_VEXA_URL` is set), and quorum logs a `metrics alert: vexa
 reconnect resyncs failed` line for it. A meeting stuck `live` long after
    it ended points at the gateway, not at the meeting, and it is never swept,
