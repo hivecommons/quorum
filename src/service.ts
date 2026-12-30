@@ -477,7 +477,11 @@ export class Quorum {
         try {
           await this.adapter(m.platform).refresh(m);
         } catch (err) {
+          // The error is swallowed on purpose: the tool still answers from the live feed, so the
+          // warn is the only record of the stale read — it must name the meeting it belongs to.
           this.opts.log.warn("status refresh failed; answering from the live feed", {
+            meeting_id: m.id,
+            platform: m.platform,
             error: String(err),
           });
         }

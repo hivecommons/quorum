@@ -537,6 +537,37 @@ describe("log lines name the meeting", () => {
     expect(transitions.length).toBeGreaterThan(0);
     expect(transitions.at(-1)?.fields).toMatchObject({ state: "ended", platform: "google_meet" });
   });
+
+  it("names the meeting a failed status refresh answered stale for", async () => {
+    const lines: Line[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      info: (msg, fields) => lines.push({ level: "info", msg, fields }),
+      warn: (msg, fields) => lines.push({ level: "warn", msg, fields }),
+    };
+    await h.close();
+    h = await start({}, log);
+
+    // The feed is down and the REST read it falls back to fails: meeting.status still answers
+    // from the live feed, and the tool call logs ok — so the warn is the only record, and the
+    // Vexa error string names no meeting (routeOf scrubs the platform and native id).
+    const id = await joinMeet();
+    fake.on("GET", /^\/bots/, { status: 500, body: { detail: "gateway down" } });
+    fake.rejectWs = true;
+    fake.dropSockets();
+    await until(() => fake.sockets.size === 0);
+    expect(await h.call("meeting.status", { meeting_id: id })).toMatchObject({ ok: true });
+    expect(
+      lines.find((l) => l.msg === "status refresh failed; answering from the live feed")?.fields,
+    ).toMatchObject({
+      meeting_id: id,
+      platform: "google_meet",
+    });
+    expect(
+      lines.find((l) => l.msg === "tool call" && l.fields?.tool === "meeting.status")?.fields,
+    ).toMatchObject({ meeting_id: id, ok: true });
+    fake.rejectWs = false;
+  });
 });
 
 describe("tool surface", () => {
