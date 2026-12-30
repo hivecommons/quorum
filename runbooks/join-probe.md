@@ -12,7 +12,7 @@ meetings lose their transcript (see [meeting-degraded.md](meeting-degraded.md)).
 ## Read the run
 
 A green scheduled run does not by itself mean a platform was probed. Until the
-[Setup](#setup) secrets exist the `probe` job passes without joining anything
+[Setup](#setup-owner) secrets exist the `probe` job passes without joining anything
 and carries the notice `join probe not configured: ... Skipping.`; the target
 lines in that run belong to the `selftest` job, which only talks to the bundled
 fake gateway. Read the `probe` job's log before using a green run to rule out
@@ -28,11 +28,11 @@ join probe: 1/2 targets ok
 
 | Failure text                                                            | Meaning                                                                                                                                                                                          | Go to                             |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `not a meeting URL: ...`                                                | The `JOIN_PROBE_<PLATFORM>_URL` secret is wrong                                                                                                                                                  | [Setup](#setup)                   |
+| `not a meeting URL: ...`                                                | The `JOIN_PROBE_<PLATFORM>_URL` secret is wrong                                                                                                                                                  | [Setup](#setup-owner)                   |
 | `the bot ended as ... before going live (...)`                          | The bot finished before live; the parenthesized reason names the shape — `platform_join_refused` (the platform refused the guest bot), `lobby_timeout` (never admitted), or a Vexa failure stage | [One platform](#one-platform)     |
 | `the bot never went live within Ns (last status: ...)`                  | The bot stuck before live — lobby, or a join that never completed                                                                                                                                | [One platform](#one-platform)     |
 | `no transcript segment within Ns of going live (the bot was live; ...)` | The bot joined but nothing it heard became a segment                                                                                                                                             | [Silent room](#silent-room-first) |
-| Vexa answered 401/403 on the join                                       | The API key or its permissions changed                                                                                                                                                           | [Setup](#setup)                   |
+| Vexa answered 401/403 on the join                                       | The API key or its permissions changed                                                                                                                                                           | [Setup](#setup-owner)                   |
 | Every target failed, including the room that never changes              | Not platform drift: the deployment or the credentials                                                                                                                                            | [All platforms](#all-platforms)   |
 
 ## Silent room first
