@@ -1,0 +1,1 @@
+The daily OSV scan (`quorum-scan-vexa`) now also scans quorum's own `package-lock.json`, so an advisory against a production or dev dependency fails the scheduled run instead of surfacing nowhere. `package.json` overrides raise `qs` (6.17.2), `minimatch` (11.0.31) and `hono` (4.13.28) past the advisories OSV flagged, including the transitive pins Dependabot cannot move (#490).

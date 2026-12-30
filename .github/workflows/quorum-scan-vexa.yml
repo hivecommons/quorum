@@ -1,4 +1,7 @@
-# quorum-scan-vexa: dependency/CVE scanning for the hivecommons/vexa fork.
+# quorum-scan-vexa: dependency/CVE scanning for the hivecommons/vexa fork and quorum's own lockfile.
+#
+# The osv-scanner-quorum job scans this repository's package-lock.json (production and dev graph);
+# the osv-scanner job scans the fork.
 #
 # The fork cannot carry its own scanning workflows: GITHUB_TOKEN cannot push changes under
 # .github/workflows/ there, so upstream's workflows were removed. This quorum-owned workflow
@@ -19,6 +22,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/quorum-scan-vexa.yml
+      - package-lock.json
 
 permissions:
   contents: read
@@ -45,3 +49,15 @@ jobs:
           scan-args: |-
             --recursive
             ./vexa
+
+  osv-scanner-quorum:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Unlike the vexa job, a finding here is quorum's own and blocks the pull request too.
+      - uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+        with:
+          scan-args: |-
+            --lockfile=./package-lock.json
