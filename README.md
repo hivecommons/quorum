@@ -302,7 +302,7 @@ curl -sN 'http://127.0.0.1:8765/events?meeting_id=<meeting_id>' -H 'Authorizatio
 
 ## Contributing
 
-Contributions are welcome under the Developer Certificate of Origin. Sign off every commit with `git commit -s`; CI checks every commit.
+Contributions are welcome under the Developer Certificate of Origin. Sign off every commit with `git commit -s`; CI checks every commit. Commit messages must not credit an AI tool — no co-author, assisted-by or generated-with line naming one; the `ai-credit` CI check fails a pull request whose commits carry one. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
