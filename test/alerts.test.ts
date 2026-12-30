@@ -343,6 +343,83 @@ describe("evaluateAlerts", () => {
       ).toBe(true);
     }
   });
+
+  it("keeps the contract's evaluated and external alert lists in step with the runbook", () => {
+    // The contract's Metrics paragraph names how many runbook expressions quorum evaluates and
+    // lists the rest as left to an external scraper. A sixteenth expression once landed in the
+    // runbook but not in that list (#528), so the contract read as if quorum alerted on it.
+    const runbook = readFileSync(
+      new URL("../runbooks/meeting-degraded.md", import.meta.url),
+      "utf8",
+    );
+    const contract = readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
+    const block =
+      /```promql\n# evaluated by quorum\n([\s\S]*?)\n# external scraper only\n([\s\S]*?)\n```/.exec(
+        runbook,
+      );
+    expect(block, "runbook alert block with its two groups").not.toBeNull();
+    // A line indented by whitespace continues the expression above it.
+    const expressions = (group: string): string[] =>
+      group.split("\n").filter((line) => line.trim() !== "" && !/^\s/.test(line));
+    const evaluated = expressions(block?.[1] ?? "");
+    const external = expressions(block?.[2] ?? "");
+
+    // One firing-key prefix per expression evaluateAlerts implements (see the test above).
+    const inProcess = [
+      "adapter",
+      "audio",
+      "dropped",
+      "egress",
+      "relay",
+      "say",
+      "scheduled",
+      "upstream",
+      "voice",
+    ];
+    expect(evaluated).toHaveLength(inProcess.length);
+    const words = [
+      "zero",
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+      "seven",
+      "eight",
+      "nine",
+      "ten",
+      "eleven",
+      "twelve",
+    ];
+    const metrics = /## Metrics\n([\s\S]*?)\n\|/.exec(contract)?.[1] ?? "";
+    expect(metrics).toContain(`(${words[evaluated.length]} of them`);
+
+    // How the contract names each external-scraper expression, keyed by the metric it reads.
+    const contractNames: Record<string, string> = {
+      quorum_process_start_time_seconds: "restart",
+      quorum_meetings: "failed-meeting",
+      quorum_sse_stalled_disconnects_total: "stalled-consumer drop",
+      quorum_vexa_ws_events_total: "Vexa socket event",
+      quorum_companion_vad_dropped_total: "VAD-drop",
+      quorum_chat_lines_total: "chat delivery",
+      quorum_say_tones_total: "dropped listening tone",
+    };
+    const leftOut = /are left to an external scraper/.exec(metrics);
+    expect(leftOut, "contract's external-scraper list").not.toBeNull();
+    const list =
+      metrics
+        .slice(0, leftOut?.index ?? 0)
+        .split("included;")
+        .pop() ?? "";
+    for (const expression of external) {
+      const metric = /quorum_[a-z_]+/.exec(expression)?.[0] ?? expression;
+      const name = contractNames[metric];
+      expect(name, `${metric} has no contract name in this test; add one`).toBeDefined();
+      expect(list, `contract's external-scraper list omits ${expression}`).toContain(name);
+    }
+    expect(external).toHaveLength(Object.keys(contractNames).length);
+  });
 });
 
 describe("UserImpactAlerts", () => {
