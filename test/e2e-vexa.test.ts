@@ -67,9 +67,7 @@ async function joinMeet(extra: Record<string, unknown> = {}): Promise<string> {
   if (!feedSynced) {
     // The feed opens on a harness's first join, and the adapter then reads the bot's row once
     // over REST. Let that answer land before a test sends frames, or it could undo them.
-    await until(() =>
-      fake.answered.some((x) => x.method === "GET" && x.path.startsWith("/bots?")),
-    );
+    await until(() => fake.answered.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
     feedSynced = true;
   }
   return r.meeting_id as string;
