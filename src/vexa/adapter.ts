@@ -491,6 +491,14 @@ export class VexaAdapter implements PlatformAdapter {
     for (let attempt = 1; ; attempt++) {
       try {
         await this.sync(meeting);
+        // Names the meeting and the state the read left, like the failure warn below. The e2e
+        // suites wait on this line for the resync to have landed instead of sleeping (#537).
+        this.opts.log.debug("vexa: resync applied", {
+          platform: meeting.platform,
+          native_meeting_id: meeting.nativeId,
+          meeting_id: meeting.id,
+          state: meeting.state,
+        });
         return;
       } catch (err) {
         if (attempt > 1) {

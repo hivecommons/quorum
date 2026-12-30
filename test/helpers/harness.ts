@@ -116,6 +116,32 @@ export async function openSse(url: string, token = TOKEN): Promise<SseReader> {
   return reader;
 }
 
+/** A log line as `recordingLogger` captures it. */
+export interface RecordedLine {
+  msg: string;
+  fields?: Record<string, unknown>;
+}
+
+/**
+ * Records every line into `lines` and delegates to `inner`, so a test can wait for a line the
+ * adapter emits. The Vexa e2e suites wait for the feed-open resync's debug line this way (#537):
+ * the row read it reports is the one that could undo a frame sent too early.
+ */
+export function recordingLogger(lines: RecordedLine[], inner: Logger = silentLogger): Logger {
+  const wrap =
+    (level: keyof Logger) =>
+    (msg: string, fields?: Record<string, unknown>): void => {
+      lines.push({ msg, fields });
+      inner[level](msg, fields);
+    };
+  return {
+    debug: wrap("debug"),
+    info: wrap("info"),
+    warn: wrap("warn"),
+    error: wrap("error"),
+  };
+}
+
 export async function until(pred: () => boolean, timeoutMs = 3000): Promise<void> {
   const start = Date.now();
   while (!pred()) {
