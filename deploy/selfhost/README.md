@@ -3,7 +3,9 @@
 Standalone quorum needs two audio services for the platforms that do not go through Vexa —
 Discord and the companion ([#263](https://github.com/hivecommons/quorum/issues/263)). Without
 `QUORUM_TRANSCRIBE_URL`, Discord voice still joins but produces no transcript, and companion
-`meeting.join` answers `platform_unavailable`; without `QUORUM_TTS_URL`, `say` answers
+`meeting.join` answers `platform_unavailable` unless `QUORUM_COMPANION_TEXT_SEGMENTS` is set
+(a companion that transcribes on the person's own computer needs no transcription service);
+without `QUORUM_TTS_URL`, `say` answers
 `platform_unavailable` on both. The shared hive cluster runs both
 ([deploy/base](../base/README.md)), but those endpoints are not open to outsiders. This directory
 is the same software packaged for one Docker host, so a second consumer can run the non-Vexa
