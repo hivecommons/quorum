@@ -11,10 +11,7 @@ import { describe, expect, it } from "vitest";
  */
 
 const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-const dockerfile = readFileSync(
-  new URL("../tools/smart-turn/Dockerfile", import.meta.url),
-  "utf8",
-);
+const dockerfile = readFileSync(new URL("../tools/smart-turn/Dockerfile", import.meta.url), "utf8");
 const requirements = readFileSync(
   new URL("../tools/smart-turn/requirements.txt", import.meta.url),
   "utf8",
