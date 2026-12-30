@@ -7,8 +7,10 @@ import { CompanionAdapter } from "./adapter.js";
 
 /**
  * The companion platform is always registered: it only listens on quorum's own loopback HTTP
- * surface. Without QUORUM_TRANSCRIBE_URL a companion join answers platform_unavailable. With
- * QUORUM_TTS_URL, a meeting joined with speech_allowed can speak through the companion.
+ * surface. Without QUORUM_TRANSCRIBE_URL a companion join answers platform_unavailable, unless
+ * QUORUM_COMPANION_TEXT_SEGMENTS is set (a companion that transcribes on the person's own
+ * computer needs no transcription service). With QUORUM_TTS_URL, a meeting joined with
+ * speech_allowed can speak through the companion.
  */
 export function companionAdapter(config: Config, log: Logger, metrics?: Metrics): CompanionAdapter {
   const transcriber = config.transcribeUrl
