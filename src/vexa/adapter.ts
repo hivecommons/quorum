@@ -560,7 +560,10 @@ export class VexaAdapter implements PlatformAdapter {
           requestId,
         );
       } catch (err) {
-        this.opts.log.warn("chat delivery could not be read", { error: String(err) });
+        this.opts.log.warn("chat delivery could not be read", {
+          meeting_id: meeting.id,
+          error: String(err),
+        });
         return "unconfirmed";
       }
       if (rec.status === CHAT_POSTED) {
@@ -647,7 +650,9 @@ export class VexaAdapter implements PlatformAdapter {
       try {
         const r = await this.opts.client.stopSpeaking(meeting.platform, meeting.nativeId as string);
         if (r.bots === 0) {
-          this.opts.log.warn("speech not stopped: no bot was listening for the stop");
+          this.opts.log.warn("speech not stopped: no bot was listening for the stop", {
+            meeting_id: meeting.id,
+          });
         } else {
           for (const l of sent) {
             l.cancelled = true;
@@ -656,12 +661,15 @@ export class VexaAdapter implements PlatformAdapter {
           stopped = sent.length;
         }
       } catch (err) {
-        this.opts.log.warn("speech not stopped", { error: String(err) });
+        this.opts.log.warn("speech not stopped", { meeting_id: meeting.id, error: String(err) });
       }
     }
     const cancelled = waiting.length + stopped;
     if (cancelled > 0) {
-      this.opts.log.info("vexa: speech cancelled (barge-in)", { cancelled });
+      this.opts.log.info("vexa: speech cancelled (barge-in)", {
+        meeting_id: meeting.id,
+        cancelled,
+      });
     }
     return cancelled;
   }
@@ -792,7 +800,11 @@ export class VexaAdapter implements PlatformAdapter {
         );
       } catch (err) {
         if (!(err instanceof VexaHttpError && err.status === VEXA_STATUS.HTTP_NOT_FOUND)) {
-          this.opts.log.warn("speech playback could not be read", { error: String(err) });
+          this.opts.log.warn("speech playback could not be read", {
+            meeting_id: meeting.id,
+            request_id: requestId,
+            error: String(err),
+          });
         }
         early(fallback);
         return fallback;
@@ -835,6 +847,7 @@ export class VexaAdapter implements PlatformAdapter {
         if (earlySettled) {
           // The caller was already told the line was on its way; the queue swallows this.
           this.opts.log.warn("a queued line failed after its first audio", {
+            meeting_id: meeting.id,
             error: String(err),
           });
         } else if (earlyFail) {

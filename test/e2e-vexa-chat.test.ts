@@ -204,6 +204,27 @@ describe("chat.post", () => {
     expect(r).toMatchObject({ ok: true, delivery: "unconfirmed" });
   });
 
+  it("names the meeting when the chat delivery record cannot be read", async () => {
+    const warns: Record<string, unknown>[] = [];
+    await h.close();
+    await fresh();
+    h = await start(
+      {},
+      { ...silentLogger, warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }) },
+    );
+    const id = await goLive();
+    // The read fails on a route this Vexa has (a 404 is the "no route" case, answered
+    // unconfirmed without a warn): the confirm path reaches this line directly, so the
+    // warn is the only record of the failed read and must name the meeting.
+    fake.on("GET", /\/chat\/req1$/, { status: 503, body: { detail: "gateway down" } });
+    const r = await h.call("chat.post", { meeting_id: id, text: "consent", confirm: true });
+    expect(r).toMatchObject({ ok: true, delivery: "unconfirmed" });
+    expect(warns.find((w) => w.msg === "chat delivery could not be read")).toMatchObject({
+      meeting_id: id,
+      error: expect.any(String),
+    });
+  });
+
   it("counts each delivery verdict and warns once a minute about a confirm that missed", async () => {
     const warns: Record<string, unknown>[] = [];
     await h.close();

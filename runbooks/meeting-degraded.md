@@ -587,7 +587,8 @@ period; reporting disconnected`. Nothing in quorum can fix the connection:
 ## Chat delivery
 
 Logs: `chat line not confirmed by the platform` (at most one line a minute per
-platform, with `meeting_id` and `platform`), `chat delivery could not be read`.
+platform, with `meeting_id` and `platform`), `chat delivery could not be read`
+(with `meeting_id`).
 
 `quorum_chat_lines_total` counts the lines `chat.post` handed to a platform by
 verdict. A line posted without `confirm: true` is never checked and always

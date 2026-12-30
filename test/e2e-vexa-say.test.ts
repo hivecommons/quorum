@@ -465,6 +465,130 @@ describe("say", () => {
     expect(await said).toMatchObject({ ok: true, queued: true, duration_ms: 700 });
   });
 
+  describe("log lines name the meeting", () => {
+    interface Line {
+      level: string;
+      msg: string;
+      fields?: Record<string, unknown>;
+    }
+
+    /** Restarts the harness with a capturing logger and returns what it logged. */
+    async function captureLog(): Promise<Line[]> {
+      const lines: Line[] = [];
+      const log: Logger = {
+        ...silentLogger,
+        info: (msg, fields) => lines.push({ level: "info", msg, fields }),
+        warn: (msg, fields) => lines.push({ level: "warn", msg, fields }),
+      };
+      await h.close();
+      await fresh();
+      h = await start({}, log);
+      return lines;
+    }
+
+    it("names the meeting and the request when the playback record cannot be read", async () => {
+      const lines = await captureLog();
+      const id = await goLive();
+      const live = h.q.quorum.registry.get(id);
+      if (live) live.voice = true;
+      fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "r1" } });
+      fake.on("GET", /\/speak\/r1$/, { status: 503, body: { detail: "gateway down" } });
+      // The read fails on a route this Vexa has (a 404 is the "no route" case, logged nowhere):
+      // the say resolves unconfirmed and the warn is the only record of the failed read.
+      expect(await h.call("say", { meeting_id: id, text: "hello" })).toEqual({
+        ok: true,
+        queued: true,
+      });
+      expect(
+        lines.find((l) => l.msg === "speech playback could not be read")?.fields,
+      ).toMatchObject({ meeting_id: id, request_id: "r1" });
+    });
+
+    it("names the meeting when a queued line fails after its first audio", async () => {
+      const lines = await captureLog();
+      const id = await goLive();
+      const live = h.q.quorum.registry.get(id);
+      if (live) live.voice = true;
+      fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "a1" } });
+      let reads = 0;
+      fake.on("GET", /\/speak\/a1$/, () => {
+        reads += 1;
+        return {
+          status: 200,
+          body: reads === 1 ? { status: "speaking" } : { status: "failed", reason: "mic_muted" },
+        };
+      });
+      expect(
+        await h.call("say", { meeting_id: id, text: "One moment.", confirm: false }),
+      ).toMatchObject({ ok: true, queued: true, first_audio_ms: expect.any(Number) });
+      // The caller was already answered at first audio; the failure is only in the log.
+      await until(() => lines.some((l) => l.msg === "a queued line failed after its first audio"));
+      expect(
+        lines.find((l) => l.msg === "a queued line failed after its first audio")?.fields,
+      ).toMatchObject({ meeting_id: id });
+    });
+
+    it("names the meeting on the barge-in stop's log lines", async () => {
+      const lines = await captureLog();
+      const id = await goLive();
+      const live = h.q.quorum.registry.get(id);
+      if (live) live.voice = true;
+      fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "b1" } });
+      let stopSent = false;
+      fake.on("DELETE", /\/speak$/, () => {
+        stopSent = true;
+        return { status: 200, body: { status: "stop_sent", bots: 1 } };
+      });
+      let reads = 0;
+      fake.on("GET", /\/speak\/b1$/, () => {
+        reads += 1;
+        return {
+          status: 200,
+          body: stopSent ? { status: "failed", reason: "stopped" } : { status: "speaking" },
+        };
+      });
+      const first = h.call("say", { meeting_id: id, text: "Still talking." });
+      const second = h.call("say", { meeting_id: id, text: "And more." });
+      await until(() => reads > 0);
+      expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 2 });
+      expect(await first).toEqual({ ok: true, queued: true, cancelled: true });
+      expect(await second).toEqual({ ok: true, queued: true, cancelled: true });
+      expect(
+        lines.find((l) => l.msg === "vexa: speech cancelled (barge-in)")?.fields,
+      ).toMatchObject({ meeting_id: id, cancelled: 2 });
+    });
+
+    it.each([
+      [
+        "no bot was listening for the stop",
+        { status: 200, body: { status: "stop_sent", bots: 0 } },
+      ],
+      ["the stop route failed", { status: 503, body: { detail: "bot command bus unavailable" } }],
+    ])("names the meeting when %s", async (_why, reply) => {
+      const lines = await captureLog();
+      const id = await goLive();
+      const live = h.q.quorum.registry.get(id);
+      if (live) live.voice = true;
+      fake.on("POST", /\/speak$/, { status: 200, body: { status: "queued", request_id: "n1" } });
+      fake.on("DELETE", /\/speak$/, reply);
+      let reads = 0;
+      fake.on("GET", /\/speak\/n1$/, () => {
+        reads += 1;
+        return {
+          status: 200,
+          body: reads < 3 ? { status: "speaking" } : { status: "spoken", duration_ms: 700 },
+        };
+      });
+      const said = h.call("say", { meeting_id: id, text: "Still talking." });
+      await until(() => reads > 0);
+      expect(await h.call("say.cancel", { meeting_id: id })).toEqual({ ok: true, cancelled: 0 });
+      expect(await said).toMatchObject({ ok: true, queued: true, duration_ms: 700 });
+      expect(
+        lines.find((l) => l.level === "warn" && /speech not stopped/.test(l.msg))?.fields,
+      ).toMatchObject({ meeting_id: id });
+    });
+  });
+
   it("passes voice_id through as the per-speak voice and validates it", async () => {
     expect(
       await h.call("meeting.join", { url: MEET, display_name: "Hive", voice_id: "x".repeat(101) }),
