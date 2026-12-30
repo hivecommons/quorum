@@ -52,7 +52,7 @@ attaching it to a release, so drift is caught before it is mistaken for a regres
   [tools/betty-sim/README.md](../tools/betty-sim/README.md#env-file): `GUILD_ID`,
   `VOICE_CHANNEL_ID`, `TEXT_CHANNEL_ID`, speaker tokens, `TTS_URL`/`TTS_TOKEN`). Keep it outside
   the repository.
-- The tool's dependencies, once: `npm install --prefix tools/betty-sim`.
+- The tool's dependencies, once: `npm ci --prefix tools/betty-sim`.
 
 ## Run
 

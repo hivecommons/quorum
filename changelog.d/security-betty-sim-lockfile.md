@@ -1,0 +1,1 @@
+- betty-sim's dependency tree is now pinned by a committed `tools/betty-sim/package-lock.json`, and its documented install is `npm ci --prefix tools/betty-sim`, so an operator install runs the reviewed tree instead of resolving caret ranges fresh into a tool that holds Discord bot tokens (#521).

@@ -194,10 +194,13 @@ on a call, not scripted turn-taking: 20-40 lines each, 2-3 speakers, handoff gap
 
 ## Running
 
-All commands below run from the repository root. Install the tool's dependencies once:
+All commands below run from the repository root. Install the tool's dependencies once, from the
+committed lockfile (`npm ci` fails on any drift between `package.json` and
+`package-lock.json`, so the tree an operator runs is the reviewed one — the tool holds Discord
+bot tokens, so its dependency tree must not float):
 
 ```sh
-npm install --prefix tools/betty-sim
+npm ci --prefix tools/betty-sim
 ```
 
 Validate without connecting:
