@@ -382,9 +382,10 @@ routed to.
    websocket but not that REST read, and the meeting named in the line keeps
    its old state: nothing re-reads it while the socket stays up, so only
    another reconnect whose resync succeeds corrects it — the debug line
-   `vexa: feed resync applied` (at `QUORUM_LOG_LEVEL=debug`) is what confirms
-   that correction landed, naming the meeting it reconciled. Each give-up
-   counts once in `quorum_vexa_resync_failures_total` (exported at 0 when
+   `vexa: feed resync applied` (at `QUORUM_LOG_LEVEL=debug`) confirms the
+   read completed, applying the row's status when one was found, and names
+   the meeting it re-read. Each give-up counts once in
+   `quorum_vexa_resync_failures_total` (exported at 0 when
    `QUORUM_VEXA_URL` is set), and quorum logs a `metrics alert: vexa
 reconnect resyncs failed` line for it. A meeting stuck `live` long after
    it ended points at the gateway, not at the meeting, and it is never swept,
