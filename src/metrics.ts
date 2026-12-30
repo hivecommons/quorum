@@ -336,6 +336,10 @@ export class Metrics {
     "quorum_companion_vad_dropped_total",
     "Companion utterances the energy VAD discarded as noise (speech under QUORUM_COMPANION_MIN_SPEECH_MS), by channel: audio never sent to transcription.",
   );
+  private readonly companionWatchdogFires = new CounterFamily(
+    "quorum_companion_watchdog_fires_total",
+    "Companion meetings the staleness watchdog ended as failed/companion_lost because the companion window stopped fetching its outbox.",
+  );
   private readonly scheduledJoins = new CounterFamily(
     "quorum_scheduled_joins_total",
     "Scheduled joins by outcome at fire time: fired, or failed so the meeting started without the bot.",
@@ -461,6 +465,15 @@ export class Metrics {
   }
 
   /**
+   * The companion staleness watchdog failed a meeting as companion_lost: the companion window
+   * had not fetched its outbox for QUORUM_COMPANION_WATCHDOG_S. Label-free on purpose, like the
+   * Discord voice counters: a label naming the meeting would be unbounded.
+   */
+  companionWatchdogFired(): void {
+    this.companionWatchdogFires.inc({});
+  }
+
+  /**
    * An /mcp request quorum refused before it could become a tool call (wrong method, unparseable
    * or oversized body); `status` is the HTTP status it was answered with.
    */
@@ -561,6 +574,7 @@ export class Metrics {
     if (adapter === "companion") {
       this.companionVadDrops.seed({ channel: "call" });
       this.companionVadDrops.seed({ channel: "mic" });
+      this.companionWatchdogFires.seed({});
       return;
     }
     this.audioPacketsDropped.seed({});
@@ -655,6 +669,7 @@ export class Metrics {
       ...this.discordVoiceFailures.render(),
       ...this.outboxEvictions.render(),
       ...this.companionVadDrops.render(),
+      ...this.companionWatchdogFires.render(),
       ...this.mcpRejections.render(),
       ...this.eventsRejections.render(),
       ...this.sseClients.render(),

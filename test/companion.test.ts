@@ -7,6 +7,7 @@ import {
 } from "../src/companion/adapter.js";
 import { FRAME_SAMPLES, rms, Segmenter, type VadDrop } from "../src/companion/segmenter.js";
 import { loadConfig } from "../src/config.js";
+import { QuorumError } from "../src/errors.js";
 import type { TtsClient } from "../src/tts.js";
 import type { Transcriber, TranscribeOptions } from "../src/transcribe.js";
 import { silentLogger, type Logger } from "../src/log.js";
@@ -398,6 +399,146 @@ describe("companion listening tone", () => {
     expect(await r.adapter.tone(r.meeting)).toBe(false);
     const other = new Meeting({ platform: "companion", bufferSize: 10 });
     expect(await r.adapter.tone(other)).toBe(false);
+  });
+});
+
+describe("companion staleness watchdog", () => {
+  const WATCHDOG_S = 4; // the window; the watchdog ticks at half of it
+  const WINDOW_MS = WATCHDOG_S * MS_PER_S;
+  const T0 = 50_000;
+
+  async function rig(env: Record<string, string> = {}) {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+    const warns: { msg: string; fields: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields: { ...(fields ?? {}) } }),
+    };
+    const metrics = new Metrics();
+    const adapter = new CompanionAdapter({
+      config: loadConfig({
+        QUORUM_COMPANION_WATCHDOG_S: String(WATCHDOG_S),
+        ...env,
+      }),
+      log,
+      metrics,
+      transcriber: { transcribe: () => Promise.resolve("") } as unknown as Transcriber,
+    });
+    const meeting = new Meeting({ platform: "companion", bufferSize: 10 });
+    await adapter.join(meeting, { displayName: "Betty", voice: false });
+    return { adapter, meeting, warns, metrics };
+  }
+
+  afterEach(() => void vi.useRealTimers());
+
+  it("fails a meeting whose companion stopped fetching mid-meeting", async () => {
+    const r = await rig();
+    // The companion fetched once, then the window closed: no fetch, no event, nothing.
+    r.adapter.outbox(r.meeting, 0);
+    vi.advanceTimersByTime(WINDOW_MS - 1);
+    expect(r.meeting.state).toBe("live"); // the whole window has not passed without a fetch
+    vi.advanceTimersByTime(1);
+    expect(r.meeting.state).toBe("failed");
+    expect(r.meeting.reason).toBe("companion_lost");
+    expect(r.warns).toEqual([
+      {
+        msg: "companion: meeting failed, the companion window stopped fetching",
+        fields: { meeting_id: r.meeting.id, window_s: WATCHDOG_S, fetched: true },
+      },
+    ]);
+    expect(r.metrics.render()).toContain("quorum_companion_watchdog_fires_total 1");
+    // The meeting is over for the companion too: its next fetch is refused.
+    expect(() => r.adapter.outbox(r.meeting, 0)).toThrow(QuorumError);
+  });
+
+  it("keeps a meeting live while the companion keeps fetching, however quiet the room", async () => {
+    const r = await rig();
+    // Three windows pass with a fetch inside each: silence is never a failure, fetches are the
+    // signal, so a quiet room with a live window stays live.
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(WINDOW_MS / 2);
+      r.adapter.outbox(r.meeting, 0);
+      vi.advanceTimersByTime(WINDOW_MS / 2);
+      r.adapter.outbox(r.meeting, 0);
+    }
+    expect(r.meeting.state).toBe("live");
+    expect(r.warns).toEqual([]);
+    expect(r.metrics.render()).not.toMatch(/^quorum_companion_watchdog_fires_total /m);
+  });
+
+  it("fails a companion that never fetched at all only on the longer fuse", async () => {
+    const r = await rig();
+    // The page was never opened after the join: the same signal, but a slow start is plausible.
+    vi.advanceTimersByTime(WINDOW_MS);
+    expect(r.meeting.state).toBe("live");
+    vi.advanceTimersByTime(WINDOW_MS - 1);
+    expect(r.meeting.state).toBe("live"); // twice the window has not passed yet
+    vi.advanceTimersByTime(1);
+    expect(r.meeting.state).toBe("failed");
+    expect(r.meeting.reason).toBe("companion_lost");
+    expect(r.warns).toEqual([
+      {
+        msg: "companion: meeting failed, the companion window stopped fetching",
+        fields: { meeting_id: r.meeting.id, window_s: WATCHDOG_S, fetched: false },
+      },
+    ]);
+  });
+
+  it("does nothing when the watchdog is off (QUORUM_COMPANION_WATCHDOG_S=0)", async () => {
+    const r = await rig({ QUORUM_COMPANION_WATCHDOG_S: "0" });
+    r.adapter.outbox(r.meeting, 0);
+    vi.advanceTimersByTime(60 * WINDOW_MS);
+    expect(r.meeting.state).toBe("live");
+    expect(r.warns).toEqual([]);
+  });
+
+  it("clears the watchdog when the meeting is left, erased or the adapter closes", async () => {
+    const left = await rig();
+    left.adapter.outbox(left.meeting, 0);
+    await left.adapter.leave(left.meeting);
+    vi.advanceTimersByTime(10 * WINDOW_MS);
+    expect(left.meeting.state).toBe("ended");
+    expect(left.meeting.reason).toBe("left");
+    expect(left.warns).toEqual([]);
+
+    const erased = await rig();
+    erased.adapter.outbox(erased.meeting, 0);
+    await erased.adapter.erase(erased.meeting);
+    vi.advanceTimersByTime(10 * WINDOW_MS);
+    expect(erased.meeting.state).toBe("ended");
+    expect(erased.meeting.reason).toBe("deleted");
+    expect(erased.warns).toEqual([]);
+
+    const closed = await rig();
+    closed.adapter.outbox(closed.meeting, 0);
+    await closed.adapter.close();
+    vi.advanceTimersByTime(10 * WINDOW_MS);
+    // close() ends no meeting; the timer is simply gone, so the meeting is never failed by it.
+    expect(closed.meeting.state).toBe("live");
+    expect(closed.warns).toEqual([]);
+  });
+
+  it("clears the watchdog of a live record a later join replaced, and of a meeting that ended", async () => {
+    const r = await rig();
+    r.adapter.outbox(r.meeting, 0);
+    vi.advanceTimersByTime(1000);
+    // A second join of the same meeting replaces the live record: the old record's watchdog
+    // retires with it instead of failing the meeting the new record serves.
+    await r.adapter.join(r.meeting, { displayName: "Betty", voice: false });
+    vi.advanceTimersByTime(2 * WINDOW_MS - 1);
+    expect(r.meeting.state).toBe("live");
+    // The new record never fetched: its own fuse, not the old record's, ends the meeting.
+    vi.advanceTimersByTime(1);
+    expect(r.meeting.state).toBe("failed");
+    expect(r.meeting.reason).toBe("companion_lost");
+
+    const ended = await rig();
+    ended.adapter.outbox(ended.meeting, 0);
+    ended.meeting.setState("ended", "left");
+    vi.advanceTimersByTime(10 * WINDOW_MS);
+    expect(ended.meeting.state).toBe("ended");
+    expect(ended.warns).toEqual([]);
   });
 });
 

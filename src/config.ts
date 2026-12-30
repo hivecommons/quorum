@@ -89,6 +89,7 @@ export const DEFAULTS = {
   companionOutboxMax: 200,
   companionConnectedMs: 5000,
   companionToneTtlMs: 4000,
+  companionWatchdogS: 300,
   bargeIn: false,
   companionTextSegments: false,
   scheduleMaxPending: 100,
@@ -224,6 +225,15 @@ export interface Config {
   companionConnectedMs: number;
   /** A listening tone the companion has not fetched this long after it was asked for is dropped. */
   companionToneTtlMs: number;
+  /**
+   * How long a live companion meeting's window may go without fetching its outbox before the
+   * staleness watchdog fails the meeting as companion_lost (QUORUM_COMPANION_WATCHDOG_S; 0 off).
+   * A companion that never fetched at all after the join is failed after twice the window: the
+   * page may simply be slow to open. The default is in minutes, not seconds, because a browser
+   * throttles a background tab's timers far below the QUORUM_COMPANION_CONNECTED_MS speech
+   * window, and a throttled-but-alive page still fetches at that cadence.
+   */
+  companionWatchdogS: number;
   /**
    * Stop a spoken line when a person starts talking (QUORUM_BARGE_IN; default false). On the
    * companion the trigger is speech on the `mic` channel; on Discord it is a user's speaking
@@ -624,6 +634,11 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_COMPANION_TONE_TTL_MS",
       DEFAULTS.companionToneTtlMs,
+    ),
+    companionWatchdogS: nonNegativeInt(
+      env,
+      "QUORUM_COMPANION_WATCHDOG_S",
+      DEFAULTS.companionWatchdogS,
     ),
     bargeIn: bool(env, "QUORUM_BARGE_IN"),
     companionTextSegments: bool(env, "QUORUM_COMPANION_TEXT_SEGMENTS"),

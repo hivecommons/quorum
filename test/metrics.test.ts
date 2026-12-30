@@ -265,6 +265,20 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_companion_vad_dropped_total{channel="mic"} 2');
   });
 
+  it("counts companion watchdog fires without labels, seeded at 0 with the adapter", () => {
+    const m = new Metrics();
+    m.companionWatchdogFired();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_companion_watchdog_fires_total counter");
+    expect(text).toContain("quorum_companion_watchdog_fires_total 1");
+    // A label naming the meeting would be unbounded, so the series carries no labels at all.
+    expect(text).not.toContain("quorum_companion_watchdog_fires_total{");
+    // Seeded at 0 when the companion adapter registers, so an increase() counts the first fire.
+    const seeded = new Metrics();
+    seeded.adapter("companion", () => true);
+    expect(seeded.render()).toContain("quorum_companion_watchdog_fires_total 0");
+  });
+
   it("renders a family header even with no series yet", () => {
     const text = new Metrics().render();
     expect(text).toContain("# TYPE quorum_upstream_requests_total counter");

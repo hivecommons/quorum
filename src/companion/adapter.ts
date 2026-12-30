@@ -73,6 +73,17 @@ import { CompanionTone } from "./tone.js";
  * already fetched is named once in the next outbox fetch as `cancel_speech` so the companion stops
  * playing it; a clip not fetched yet is withdrawn from the outbox, and says queued behind it are
  * never synthesized or handed over.
+ *
+ * The staleness watchdog (QUORUM_COMPANION_WATCHDOG_S, 0 off) is the companion's twin of the
+ * Discord voice watchdog (#99): a meeting is live the moment join answers, and the only thing
+ * that ever ends it is the caller, so a companion window that stops fetching mid-meeting (the
+ * tab closed, the laptop asleep, the network dropped) would leave the meeting live forever.
+ * The outbox-fetch freshness is the liveness signal — transcripts stopping is indistinguishable
+ * from a quiet room — so while the meeting is live the watchdog polls each window's last fetch
+ * against a sustained window, and a companion that has not fetched for the whole of it (twice
+ * that when it never fetched at all: the page may just be slow to open) moves the meeting to
+ * failed/companion_lost, so the state event hive already handles surfaces it and it can
+ * re-invite, instead of a meeting pretending to be live.
  */
 
 export const COMPANION_CHANNELS = ["call", "mic"] as const;
@@ -291,6 +302,10 @@ interface Live {
   saysInFlight: number;
   /** Bumped by each barge-in; a say that started under an older value is cancelled. */
   sayGeneration: number;
+  /** When the meeting went live; the fuse for a companion that never fetched at all. */
+  joinedAt: number;
+  /** The staleness watchdog's interval (QUORUM_COMPANION_WATCHDOG_S; undefined: off or cleared). */
+  watchdog: ReturnType<typeof setInterval> | undefined;
 }
 
 export interface CompanionAdapterOptions {
@@ -355,6 +370,8 @@ export class CompanionAdapter implements PlatformAdapter {
       sayChain: Promise.resolve(),
       saysInFlight: 0,
       sayGeneration: 0,
+      joinedAt: this.now(),
+      watchdog: undefined,
     };
     for (const c of COMPANION_CHANNELS) {
       const state: ChannelState = {
@@ -381,6 +398,7 @@ export class CompanionAdapter implements PlatformAdapter {
     }
     this.live.set(meeting.id, live);
     meeting.setState("live");
+    this.armWatchdog(meeting, live);
   }
 
   private liveFor(meeting: Meeting): Live {
@@ -840,6 +858,68 @@ export class CompanionAdapter implements PlatformAdapter {
     );
   }
 
+  /**
+   * Arms the staleness watchdog (QUORUM_COMPANION_WATCHDOG_S, 0 off): while the companion keeps
+   * fetching its outbox nothing happens, however quiet the room; a window that has not fetched
+   * for the whole window - a page that closed, slept or lost the network, which fires no event
+   * the adapter otherwise sees - is dead, and `checkWatchdog` fails the meeting.
+   */
+  private armWatchdog(meeting: Meeting, live: Live): void {
+    const s = this.opts.config.companionWatchdogS;
+    if (live.watchdog || s <= 0) return;
+    // Tick at half the window so a death is caught within one window of being observed.
+    const intervalMs = Math.max(1, Math.floor((s * MS_PER_S) / 2));
+    const timer = setInterval(() => this.checkWatchdog(meeting, live), intervalMs);
+    timer.unref();
+    live.watchdog = timer;
+  }
+
+  private clearWatchdog(live: Live): void {
+    if (live.watchdog) clearInterval(live.watchdog);
+    live.watchdog = undefined;
+  }
+
+  /**
+   * One watchdog tick: a companion that fetched at least once is dead after the whole window
+   * without a fetch; one that never fetched at all after the join is the same signal on twice
+   * the fuse, because a slow-opening page is not a dead one. A quiet room never trips this:
+   * speech is not the signal, outbox fetches are.
+   */
+  private checkWatchdog(meeting: Meeting, live: Live): void {
+    if (this.live.get(meeting.id) !== live || meeting.terminal) {
+      this.clearWatchdog(live);
+      return;
+    }
+    const windowMs = this.opts.config.companionWatchdogS * MS_PER_S;
+    const now = this.now();
+    const deadFor = live.polledAt === undefined ? live.joinedAt : live.polledAt;
+    const fuseMs = live.polledAt === undefined ? 2 * windowMs : windowMs;
+    if (now - deadFor < fuseMs) {
+      return;
+    }
+    this.failCompanion(meeting, live);
+  }
+
+  /**
+   * The watchdog found the companion window dead. Warns once naming the meeting, settles what
+   * was in flight, and moves the meeting to failed (companion_lost), so hive can surface it and
+   * re-invite instead of a meeting pretending to be live. Never throws.
+   */
+  private failCompanion(meeting: Meeting, live: Live): void {
+    this.clearWatchdog(live);
+    if (this.live.get(meeting.id) !== live || meeting.terminal) return;
+    this.opts.metrics?.companionWatchdogFired();
+    live.tone.expire(this.now());
+    this.dropSpeech(live);
+    this.live.delete(meeting.id);
+    meeting.setState("failed", "companion_lost");
+    this.opts.log.warn("companion: meeting failed, the companion window stopped fetching", {
+      meeting_id: meeting.id,
+      window_s: this.opts.config.companionWatchdogS,
+      fetched: live.polledAt !== undefined,
+    });
+  }
+
   /** Settles a clip still in progress when the meeting goes away. */
   private dropSpeech(live: Live): void {
     live.speech?.settle(new QuorumError("not_live", "the meeting ended before the line played"));
@@ -872,6 +952,7 @@ export class CompanionAdapter implements PlatformAdapter {
   async leave(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     if (live) {
+      this.clearWatchdog(live);
       for (const [channel, state] of live.channels) {
         const u = state.segmenter.flush();
         if (u) {
@@ -1088,6 +1169,7 @@ export class CompanionAdapter implements PlatformAdapter {
   async erase(meeting: Meeting): Promise<void> {
     const live = this.live.get(meeting.id);
     if (live) {
+      this.clearWatchdog(live);
       live.tone.expire(this.now());
       this.dropSpeech(live);
     }
@@ -1099,6 +1181,7 @@ export class CompanionAdapter implements PlatformAdapter {
 
   async close(): Promise<void> {
     for (const live of this.live.values()) {
+      this.clearWatchdog(live);
       this.dropSpeech(live);
     }
     this.live.clear();

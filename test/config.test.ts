@@ -112,6 +112,7 @@ describe("loadConfig", () => {
       companionEarlyMs: 100,
       companionConnectedMs: 5000,
       companionToneTtlMs: 4000,
+      companionWatchdogS: 300,
       discordAudioWatchdogS: 90,
       discordGatewayGraceS: 30,
       transcribeModel: "whisper-1",
@@ -140,6 +141,17 @@ describe("loadConfig", () => {
     );
     expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1.5" })).toThrow(
       /QUORUM_DISCORD_AUDIO_WATCHDOG_S/,
+    );
+  });
+
+  it("reads the companion watchdog override, and 0 turns it off", () => {
+    expect(loadConfig({ QUORUM_COMPANION_WATCHDOG_S: "30" }).companionWatchdogS).toBe(30);
+    expect(loadConfig({ QUORUM_COMPANION_WATCHDOG_S: "0" }).companionWatchdogS).toBe(0);
+    expect(() => loadConfig({ QUORUM_COMPANION_WATCHDOG_S: "-1" })).toThrow(
+      /QUORUM_COMPANION_WATCHDOG_S must be a non-negative integer/,
+    );
+    expect(() => loadConfig({ QUORUM_COMPANION_WATCHDOG_S: "1.5" })).toThrow(
+      /QUORUM_COMPANION_WATCHDOG_S/,
     );
   });
 

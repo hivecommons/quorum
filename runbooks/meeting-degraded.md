@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|http_client_errors_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|say_tones_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|egress_tunnel_failures_total|discord_voice_failures_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|http_events_rejected_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending|process_resident_memory_bytes|process_heap_used_bytes|event_loop_lag_seconds)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|http_client_errors_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|say_tones_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|egress_tunnel_failures_total|discord_voice_failures_total|companion_watchdog_fires_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|http_events_rejected_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending|process_resident_memory_bytes|process_heap_used_bytes|event_loop_lag_seconds)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -66,6 +66,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                       | [Discord](#discord)               |
 | `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live              | [Discord](#discord)               |
 | `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                               | [Discord](#discord)               |
+| `quorum_companion_watchdog_fires_total` rising                                    | Companion: meetings end `failed`/`companion_lost` because the window stopped fetching            | [Meetings](#meetings)             |
 | `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
 | `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
 | `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
@@ -225,8 +226,8 @@ zero after a restart.
 1. `quorum_meetings{state="failed"}` names the platform in its label; the
    `reason` on the failed meeting's `meeting state changed` line (or the
    matching `meeting.join failed` line) says why. `join_error`,
-   `audio_connection_lost` and `lobby_timeout` point back at the sections
-   above for that platform; failures across platforms at once point at
+   `audio_connection_lost`, `companion_lost` and `lobby_timeout` point back at
+   the sections above for that platform; failures across platforms at once point at
    quorum itself.
 2. Meetings stuck in `joining` or `lobby` for longer than the join should
    take are meetings nobody admitted or the platform never confirmed: the
@@ -237,7 +238,16 @@ zero after a restart.
    `meeting state changed` line before treating it as one.
 4. A quiet quorum (`live` at 0, nothing failing) simply has no meetings:
    nothing is wrong with the service.
-5. A scheduled join that fails at fire time creates no meeting, so
+5. A companion meeting the staleness watchdog failed (reason
+   `companion_lost`, counted in `quorum_companion_watchdog_fires_total`)
+   lost its window, not the meeting: the person's companion app or browser
+   tab stopped fetching `/companion/outbox` for `QUORUM_COMPANION_WATCHDOG_S`
+   (twice that when it never fetched after the join), so nobody was hearing
+   the transcript or the replies any more and the meeting ended instead of
+   pretending to be live. The meeting itself ran on without the bot; a new
+   `meeting.join` on the companion platform re-attaches once the person's
+   window is fetching again.
+6. A scheduled join that fails at fire time creates no meeting, so
    `quorum_meetings` never moves for it: the meeting starts without the bot
    while every other signal stays green. Each outcome is counted in
    `quorum_scheduled_joins_total{outcome="fired"|"failed"}` (both series are
