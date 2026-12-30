@@ -635,9 +635,10 @@ this counter: it is a tool error (see [Tool errors](#tool-errors)).
    not fetching makes no request to refuse. The warn line above names the seqs
    evicted since the previous warn; a window that resumes polling sees the gap
    from the outbox response's `first_seq`, and the lines themselves are gone.
-   Quorum watches this counter itself, so a `metrics alert: companion outbox
-   lines evicted` line is logged when it rises. The fix is the person's app or
-   its connection, as in step 2: quorum kept every line it was asked to keep.
+   Quorum watches this counter itself, so a
+   `metrics alert: companion outbox lines evicted` line is logged when it
+   rises. The fix is the person's app or its connection, as in step 2: quorum
+   kept every line it was asked to keep.
 
 ## Listening tone
 
