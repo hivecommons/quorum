@@ -127,6 +127,12 @@ describe("Metrics", () => {
     expect(text).not.toContain("quorum_companion_outbox_lines_evicted_total{");
     expect(text).toContain("# TYPE quorum_companion_vad_dropped_total counter");
     expect(text).not.toContain("quorum_companion_vad_dropped_total{");
+    // Seeded at 0 when the companion adapter registers, so an increase() counts the first
+    // eviction after a restart: the runbook's Chat delivery row and quorum's own watcher
+    // alert on this counter (#540).
+    const seeded = new Metrics();
+    seeded.adapter("companion", () => true);
+    expect(seeded.render()).toContain("quorum_companion_outbox_lines_evicted_total 0");
   });
 
   it("renders the process start time and build info as constant series", () => {

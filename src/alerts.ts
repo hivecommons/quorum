@@ -8,7 +8,7 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Ten of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
+ * Eleven of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
  * quorum itself — over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
@@ -22,6 +22,7 @@ import type { Metrics } from "./metrics.js";
  *     increase(quorum_audio_packets_dropped_total[5m]) > 0
  *     increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
  *     increase(quorum_vexa_resync_failures_total[5m]) > 0
+ *     increase(quorum_companion_outbox_lines_evicted_total[5m]) > 0
  *
  * The runbook's remaining expressions are left to an external scraper (#361). The restart
  * expression (time() - quorum_process_start_time_seconds < 120) is a deliberate exception: a
@@ -144,7 +145,7 @@ function counterIncreases(
  * Evaluates the runbook's expressions over a window of snapshots (oldest first, newest last) and
  * returns the alerts firing now, keyed stably (`adapter:vexa`, `upstream:tts`, `dropped:discord`,
  * `say:synthesize_skip`, `voice:rejoins`, `relay:lost`, `egress:tunnel`, `audio:packets`,
- * `scheduled:failed`). The
+ * `scheduled:failed`, `companion:outbox`). The
  * gauge is read from the newest snapshot alone; each counter is differenced against the oldest
  * snapshot in the window (a ratio of rates over one window is the ratio of increases).
  */
@@ -278,6 +279,21 @@ export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
     out.set("vexa:resync", {
       what: "vexa reconnect resyncs failed",
       fields: { failed: resyncs, runbook: `${RUNBOOK}#vexa` },
+    });
+  }
+  // Every evicted line is a chat line the person never saw: the companion window stopped
+  // fetching while the meeting stayed live, and nothing else counts the loss — the outbox
+  // rejection counter stays flat (no request is made, so none is refused) and a line posted
+  // without confirm never counts as unconfirmed (#540).
+  const evicted = counterIncreases(
+    prev,
+    current,
+    "quorum_companion_outbox_lines_evicted_total",
+  ).get("");
+  if (evicted !== undefined) {
+    out.set("companion:outbox", {
+      what: "companion outbox lines evicted",
+      fields: { evicted, runbook: `${RUNBOOK}#chat-delivery` },
     });
   }
   return out;

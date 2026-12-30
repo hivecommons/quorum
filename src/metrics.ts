@@ -455,7 +455,11 @@ export class Metrics {
     this.egressTunnelFailures.inc({});
   }
 
-  /** A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX. */
+  /**
+   * A chat line dropped from a companion outbox that had reached QUORUM_COMPANION_OUTBOX_MAX.
+   * Exported at 0 once the companion adapter registers: the runbook alerts on it, see
+   * {@link seedAlerted}.
+   */
   companionOutboxEvicted(): void {
     this.outboxEvictions.inc({});
   }
@@ -607,6 +611,9 @@ export class Metrics {
       this.companionVadDrops.seed({ channel: "call" });
       this.companionVadDrops.seed({ channel: "mic" });
       this.companionWatchdogFires.seed({});
+      // The runbook's Chat delivery row watches evictions rise, and a series born at 1 would
+      // hide the first eviction after a restart (#513, #540).
+      this.outboxEvictions.seed({});
       this.sayDeliveryFailures.seed({ reason: "playback_error" });
       // The companion routes exist only with this adapter, and both label sets are fixed, so
       // every route × status series seeds: the runbook's Transcription row watches

@@ -233,6 +233,21 @@ describe("evaluateAlerts", () => {
     expect(evaluateAlerts(flat).has("vexa:resync")).toBe(false);
   });
 
+  it("fires when companion outbox lines were evicted over the window", () => {
+    const evicted = (value: number): Sample => ({
+      name: "quorum_companion_outbox_lines_evicted_total",
+      labels: {},
+      value,
+    });
+    const firing = evaluateAlerts([snap(0, [evicted(0)]), snap(300_000, [evicted(3)])]);
+    expect(firing.get("companion:outbox")).toEqual({
+      what: "companion outbox lines evicted",
+      fields: { evicted: 3, runbook: "runbooks/meeting-degraded.md#chat-delivery" },
+    });
+    const flat = [snap(0, [evicted(3)]), snap(300_000, [evicted(3)])];
+    expect(evaluateAlerts(flat).has("companion:outbox")).toBe(false);
+  });
+
   it("fires when the egress proxy gave no tunnel over the window", () => {
     const tunnels = (value: number): Sample => ({
       name: "quorum_egress_tunnel_failures_total",
@@ -312,6 +327,7 @@ describe("evaluateAlerts", () => {
         packets(1),
         { name: "quorum_egress_tunnel_failures_total", labels: {}, value: 1 },
         { name: "quorum_vexa_resync_failures_total", labels: {}, value: 1 },
+        { name: "quorum_companion_outbox_lines_evicted_total", labels: {}, value: 1 },
         scheduledJoin("fired", 1),
         scheduledJoin("failed", 1),
       ]),
@@ -320,6 +336,7 @@ describe("evaluateAlerts", () => {
       "adapter:discord",
       "adapter:vexa",
       "audio:packets",
+      "companion:outbox",
       "dropped:discord",
       "egress:tunnel",
       "relay:lost",
@@ -385,6 +402,7 @@ describe("evaluateAlerts", () => {
     const inProcess = [
       "adapter",
       "audio",
+      "companion",
       "dropped",
       "egress",
       "relay",
@@ -507,6 +525,7 @@ describe("UserImpactAlerts", () => {
     m.discordVoiceRejoin();
     m.audioPacketDropped();
     m.scheduledJoin("failed");
+    m.companionOutboxEvicted();
     tick();
     expect(lines.filter((l) => l.level === "warn").map((l) => l.msg)).toEqual([
       "metrics alert: upstream error ratio above 20%",
@@ -515,6 +534,7 @@ describe("UserImpactAlerts", () => {
       "metrics alert: discord voice watchdog rejoins",
       "metrics alert: audio packets dropped",
       "metrics alert: scheduled joins failed",
+      "metrics alert: companion outbox lines evicted",
     ]);
     expect(
       lines.find((l) => l.msg === "metrics alert: upstream error ratio above 20%"),
@@ -539,6 +559,9 @@ describe("UserImpactAlerts", () => {
       failed: 1,
       runbook: "runbooks/meeting-degraded.md#meetings",
     });
+    expect(
+      lines.find((l) => l.msg === "metrics alert: companion outbox lines evicted"),
+    ).toMatchObject({ evicted: 1, runbook: "runbooks/meeting-degraded.md#chat-delivery" });
   });
 
   it("stops firing once the window has passed the events", () => {
