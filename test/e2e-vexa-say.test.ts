@@ -18,7 +18,6 @@ beforeAll(async () => {
 });
 afterAll(() => fake.stop());
 
-const SYNC_SETTLE_MS = 20;
 /** Whether this harness's feed has opened and its first REST read has been answered. */
 let feedSynced = false;
 
@@ -52,6 +51,7 @@ async function fresh(): Promise<void> {
 beforeEach(async () => {
   fake.reset();
   fake.requests.length = 0;
+  fake.answered.length = 0;
   fake.rows.length = 0;
   await fresh();
   h = await start();
@@ -67,8 +67,9 @@ async function joinMeet(extra: Record<string, unknown> = {}): Promise<string> {
   if (!feedSynced) {
     // The feed opens on a harness's first join, and the adapter then reads the bot's row once
     // over REST. Let that answer land before a test sends frames, or it could undo them.
-    await until(() => fake.requests.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
-    await new Promise((res) => setTimeout(res, SYNC_SETTLE_MS));
+    await until(() =>
+      fake.answered.some((x) => x.method === "GET" && x.path.startsWith("/bots?")),
+    );
     feedSynced = true;
   }
   return r.meeting_id as string;
@@ -84,8 +85,13 @@ function status(s: string, nativeId = "abc-defg-hij", id = 100): Record<string, 
 
 async function goLive(): Promise<string> {
   const id = await joinMeet();
-  fake.broadcast(status("active"));
-  await until(() => h.q.quorum.registry.get(id)?.state === "live");
+  // Send the frame again while the meeting is not live, so a row read applied after the first
+  // frame degrades to a retry instead of a timeout.
+  await until(() => {
+    if (h.q.quorum.registry.get(id)?.state === "live") return true;
+    fake.broadcast(status("active"));
+    return false;
+  });
   return id;
 }
 
