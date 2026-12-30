@@ -20,6 +20,16 @@ Meet, Teams and Zoom go through a shared [Vexa](https://github.com/Vexa-ai/vexa)
 
 ## Running quorum without hive
 
+> **This README describes `main`, which is ahead of release v0.8.0**, the bundle [Release bundle](#release-bundle) tells you to download. What that bundle lacks:
+>
+> - `QUORUM_LOG_LEVEL`: v0.8.0 does not refuse an invalid value at startup; it silently runs at `info`. A misspelt level looks accepted.
+> - `QUORUM_COMPANION_WATCHDOG_S`: ignored. There is no companion staleness watchdog, so a companion window that stops fetching leaves the meeting live forever.
+> - `QUORUM_SSE_STALL_DEADLINE_MS`: ignored. There is no stall deadline on `GET /events` streams.
+> - `QUORUM_LISTEN_SCOPE`: ignored, and nothing is refused. The pod-scope suppression of the off-loopback TLS warning does not exist.
+> - `/metrics`: the series added after the tag are absent: `quorum_chat_lines_total`, `quorum_companion_watchdog_fires_total`, `quorum_egress_tunnel_failures_total`, `quorum_egress_udp_relay_losses_total`, `quorum_event_loop_lag_seconds`, `quorum_http_client_errors_total`, `quorum_http_events_rejected_total`, `quorum_process_heap_used_bytes`, `quorum_process_resident_memory_bytes`, `quorum_say_tones_total`, `quorum_scheduled_joins_total`, `quorum_schedules_pending` and `quorum_sse_stalled_disconnects_total`. A scraper or alert rule built on the signal table finds them missing.
+>
+> For the documentation that matches the release, read the [README at that tag](https://github.com/hivecommons/quorum/blob/v0.8.0/README.md).
+
 Hive is quorum's first consumer, not a requirement. The same server runs standalone: any MCP client that speaks streamable HTTP can drive it, against the quorum operator's own Vexa (and, if used, Discord, transcription and TTS) credentials. The surface is the one [docs/contract.md](docs/contract.md) fixes: `POST /mcp` with a bearer token for the tools, `GET /events` for the live stream, `GET /healthz` and `GET /metrics`. Contract sections 2 and 3 (Spektacular, the hive meeting API) belong to hive and do not apply.
 
 **Participant privacy.** With no hive to post a consent notice, quorum's own join notice is the floor: the first time a meeting goes live, a line telling participants an AI assistant joined and transcribes is posted in the meeting chat (`QUORUM_JOIN_NOTICE` replaces its text, or suppresses it when a consumer posts its own). The post is best effort and its reach is the platform's: on Meet (and on Discord, in the voice channel's text chat) it is posted; on Teams only when the Vexa deployment serves Teams chat (the fork does; pre-1.0 upstream answers 422 — see [docs/vexa-compatibility.md](docs/vexa-compatibility.md)); on Zoom no pre-1.0 Vexa, the fork included, serves in-meeting chat, so the notice is only logged as not posted and an operator who needs participants told must give the notice another way (for example the meeting invite) until the Vexa behind quorum is on upstream's 1.0 tree, which has a Zoom chat sender ([docs/roadmap.md](docs/roadmap.md#the-two-chat-gaps-on-vexa)). What data a meeting generates, how long each hop keeps it, and what `meeting.delete` cannot erase — the TTS clip cache among it — is mapped in [docs/data-handling.md](docs/data-handling.md).
