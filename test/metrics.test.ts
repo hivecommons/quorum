@@ -264,6 +264,18 @@ describe("Metrics", () => {
     expect(text).toContain('quorum_vexa_ws_events_total{event="error"} 1');
   });
 
+  it("counts Vexa reconnect resyncs that gave up, label-free", () => {
+    const m = new Metrics();
+    m.adapter("vexa", () => true);
+    expect(m.render()).toContain("\nquorum_vexa_resync_failures_total 0\n");
+    m.vexaResyncFailed();
+    m.vexaResyncFailed();
+    const text = m.render();
+    expect(text).toContain("# TYPE quorum_vexa_resync_failures_total counter");
+    expect(text).toContain("\nquorum_vexa_resync_failures_total 2\n");
+    expect(text).not.toContain("quorum_vexa_resync_failures_total{");
+  });
+
   it("counts VAD-dropped companion utterances by channel", () => {
     const m = new Metrics();
     m.companionVadDropped("call");
@@ -758,6 +770,7 @@ describe("alerted counters before their first event", () => {
         'quorum_vexa_ws_events_total{event="dropped_frame"}',
         'quorum_vexa_ws_events_total{event="pong_timeout"}',
         'quorum_vexa_ws_events_total{event="error"}',
+        "quorum_vexa_resync_failures_total",
         'quorum_say_tones_total{platform="vexa",outcome="dropped"}',
       ],
     ],
@@ -815,6 +828,13 @@ describe("alerted counters before their first event", () => {
     expect(text).not.toContain("\nquorum_discord_voice_failures_total ");
     expect(text).not.toContain("\nquorum_audio_denoiser_fallback_total ");
     expect(text).not.toContain("\nquorum_egress_tunnel_failures_total ");
+  });
+
+  it("exports no Vexa resync series without the Vexa adapter", () => {
+    const m = new Metrics();
+    m.adapter("discord", () => true);
+    m.adapter("companion", () => true);
+    expect(m.render()).not.toContain("\nquorum_vexa_resync_failures_total ");
   });
 
   it("seeds both outcomes of every contract tool at 0 from start", () => {

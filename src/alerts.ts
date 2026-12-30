@@ -8,7 +8,7 @@ import type { Metrics } from "./metrics.js";
  * existed with no consumer, so a meeting that lost its transcript or voice was always reported
  * by the people in it, never by the system). The alert surface is the existing JSON log stream.
  *
- * Nine of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
+ * Ten of the runbook's user-impact expressions — the ones the runbook marks as evaluated by
  * quorum itself — over a window fixed at five minutes:
  *
  *     quorum_adapter_connected == 0
@@ -21,6 +21,7 @@ import type { Metrics } from "./metrics.js";
  *     increase(quorum_egress_tunnel_failures_total[5m]) > 0
  *     increase(quorum_audio_packets_dropped_total[5m]) > 0
  *     increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
+ *     increase(quorum_vexa_resync_failures_total[5m]) > 0
  *
  * The runbook's remaining expressions are left to an external scraper (#361). The restart
  * expression (time() - quorum_process_start_time_seconds < 120) is a deliberate exception: a
@@ -268,6 +269,15 @@ export function evaluateAlerts(history: Snapshot[]): Map<string, FiringAlert> {
     out.set("scheduled:failed", {
       what: "scheduled joins failed",
       fields: { failed: failedJoins, runbook: `${RUNBOOK}#meetings` },
+    });
+  }
+  // A failed reconnect resync leaves its meeting stale for good: nothing re-reads it later, so
+  // one ended during the outage stays live and holds a QUORUM_MAX_MEETINGS slot (#522).
+  const resyncs = counterIncreases(prev, current, "quorum_vexa_resync_failures_total").get("");
+  if (resyncs !== undefined) {
+    out.set("vexa:resync", {
+      what: "vexa reconnect resyncs failed",
+      fields: { failed: resyncs, runbook: `${RUNBOOK}#vexa` },
     });
   }
   return out;

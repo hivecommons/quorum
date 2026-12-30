@@ -11,7 +11,7 @@ while every configured adapter reports connected, or
 not — the named adapter picks the section below. Which upstream within that
 adapter is failing, and everything else, still shows up on `GET /metrics`.
 Quorum watches for some of them itself: every `QUORUM_METRICS_WATCH_S` (30 s,
-`0` turns the watcher off) it evaluates nine of the user-impact expressions
+`0` turns the watcher off) it evaluates ten of the user-impact expressions
 below and logs a `metrics alert: …` warn line when one trips. The others need an
 external scraper or a manual read.
 
@@ -28,7 +28,7 @@ is in the file named by the process's `QUORUM_TOKEN_FILE`:
 
 ```sh
 curl -fsS -H "Authorization: Bearer $(cat "$QUORUM_TOKEN_FILE")" \
-  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|http_client_errors_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|say_tones_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|egress_tunnel_failures_total|discord_voice_failures_total|companion_watchdog_fires_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|http_events_rejected_total|vexa_ws_events_total|scheduled_joins_total|schedules_pending|process_resident_memory_bytes|process_heap_used_bytes|event_loop_lag_seconds)'
+  http://127.0.0.1:8765/metrics | grep -E '^quorum_(adapter_connected|meetings|upstream_requests_total|transcript_segments_dropped_total|companion_requests_rejected_total|companion_vad_dropped_total|http_unauthorized_total|http_client_errors_total|audio_packets_dropped_total|audio_denoiser_fallback_total|say_delivery_failures_total|say_tones_total|discord_voice_rejoins_total|egress_udp_relay_losses_total|egress_tunnel_failures_total|discord_voice_failures_total|companion_watchdog_fires_total|mcp_requests_rejected_total|chat_lines_total|tool_calls_total|process_start_time_seconds|build_info|sse_clients|sse_events_sent_total|sse_stalled_disconnects_total|http_events_rejected_total|vexa_ws_events_total|vexa_resync_failures_total|scheduled_joins_total|schedules_pending|process_resident_memory_bytes|process_heap_used_bytes|event_loop_lag_seconds)'
 ```
 
 Use the address from `QUORUM_LISTEN` if it is not the default. Counters reset
@@ -54,6 +54,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 | `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                                               | [Vexa](#vexa)                     |
 | `quorum_vexa_ws_events_total{event="reconnect"}` rising                           | Meet, Teams and Zoom: the gateway socket is flapping — transcript gaps, a resync on every reopen     | [Vexa](#vexa)                     |
 | `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail                                        | [Vexa](#vexa)                     |
+| `quorum_vexa_resync_failures_total` rising                                        | Meet, Teams and Zoom: a meeting stays `live` after it ended and holds a join slot                    | [Vexa](#vexa)                     |
 | `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                                                | [Transcription](#transcription)   |
 | `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                                            | [Transcription](#transcription)   |
 | `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript                                   | [Transcription](#transcription)   |
@@ -125,6 +126,7 @@ sum by (reason) (increase(quorum_egress_udp_relay_losses_total[5m])) > 0
 increase(quorum_egress_tunnel_failures_total[5m]) > 0
 increase(quorum_audio_packets_dropped_total[5m]) > 0
 increase(quorum_scheduled_joins_total{outcome="failed"}[5m]) > 0
+increase(quorum_vexa_resync_failures_total[5m]) > 0
 
 # external scraper only
 time() - quorum_process_start_time_seconds < 120
@@ -376,9 +378,15 @@ Vexa `native_id` they could be routed to.
    catch what changed while the feed was down. `vexa: resync failed` (one
    retry, `QUORUM_VEXA_RESYNC_RETRY_MS` later) means the gateway answered the
    websocket but not that REST read, and the meeting named in the line keeps
-   its old state until the feed or a `meeting.status` reports the truth — a
-   meeting stuck `live` long after it ended points at the gateway, not at the
-   meeting. Check it as in step 3.
+   its old state: nothing re-reads it while the socket stays up, so only
+   another reconnect whose resync succeeds corrects it. Each give-up counts
+   once in `quorum_vexa_resync_failures_total` (exported at 0 when
+   `QUORUM_VEXA_URL` is set), and quorum logs a `metrics alert: vexa
+reconnect resyncs failed` line for it. A meeting stuck `live` long after
+   it ended points at the gateway, not at the meeting, and it is never swept,
+   so it holds one of `QUORUM_MAX_MEETINGS` until something ends it: check
+   the gateway as in step 3, then call `meeting.leave` on the meeting the warn
+   line names if it has really ended.
 
 ## Transcription
 

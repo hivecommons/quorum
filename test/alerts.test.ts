@@ -218,6 +218,21 @@ describe("evaluateAlerts", () => {
     expect(evaluateAlerts(flat).has("relay:lost")).toBe(false);
   });
 
+  it("fires when a Vexa reconnect resync gave up over the window", () => {
+    const resyncs = (value: number): Sample => ({
+      name: "quorum_vexa_resync_failures_total",
+      labels: {},
+      value,
+    });
+    const firing = evaluateAlerts([snap(0, [resyncs(0)]), snap(300_000, [resyncs(2)])]);
+    expect(firing.get("vexa:resync")).toEqual({
+      what: "vexa reconnect resyncs failed",
+      fields: { failed: 2, runbook: "runbooks/meeting-degraded.md#vexa" },
+    });
+    const flat = [snap(0, [resyncs(2)]), snap(300_000, [resyncs(2)])];
+    expect(evaluateAlerts(flat).has("vexa:resync")).toBe(false);
+  });
+
   it("fires when the egress proxy gave no tunnel over the window", () => {
     const tunnels = (value: number): Sample => ({
       name: "quorum_egress_tunnel_failures_total",
@@ -296,6 +311,7 @@ describe("evaluateAlerts", () => {
         relayLoss("setup_failed", 1),
         packets(1),
         { name: "quorum_egress_tunnel_failures_total", labels: {}, value: 1 },
+        { name: "quorum_vexa_resync_failures_total", labels: {}, value: 1 },
         scheduledJoin("fired", 1),
         scheduledJoin("failed", 1),
       ]),
@@ -314,6 +330,7 @@ describe("evaluateAlerts", () => {
       "upstream:transcribe",
       "upstream:tts",
       "upstream:vexa",
+      "vexa:resync",
       "voice:rejoins",
     ]);
     const runbook = readFileSync(

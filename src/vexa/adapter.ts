@@ -501,6 +501,7 @@ export class VexaAdapter implements PlatformAdapter {
               meeting_id: meeting.id,
               error: String(err),
             });
+            this.opts.metrics?.vexaResyncFailed();
           }
           return;
         }

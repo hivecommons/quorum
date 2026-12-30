@@ -5,6 +5,7 @@ import {
   openSse,
   startHarness,
   tempDir,
+  TOKEN,
   until,
   writeSecret,
   type Harness,
@@ -522,5 +523,10 @@ describe("meeting.leave, meeting.delete and status", () => {
     });
     // Nothing moved the state, but the log now names the stale meeting.
     expect(h.q.quorum.registry.get(id)?.state).toBe("live");
+    // And /metrics counts it, so the in-process watcher and a scraper can alert on it (#522).
+    const metrics = await (
+      await fetch(`${h.q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain("\nquorum_vexa_resync_failures_total 1\n");
   });
 });

@@ -333,6 +333,10 @@ export class Metrics {
     "quorum_vexa_ws_events_total",
     "Vexa gateway websocket lifecycle events by event.",
   );
+  private readonly vexaResyncFailures = new CounterFamily(
+    "quorum_vexa_resync_failures_total",
+    "Live Meet, Teams and Zoom meetings whose REST re-read after a Vexa websocket reconnect failed twice. Each keeps its pre-outage state: one that ended while the feed was down stays live.",
+  );
   private readonly companionVadDrops = new CounterFamily(
     "quorum_companion_vad_dropped_total",
     "Companion utterances the energy VAD discarded as noise (speech under QUORUM_COMPANION_MIN_SPEECH_MS), by channel: audio never sent to transcription.",
@@ -559,6 +563,15 @@ export class Metrics {
     this.vexaWsEvents.inc({ event });
   }
 
+  /**
+   * A Vexa reconnect resync gave up on a meeting: both reads failed, so nothing will move it out
+   * of its stale state. Counted where `vexa: resync failed` is logged. Label-free on purpose, like
+   * the Discord voice counters: a label naming the meeting would be unbounded.
+   */
+  vexaResyncFailed(): void {
+    this.vexaResyncFailures.inc({});
+  }
+
   /** Registers an adapter's connectivity, read on every scrape and by `GET /readyz`. */
   adapter(name: AdapterName, connected: () => boolean): void {
     this.adapters.set(name, connected);
@@ -586,6 +599,7 @@ export class Metrics {
       for (const event of ["reconnect", "dropped_frame", "pong_timeout", "error"] as const) {
         this.vexaWsEvents.seed({ event });
       }
+      this.vexaResyncFailures.seed({});
       return;
     }
     this.segmentsDropped.seed({ adapter });
@@ -708,6 +722,7 @@ export class Metrics {
       ...this.sseEventsSent.render(),
       ...this.sseStalledDisconnects.render(),
       ...this.vexaWsEvents.render(),
+      ...this.vexaResyncFailures.render(),
       ...this.scheduledJoins.render(),
       "# HELP quorum_adapter_connected 1 when the adapter can serve meetings, 0 when it cannot.",
       "# TYPE quorum_adapter_connected gauge",
