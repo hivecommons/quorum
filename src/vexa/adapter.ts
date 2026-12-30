@@ -491,13 +491,12 @@ export class VexaAdapter implements PlatformAdapter {
     for (let attempt = 1; ; attempt++) {
       try {
         await this.sync(meeting);
-        // Names the meeting and the state the read left, like the failure warn below. The e2e
-        // suites wait on this line for the resync to have landed instead of sleeping (#537).
-        this.opts.log.debug("vexa: resync applied", {
+        // The applied read's deterministic end, at debug: it fires even when no row was found
+        // (sync returns without applying), so a caller waiting on this line cannot hang.
+        this.opts.log.debug("vexa: feed resync applied", {
           platform: meeting.platform,
           native_meeting_id: meeting.nativeId,
           meeting_id: meeting.id,
-          state: meeting.state,
         });
         return;
       } catch (err) {

@@ -116,36 +116,44 @@ export async function openSse(url: string, token = TOKEN): Promise<SseReader> {
   return reader;
 }
 
-/** A log line as `recordingLogger` captures it. */
-export interface RecordedLine {
-  msg: string;
-  fields?: Record<string, unknown>;
-}
-
-/**
- * Records every line into `lines` and delegates to `inner`, so a test can wait for a line the
- * adapter emits. The Vexa e2e suites wait for the feed-open resync's debug line this way (#537):
- * the row read it reports is the one that could undo a frame sent too early.
- */
-export function recordingLogger(lines: RecordedLine[], inner: Logger = silentLogger): Logger {
-  const wrap =
-    (level: keyof Logger) =>
-    (msg: string, fields?: Record<string, unknown>): void => {
-      lines.push({ msg, fields });
-      inner[level](msg, fields);
-    };
-  return {
-    debug: wrap("debug"),
-    info: wrap("info"),
-    warn: wrap("warn"),
-    error: wrap("error"),
-  };
-}
-
 export async function until(pred: () => boolean, timeoutMs = 3000): Promise<void> {
   const start = Date.now();
   while (!pred()) {
     if (Date.now() - start > timeoutMs) throw new Error("timed out");
     await new Promise((r) => setTimeout(r, 10));
   }
+}
+
+/** The debug line src/vexa/adapter.ts logs once a feed-open resync's row read is applied. */
+export const VEXA_RESYNC_APPLIED = "vexa: feed resync applied";
+
+/**
+ * Watches for the adapter's resync-apply debug line: the deterministic signal that the row
+ * read a feed's opening triggers has been applied, which a harness joins and then waits for
+ * instead of sleeping past the read (the line fires even when no row is found, so the wait
+ * cannot hang). A harness runs on `wrap(log)` whatever logger a test hands it, so the wait
+ * sees the line through any of them; `reset()` once per harness, before its feed opens, or
+ * the previous harness's line satisfies the wait.
+ */
+export function resyncAppliedLogger(): {
+  wrap(log: Logger): Logger;
+  reset(): void;
+  applied(): boolean;
+} {
+  let seen = false;
+  return {
+    wrap: (log) => ({
+      ...log,
+      debug: (msg, fields) => {
+        if (msg === VEXA_RESYNC_APPLIED) {
+          seen = true;
+        }
+        log.debug(msg, fields);
+      },
+    }),
+    reset: () => {
+      seen = false;
+    },
+    applied: () => seen,
+  };
 }

@@ -3,11 +3,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CAPABILITIES } from "../src/capabilities.js";
 import { DEFAULT_JOIN_NOTICE } from "../src/config.js";
+import { silentLogger } from "../src/log.js";
 import { TOOLS } from "../src/mcp.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
   TOKEN,
   openSse,
+  resyncAppliedLogger,
   startHarness,
   tempDir,
   until,
@@ -25,6 +27,7 @@ import {
 
 const fake = new FakeVexa();
 let h: Harness;
+const resyncLog = resyncAppliedLogger();
 
 beforeAll(async () => {
   await fake.start();
@@ -36,15 +39,20 @@ beforeEach(async () => {
   fake.requests.length = 0;
   fake.rows.length = 0;
   await until(() => fake.sockets.size === 0);
-  h = await startHarness({
-    QUORUM_VEXA_URL: fake.url,
-    QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
-    QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
-    QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
-    // The standalone path ships as documented: the join notice is on (its default), exactly
-    // what a consumer without hive inherits (#240).
-    QUORUM_JOIN_NOTICE: undefined,
-  });
+  resyncLog.reset();
+  h = await startHarness(
+    {
+      QUORUM_VEXA_URL: fake.url,
+      QUORUM_VEXA_API_KEY_FILE: writeSecret(tempDir(), "vexa", fake.apiKey),
+      QUORUM_VEXA_WS_BACKOFF_MIN_MS: "10",
+      QUORUM_VEXA_WS_BACKOFF_MAX_MS: "20",
+      // The standalone path ships as documented: the join notice is on (its default), exactly
+      // what a consumer without hive inherits (#240).
+      QUORUM_JOIN_NOTICE: undefined,
+    },
+    undefined,
+    resyncLog.wrap(silentLogger),
+  );
 });
 afterEach(() => h.close());
 
@@ -104,10 +112,9 @@ describe("a second consumer without hive", () => {
       expect(join).toMatchObject({ ok: true, platform: "google_meet", state: "requested" });
       const id = join.meeting_id as string;
       await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
-      await until(() =>
-        fake.requests.some((r) => r.method === "GET" && r.path.startsWith("/bots?")),
-      );
-      await new Promise((res) => setTimeout(res, 20));
+      // The adapter reads the bot's row once over REST when the feed opens, and applies it.
+      // Wait for that apply before sending frames, or it could undo them.
+      await until(resyncLog.applied);
       fake.broadcast({
         type: "meeting.status",
         meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },

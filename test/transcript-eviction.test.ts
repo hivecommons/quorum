@@ -1,7 +1,14 @@
 import { afterEach, beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
 import type { Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
-import { startHarness, tempDir, until, writeSecret, type Harness } from "./helpers/harness.js";
+import {
+  resyncAppliedLogger,
+  startHarness,
+  tempDir,
+  until,
+  writeSecret,
+  type Harness,
+} from "./helpers/harness.js";
 
 /**
  * #259: evicting the oldest buffered segments is not silent. A meeting whose transcript buffer
@@ -25,6 +32,7 @@ const log: Logger = {
   warn: (msg, fields) => lines.push({ msg, fields }),
   error: () => undefined,
 };
+const resyncLog = resyncAppliedLogger();
 
 beforeAll(async () => {
   await fake.start();
@@ -37,6 +45,7 @@ beforeEach(async () => {
   await until(() => fake.sockets.size === 0);
   fake.requests.length = 0;
   fake.subscribeFrames.length = 0;
+  resyncLog.reset();
   h = await startHarness(
     {
       QUORUM_VEXA_URL: fake.url,
@@ -46,7 +55,7 @@ beforeEach(async () => {
       QUORUM_TRANSCRIPT_BUFFER: "2",
     },
     undefined,
-    log,
+    resyncLog.wrap(log),
   );
 });
 afterEach(() => h.close());
@@ -59,10 +68,9 @@ async function liveMeeting(): Promise<string> {
   expect(join).toMatchObject({ ok: true, platform: "google_meet" });
   const id = join.meeting_id as string;
   await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
-  // The adapter reads the bot's row once over REST when the feed opens. Let that answer land
-  // before sending frames, or it could undo them.
-  await until(() => fake.requests.some((x) => x.method === "GET" && x.path.startsWith("/bots?")));
-  await new Promise((res) => setTimeout(res, 20));
+  // The adapter reads the bot's row once over REST when the feed opens, and applies it. Wait
+  // for that apply before sending frames, or it could undo them.
+  await until(resyncLog.applied);
   fake.broadcast({
     type: "meeting.status",
     meeting: { id: 100, platform: "google_meet", native_id: "abc-defg-hij" },

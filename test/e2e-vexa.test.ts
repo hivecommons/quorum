@@ -3,13 +3,12 @@ import { silentLogger, type Logger } from "../src/log.js";
 import { FakeVexa } from "./helpers/fakeVexa.js";
 import {
   openSse,
-  recordingLogger,
+  resyncAppliedLogger,
   startHarness,
   tempDir,
   until,
   writeSecret,
   type Harness,
-  type RecordedLine,
 } from "./helpers/harness.js";
 
 const fake = new FakeVexa();
@@ -20,19 +19,13 @@ beforeAll(async () => {
 });
 afterAll(() => fake.stop());
 
-/** This harness's log lines, so joinMeet can wait for the feed-open resync's debug line. */
-const logLines: RecordedLine[] = [];
-/** Whether this harness's feed has opened and its first resync has been applied. */
+/** Whether this harness's feed has opened and its first row read has been applied. */
 let feedSynced = false;
-
-/** Clears the resync wait state, so the next join waits for a fresh feed-open resync. */
-function resetFeedSync(): void {
-  logLines.length = 0;
-  feedSynced = false;
-}
+const resyncLog = resyncAppliedLogger();
 
 function start(env: Record<string, string> = {}, log: Logger = silentLogger): Promise<Harness> {
-  resetFeedSync();
+  feedSynced = false;
+  resyncLog.reset();
   return startHarness(
     {
       QUORUM_VEXA_URL: fake.url,
@@ -48,7 +41,7 @@ function start(env: Record<string, string> = {}, log: Logger = silentLogger): Pr
       ...env,
     },
     undefined,
-    recordingLogger(logLines, log),
+    resyncLog.wrap(log),
   );
 }
 
@@ -74,11 +67,9 @@ async function joinMeet(extra: Record<string, unknown> = {}): Promise<string> {
   expect(r).toMatchObject({ ok: true, platform: "google_meet", state: "requested" });
   await until(() => fake.sockets.size > 0 && fake.subscribeFrames.length > 0);
   if (!feedSynced) {
-    // The feed opens on a harness's first join, and the adapter then resyncs every live meeting
-    // by reading its bot row over REST and applying the row's status. Wait for that apply to
-    // land before a test sends frames, or it could undo them: the fixed sleep this replaced let
-    // the read land after the frame under CI load and turned goLive's wait into a timeout (#537).
-    await until(() => logLines.some((l) => l.msg === "vexa: resync applied"));
+    // The feed opens on a harness's first join, and the adapter then reads the bot's row once
+    // over REST and applies it. Wait for that apply, or it could undo frames sent next.
+    await until(resyncLog.applied);
     feedSynced = true;
   }
   return r.meeting_id as string;
@@ -94,8 +85,13 @@ function status(s: string, nativeId = "abc-defg-hij", id = 100): Record<string, 
 
 async function goLive(): Promise<string> {
   const id = await joinMeet();
-  fake.broadcast(status("active"));
-  await until(() => h.q.quorum.registry.get(id)?.state === "live");
+  // Send the frame again while the meeting is not live, so a row read applied after the first
+  // frame degrades to a retry instead of a timeout.
+  await until(() => {
+    if (h.q.quorum.registry.get(id)?.state === "live") return true;
+    fake.broadcast(status("active"));
+    return false;
+  });
   return id;
 }
 
