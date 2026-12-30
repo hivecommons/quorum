@@ -223,7 +223,7 @@ describe("Discord voice watchdog", () => {
 
   it("warns, rejoins the channel once and recovers reception when the connection stalls silently", async () => {
     const log = lines();
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" }, createLogger("info", log.push));
     const id = await joinDiscord();
     const first = rt.connections[0];
     if (!first) throw new Error("no connection");
@@ -269,7 +269,7 @@ describe("Discord voice watchdog", () => {
 
   it("fails the meeting as audio_connection_lost when the rejoin cannot re-establish voice", async () => {
     const log = lines();
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" }, createLogger("info", log.push));
     const id = await joinDiscord();
     const sse = await openSse(`${H().q.url}/events?meeting_id=${id}`);
     rt.readyError = true; // the rejoin's connection never becomes Ready
@@ -294,7 +294,7 @@ describe("Discord voice watchdog", () => {
   });
 
   it("fails the meeting without a second rejoin when the connection dies again", async () => {
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" });
     const id = await joinDiscord();
     stall(rt.connections[0] as { state: { status: string } });
     await until(() => rt.connections.length === 2, 5000);
@@ -312,10 +312,10 @@ describe("Discord voice watchdog", () => {
 
   it("leaves a quiet room alone: a Ready connection is healthy however long the silence", async () => {
     const log = lines();
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }, createLogger("info", log.push));
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" }, createLogger("info", log.push));
     const id = await joinDiscord();
     // Nobody speaks for well past the watchdog window.
-    await new Promise((r) => setTimeout(r, 1700));
+    await new Promise((r) => setTimeout(r, 170));
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
     // The harness's MCP client opens GET /mcp, which quorum refuses with a rate-limited warn; that
@@ -324,14 +324,14 @@ describe("Discord voice watchdog", () => {
   });
 
   it("rides out a brief disconnect that recovers on its own", async () => {
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" });
     const id = await joinDiscord();
     const conn = rt.connections[0];
     rt.recover = true; // @discordjs/voice's own reconnect succeeds
     conn?.emit("stateChange", { status: "ready" }, { status: "disconnected" });
     conn?.emit("stateChange", { status: "disconnected" }, { status: "signalling" });
     conn?.emit("stateChange", { status: "signalling" }, { status: "ready" });
-    await new Promise((r) => setTimeout(r, 1700));
+    await new Promise((r) => setTimeout(r, 170));
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
   });
@@ -340,14 +340,14 @@ describe("Discord voice watchdog", () => {
     await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0" });
     const id = await joinDiscord();
     stall(rt.connections[0] as { state: { status: string } });
-    await new Promise((r) => setTimeout(r, 1700));
+    await new Promise((r) => setTimeout(r, 170));
     expect((await H().call("meeting.status", { meeting_id: id })).state).toBe("live");
     expect(rt.connections).toHaveLength(1);
     expect(rt.connections[0]?.destroyed).toBe(false);
   });
 
   it("ignores late state changes of the connection a rejoin replaced", async () => {
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" });
     const id = await joinDiscord();
     const old = rt.connections[0];
     if (!old) throw new Error("no connection");
@@ -361,7 +361,7 @@ describe("Discord voice watchdog", () => {
   });
 
   it("ignores the replaced connection's events while a rejoin is in flight", async () => {
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" });
     const id = await joinDiscord();
     const old = rt.connections[0];
     if (!old) throw new Error("no connection");
@@ -390,7 +390,7 @@ describe("Discord voice watchdog", () => {
       runtime: rt2,
       registry: registry2,
       log: silentLogger,
-      config: loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" }),
+      config: loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" }),
       transcriber: { transcribe: async () => "x" } as unknown as Transcriber,
     });
     await adapter.start("t");
@@ -406,7 +406,7 @@ describe("Discord voice watchdog", () => {
     stall(rt2.connections[0] as { state: { status: string } });
     await adapter.join(meeting, { displayName: "Hive notes", voice: false });
     expect(rt2.connections).toHaveLength(2);
-    await new Promise((r) => setTimeout(r, 1700));
+    await new Promise((r) => setTimeout(r, 170));
     expect(meeting.state).toBe("live");
     expect(rt2.connections).toHaveLength(2); // the stale watchdog did not rejoin
 
@@ -418,7 +418,7 @@ describe("Discord voice watchdog", () => {
     await adapter.join(second, { displayName: "Hive notes", voice: false });
     second.setState("ended", "left");
     stall(rt2.connections[2] as { state: { status: string } });
-    await new Promise((r) => setTimeout(r, 1700));
+    await new Promise((r) => setTimeout(r, 170));
     expect(rt2.connections).toHaveLength(3); // the tick cleared the watchdog instead of rejoining
 
     // A meeting that lost its channel addressing fails as audio_connection_lost.
@@ -466,7 +466,7 @@ describe("Discord gateway observability", () => {
   it("logs the loss, drops the gauge past the grace and restores it on resume", async () => {
     const out: string[] = [];
     await boot(
-      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "0.1" },
       createLogger("info", (l) => out.push(l)),
     );
     const warns = () => out.filter((l) => l.includes('"warn"'));
@@ -509,20 +509,20 @@ describe("Discord gateway observability", () => {
   it("keeps the gauge up when the gateway resumes within the grace", async () => {
     const out: string[] = [];
     await boot(
-      { QUORUM_DISCORD_GATEWAY_GRACE_S: "1" },
+      { QUORUM_DISCORD_GATEWAY_GRACE_S: "0.1" },
       createLogger("info", (l) => out.push(l)),
     );
     rt.client.emit("shardDisconnect", { code: 1000 }, 0);
     rt.client.emit("shardReconnecting", 0);
     rt.client.emit("shardResume", 3, 0);
-    await new Promise((r) => setTimeout(r, 1300));
+    await new Promise((r) => setTimeout(r, 130));
     expect(await gauge()).toBe(1);
     expect(out.some((l) => l.includes("reporting disconnected"))).toBe(false);
     await joinDiscord();
   });
 
   it("restores the gauge on a fresh ready after the session was invalidated", async () => {
-    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "1" });
+    await boot({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0.1" });
     // 4009: authentication timeout - discord.js re-identifies instead of resuming.
     rt.client.emit("shardDisconnect", { code: 4009 }, 0);
     await untilGauge(0);

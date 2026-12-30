@@ -311,7 +311,7 @@ describe("Discord voice", () => {
   });
 
   it("holds the guild through a watchdog rejoin, even one the meeting is left during", async () => {
-    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1" });
+    await boot({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.1" });
     addOtherChannel();
     const first = await joinDiscord();
     let release = (): void => undefined;

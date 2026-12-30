@@ -1,0 +1,1 @@
+QUORUM_DISCORD_AUDIO_WATCHDOG_S and QUORUM_DISCORD_GATEWAY_GRACE_S now accept fractional seconds (for example 0.1), so the Discord voice-watchdog tests no longer wait out whole-second windows in real time. Production defaults are unchanged.

@@ -306,6 +306,19 @@ function nonNegativeInt(env: Env, name: string, fallback: number): number {
   return n;
 }
 
+/** A non-negative number of seconds; fractions allowed so a window can be sub-second (tests). */
+function nonNegativeSeconds(env: Env, name: string, fallback: number): number {
+  const raw = optional(env, name);
+  if (raw === undefined) {
+    return fallback;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`${name} must be a non-negative number of seconds, got ${JSON.stringify(raw)}`);
+  }
+  return n;
+}
+
 /** Parses "host:port", "[v6]:port" or ":port" (loopback host). */
 export function parseListen(raw: string): { host: string; port: number } {
   const m = /^(?:\[([^\]]+)\]|([^:]*)):(\d{1,5})$/.exec(raw.trim());
@@ -564,12 +577,12 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_DISCORD_REQUEST_TTL_S",
       DEFAULTS.discordRequestTtlS,
     ),
-    discordAudioWatchdogS: nonNegativeInt(
+    discordAudioWatchdogS: nonNegativeSeconds(
       env,
       "QUORUM_DISCORD_AUDIO_WATCHDOG_S",
       DEFAULTS.discordAudioWatchdogS,
     ),
-    discordGatewayGraceS: nonNegativeInt(
+    discordGatewayGraceS: nonNegativeSeconds(
       env,
       "QUORUM_DISCORD_GATEWAY_GRACE_S",
       DEFAULTS.discordGatewayGraceS,

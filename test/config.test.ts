@@ -136,10 +136,11 @@ describe("loadConfig", () => {
   it("reads the voice watchdog override, and 0 turns it off", () => {
     expect(loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "30" }).discordAudioWatchdogS).toBe(30);
     expect(loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0" }).discordAudioWatchdogS).toBe(0);
+    expect(loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "0.2" }).discordAudioWatchdogS).toBe(0.2);
     expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "-1" })).toThrow(
-      /QUORUM_DISCORD_AUDIO_WATCHDOG_S must be a non-negative integer/,
+      /QUORUM_DISCORD_AUDIO_WATCHDOG_S must be a non-negative number/,
     );
-    expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "1.5" })).toThrow(
+    expect(() => loadConfig({ QUORUM_DISCORD_AUDIO_WATCHDOG_S: "x" })).toThrow(
       /QUORUM_DISCORD_AUDIO_WATCHDOG_S/,
     );
   });
@@ -159,7 +160,7 @@ describe("loadConfig", () => {
     expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "5" }).discordGatewayGraceS).toBe(5);
     expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" }).discordGatewayGraceS).toBe(0);
     expect(() => loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "-1" })).toThrow(
-      /QUORUM_DISCORD_GATEWAY_GRACE_S must be a non-negative integer/,
+      /QUORUM_DISCORD_GATEWAY_GRACE_S must be a non-negative number/,
     );
   });
 
