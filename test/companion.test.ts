@@ -1604,6 +1604,61 @@ describe("companion platform end to end", () => {
     }
   });
 
+  it("logs and counts a confirm:false line the companion reports failed after the early answer", async () => {
+    await harness().close();
+    const tts = new FakeTts();
+    await tts.start();
+    const warns: Record<string, unknown>[] = [];
+    const log: Logger = {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, ...(fields ?? {}) }),
+    };
+    const own = await startHarness(
+      { QUORUM_TRANSCRIBE_URL: stt.url, QUORUM_TTS_URL: tts.url },
+      undefined,
+      log,
+    );
+    h = own;
+    try {
+      const id = await join({ speech_allowed: true });
+      await outbox(id);
+      expect(await own.call("say", { meeting_id: id, text: "Hello.", confirm: false })).toEqual({
+        ok: true,
+        queued: true,
+      });
+      let fetched = false;
+      for (let i = 0; i < 100 && !fetched; i++) {
+        const body = (await (await outbox(id)).json()) as { speech?: unknown };
+        fetched = body.speech !== undefined;
+        if (!fetched) await new Promise((r) => setTimeout(r, 10));
+      }
+      const failed = await report({
+        meeting_id: id,
+        id: "1",
+        status: "failed",
+        reason: "mic_muted",
+      });
+      expect(await failed.json()).toEqual({ id: 1, accepted: true });
+      const queuedWarns = () =>
+        warns.filter((w) => String(w.msg).startsWith("companion: a queued"));
+      for (let i = 0; i < 100 && queuedWarns().length === 0; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(queuedWarns()).toEqual([
+        expect.objectContaining({
+          msg: "companion: a queued line failed after it was handed over",
+          meeting_id: id,
+        }),
+      ]);
+      const metrics = await (
+        await fetch(`${own.q.url}/metrics`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).text();
+      expect(metrics).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
+    } finally {
+      await tts.stop();
+    }
+  });
+
   it("say.cancel stops the clip the companion is playing and names it in the next outbox fetch", async () => {
     await harness().close();
     const tts = new FakeTts();

@@ -1043,11 +1043,18 @@ export class CompanionAdapter implements PlatformAdapter {
     let queued: () => void = () => {};
     let earlyDone: (out: SayOutcome) => void = () => {};
     let earlyFail: (err: unknown) => void = () => {};
+    let answered = false;
     const early =
       opts?.confirm === false
         ? new Promise<SayOutcome>((resolve, reject) => {
-            queued = () => resolve({});
-            earlyDone = resolve;
+            queued = () => {
+              answered = true;
+              resolve({});
+            };
+            earlyDone = (out) => {
+              answered = true;
+              resolve(out);
+            };
             earlyFail = reject;
           })
         : undefined;
@@ -1065,6 +1072,14 @@ export class CompanionAdapter implements PlatformAdapter {
           earlyDone(out);
         },
         (err: unknown) => {
+          if (answered) {
+            // The caller already got queued:true, so nobody can be answered; log and count it.
+            this.opts.log.warn("companion: a queued line failed after it was handed over", {
+              meeting_id: meeting.id,
+              error: String(err),
+            });
+            this.opts.metrics?.sayDeliveryFailed("playback_error");
+          }
           earlyFail(err);
         },
       );

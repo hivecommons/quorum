@@ -1,0 +1,1 @@
+A companion `say` with `confirm:false` whose line fails after it was queued (the companion reports it `failed`, never fetches it, or never reports it) now logs one `companion: a queued line failed after it was handed over` warn line and counts `quorum_say_delivery_failures_total{reason="playback_error"}`, as the Discord adapter does. It was silent before.

@@ -45,39 +45,39 @@ state transition logs `meeting state changed` with `meeting_id`, `platform`
 and `state`, so a meeting's whole lifecycle is in the logs without an
 `/events` subscriber.
 
-| Signal                                                                            | What people see                                                                                  | Go to                             |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                                     | [Auth](#auth)                     |
-| `quorum_http_client_errors_total` rising                                          | Clients cannot connect at all: their requests die at the HTTP parser before any route runs       | [HTTP listener](#http-listener)   |
-| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls                         | [MCP transport](#mcp-transport)   |
-| `quorum_egress_tunnel_failures_total` rising                                      | Every upstream can fail at once: transcript, voice, chat and joins                               | [Egress proxy](#egress-proxy)     |
-| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                                           | [Vexa](#vexa)                     |
-| `quorum_vexa_ws_events_total{event="reconnect"}` rising                           | Meet, Teams and Zoom: the gateway socket is flapping — transcript gaps, a resync on every reopen | [Vexa](#vexa)                     |
-| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail                                    | [Vexa](#vexa)                     |
-| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                                            | [Transcription](#transcription)   |
-| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                                        | [Transcription](#transcription)   |
-| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript                               | [Transcription](#transcription)   |
-| `quorum_companion_vad_dropped_total` rising                                       | Companion: transcript empty or missing speech while every other signal is green                  | [Transcription](#transcription)   |
-| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent                         | [TTS](#tts)                       |
-| `quorum_say_delivery_failures_total` rising                                       | Discord: the bot's lines are cut short while the TTS service is healthy                          | [TTS](#tts)                       |
-| `quorum_say_tones_total{outcome="dropped"}` rising                                | The listening chime does not sound, so the bot seems deaf to its name                            | [Listening tone](#listening-tone) |
-| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                      | [Discord](#discord)               |
-| `quorum_chat_lines_total{delivery="unconfirmed"}` rising with `confirmed` flat    | Meet, Teams, Zoom and companion: posted lines may never appear                                   | [Chat delivery](#chat-delivery)   |
-| `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                       | [Discord](#discord)               |
-| `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live              | [Discord](#discord)               |
-| `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                               | [Discord](#discord)               |
-| `quorum_companion_watchdog_fires_total` rising                                    | Companion: meetings end `failed`/`companion_lost` because the window stopped fetching            | [Meetings](#meetings)             |
-| `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                  | [Discord](#discord)               |
-| `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                               | [Discord](#discord)               |
-| `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                   | [Event delivery](#event-delivery) |
-| `quorum_sse_stalled_disconnects_total` rising                                     | Meetings transcribe fine but a consumer stopped reading: quorum dropped its stream               | [Event delivery](#event-delivery) |
-| `quorum_http_events_rejected_total` rising while `quorum_sse_clients` stays 0     | An events consumer is failing to subscribe: every attempt is answered, none opens a stream       | [Event delivery](#event-delivery) |
-| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                               | [Tool errors](#tool-errors)       |
-| `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                   | [Meetings](#meetings)             |
-| `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                        | [Meetings](#meetings)             |
-| `quorum_meetings{state="live"}` 0 while a meeting should be running               | No meeting is live: either nothing was joined or it already ended                                | [Meetings](#meetings)             |
-| `quorum_event_loop_lag_seconds` staying high, or memory only growing              | Discord and companion: audio drops, rejoins and transcribe errors while the services are healthy | [Resources](#resources)           |
-| `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it                                      | the process supervisor's logs     |
+| Signal                                                                            | What people see                                                                                      | Go to                             |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                                         | [Auth](#auth)                     |
+| `quorum_http_client_errors_total` rising                                          | Clients cannot connect at all: their requests die at the HTTP parser before any route runs           | [HTTP listener](#http-listener)   |
+| `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls                             | [MCP transport](#mcp-transport)   |
+| `quorum_egress_tunnel_failures_total` rising                                      | Every upstream can fail at once: transcript, voice, chat and joins                                   | [Egress proxy](#egress-proxy)     |
+| `quorum_adapter_connected{adapter="vexa"} 0`                                      | Meet, Teams and Zoom: no new transcript or chat events                                               | [Vexa](#vexa)                     |
+| `quorum_vexa_ws_events_total{event="reconnect"}` rising                           | Meet, Teams and Zoom: the gateway socket is flapping — transcript gaps, a resync on every reopen     | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="vexa",outcome="error"}` rising           | Meet, Teams and Zoom: `meeting.join`, `chat.post`, `say` fail                                        | [Vexa](#vexa)                     |
+| `quorum_upstream_requests_total{service="transcribe",outcome="error"}` rising     | Discord and companion: transcription slow or retrying                                                | [Transcription](#transcription)   |
+| `quorum_transcript_segments_dropped_total` rising                                 | Discord and companion: speech missing from the transcript                                            | [Transcription](#transcription)   |
+| `quorum_companion_requests_rejected_total{route="segments",status!="409"}` rising | Companion in text-segment mode: speech missing from the transcript                                   | [Transcription](#transcription)   |
+| `quorum_companion_vad_dropped_total` rising                                       | Companion: transcript empty or missing speech while every other signal is green                      | [Transcription](#transcription)   |
+| `quorum_upstream_requests_total{service="tts",outcome="error"}` rising            | Discord and companion: `say` answers `upstream_error`, the bot is silent                             | [TTS](#tts)                       |
+| `quorum_say_delivery_failures_total` rising                                       | Discord and companion: the bot's lines are cut short or never heard while the TTS service is healthy | [TTS](#tts)                       |
+| `quorum_say_tones_total{outcome="dropped"}` rising                                | The listening chime does not sound, so the bot seems deaf to its name                                | [Listening tone](#listening-tone) |
+| `quorum_adapter_connected{adapter="discord"} 0`                                   | Discord tools answer `platform_unavailable`                                                          | [Discord](#discord)               |
+| `quorum_chat_lines_total{delivery="unconfirmed"}` rising with `confirmed` flat    | Meet, Teams, Zoom and companion: posted lines may never appear                                       | [Chat delivery](#chat-delivery)   |
+| `quorum_discord_voice_rejoins_total` rising                                       | Discord: the bot is intermittently deaf in a meeting that still looks live                           | [Discord](#discord)               |
+| `quorum_egress_udp_relay_losses_total` rising                                     | Discord: the bot is intermittently deaf and mute while the meeting still looks live                  | [Discord](#discord)               |
+| `quorum_discord_voice_failures_total` rising                                      | Discord: meetings end `failed` with reason `audio_connection_lost`                                   | [Discord](#discord)               |
+| `quorum_companion_watchdog_fires_total` rising                                    | Companion: meetings end `failed`/`companion_lost` because the window stopped fetching                | [Meetings](#meetings)             |
+| `quorum_audio_packets_dropped_total` rising                                       | Discord: speech missing while the transcribe service is healthy                                      | [Discord](#discord)               |
+| `quorum_audio_denoiser_fallback_total` rising                                     | Discord: noisy or invented segments while every service is healthy                                   | [Discord](#discord)               |
+| `quorum_sse_clients` 0 or flat while meetings are live                            | Meetings transcribe fine but hive and Spektacular hear nothing                                       | [Event delivery](#event-delivery) |
+| `quorum_sse_stalled_disconnects_total` rising                                     | Meetings transcribe fine but a consumer stopped reading: quorum dropped its stream                   | [Event delivery](#event-delivery) |
+| `quorum_http_events_rejected_total` rising while `quorum_sse_clients` stays 0     | An events consumer is failing to subscribe: every attempt is answered, none opens a stream           | [Event delivery](#event-delivery) |
+| `quorum_tool_calls_total{outcome="error"}` rising with none of the above          | Tool calls fail for a reason quorum itself returns                                                   | [Tool errors](#tool-errors)       |
+| `quorum_meetings{state="failed"}` above 0                                         | Meetings failing: joins or live meetings dying while the adapters look healthy                       | [Meetings](#meetings)             |
+| `quorum_scheduled_joins_total{outcome="failed"}` rising                           | A scheduled join failed at fire time: the meeting started without the bot                            | [Meetings](#meetings)             |
+| `quorum_meetings{state="live"}` 0 while a meeting should be running               | No meeting is live: either nothing was joined or it already ended                                    | [Meetings](#meetings)             |
+| `quorum_event_loop_lag_seconds` staying high, or memory only growing              | Discord and companion: audio drops, rejoins and transcribe errors while the services are healthy     | [Resources](#resources)           |
+| `quorum_process_start_time_seconds` jumping between two reads                     | Quorum restarted; every counter above reset to zero with it                                          | the process supervisor's logs     |
 
 Every adapter series — `vexa`, `discord` and `companion` alike — exists only
 when that adapter is configured; a missing series is a configuration question,
@@ -487,7 +487,9 @@ Logs: `discord: a sentence could not be synthesized; skipped`,
    problem, not a TTS outage: `synthesize_skip` counts a sentence skipped
    because its synthesis failed (a `say` in streaming mode answers `ok` even
    then), and `playback_error` counts a clip the audio player could not play,
-   which drops the rest of its line. The bot's lines are cut short while the
+   which drops the rest of its line; on the companion `playback_error` also
+   counts a `confirm:false` line that failed after `say` answered `queued`
+   (reported `failed`, never fetched or never reported played). The bot's lines are cut short while the
    TTS service answers fine, so look at the player and the voice connection
    (see [Discord](#discord)), not at the TTS deployment.
 
