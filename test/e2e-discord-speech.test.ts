@@ -291,10 +291,13 @@ describe("Discord speech", () => {
   it("counts a stalled clip the safety timer cuts: no idle, no error, one playback_error", async () => {
     const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
     // A 100 ms grace keeps the safety timer's cut quick instead of waiting out the 5 s default.
-    await boot({ ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" }, {
-      ...silentLogger,
-      warn: (msg, fields) => warns.push({ msg, fields }),
-    });
+    await boot(
+      { ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" },
+      {
+        ...silentLogger,
+        warn: (msg, fields) => warns.push({ msg, fields }),
+      },
+    );
     const id = await joinDiscord();
     tts.byInput.set(S1, { status: 200, body: clip(1) });
     expect(await H().call("say", { meeting_id: id, text: S1 })).toMatchObject({ ok: true });
@@ -780,10 +783,13 @@ describe("Discord listening tone", () => {
   it("counts a stall as a tone drop, not a say delivery failure", async () => {
     const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
     // A 100 ms grace keeps the safety timer's cut quick instead of waiting out the 5 s default.
-    await boot({ ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" }, {
-      ...silentLogger,
-      warn: (msg, fields) => warns.push({ msg, fields }),
-    });
+    await boot(
+      { ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" },
+      {
+        ...silentLogger,
+        warn: (msg, fields) => warns.push({ msg, fields }),
+      },
+    );
     const id = await joinDiscord();
     expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
     // The tone is never finished and the player never errors, so the safety timer ends it: the
