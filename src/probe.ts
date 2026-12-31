@@ -263,7 +263,7 @@ async function probeTarget(
           : {},
     );
     if (live === "timeout") {
-      result.error = `the bot never went live within ${Math.round(activeTimeoutMs / 1000)}s (last status: ${seen.status ?? "none"})`;
+      result.error = `the bot never went live within ${activeTimeoutMs / 1000}s (last status: ${seen.status ?? "none"})`;
       return result;
     }
     if (live.fail) {
@@ -284,7 +284,7 @@ async function probeTarget(
       seen.segment ? { done: true } : {},
     );
     if (segment === "timeout") {
-      result.error = `no transcript segment within ${Math.round(segmentTimeoutMs / 1000)}s of going live (the bot was live; was anything audible in the room?)`;
+      result.error = `no transcript segment within ${segmentTimeoutMs / 1000}s of going live (the bot was live; was anything audible in the room?)`;
       return result;
     }
     result.segmentMs = Date.now() - started;
@@ -375,7 +375,7 @@ export function parseProbeArgs(argv: string[]): ProbeArgs | { error: string } {
   const seconds = (flag: string): number => {
     const v = take(flag);
     const n = Number(v);
-    if (!/^\d+$/.test(v) || n <= 0) {
+    if (!/^\d+(\.\d+)?$/.test(v) || n <= 0) {
       throw new Error(`${flag} must be a positive number of seconds`);
     }
     return n;

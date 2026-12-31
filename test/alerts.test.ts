@@ -602,7 +602,7 @@ describe("the watcher startQuorum starts", () => {
   it("warns on a disconnected adapter once the interval has passed", async () => {
     const lines: string[] = [];
     const h = await startHarness(
-      { QUORUM_METRICS_WATCH_S: "1" },
+      { QUORUM_METRICS_WATCH_S: "0.1" },
       async () => ({ discord: disconnectedDiscord() }),
       createLogger("info", (l) => lines.push(l)),
     );
@@ -624,7 +624,7 @@ describe("the watcher startQuorum starts", () => {
     );
     try {
       // Past the interval the enabled case warns in: nothing may appear.
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 150));
       expect(lines.some((l) => l.includes("metrics alert"))).toBe(false);
     } finally {
       await h.close();

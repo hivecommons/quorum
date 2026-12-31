@@ -319,6 +319,19 @@ function nonNegativeSeconds(env: Env, name: string, fallback: number): number {
   return n;
 }
 
+/** A positive number of seconds; fractions allowed so a window can be sub-second (tests). */
+function positiveSeconds(env: Env, name: string, fallback: number): number {
+  const raw = optional(env, name);
+  if (raw === undefined) {
+    return fallback;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(`${name} must be a positive number of seconds, got ${JSON.stringify(raw)}`);
+  }
+  return n;
+}
+
 /** Parses "host:port", "[v6]:port" or ":port" (loopback host). */
 export function parseListen(raw: string): { host: string; port: number } {
   const m = /^(?:\[([^\]]+)\]|([^:]*)):(\d{1,5})$/.exec(raw.trim());
@@ -532,7 +545,7 @@ export function loadConfig(env: Env = process.env): Config {
       "QUORUM_VEXA_RESYNC_RETRY_MS",
       DEFAULTS.vexaResyncRetryMs,
     ),
-    sseHeartbeatS: positiveInt(env, "QUORUM_SSE_HEARTBEAT_S", DEFAULTS.sseHeartbeatS),
+    sseHeartbeatS: positiveSeconds(env, "QUORUM_SSE_HEARTBEAT_S", DEFAULTS.sseHeartbeatS),
     sseStallDeadlineMs: nonNegativeInt(
       env,
       "QUORUM_SSE_STALL_DEADLINE_MS",
@@ -661,7 +674,7 @@ export function loadConfig(env: Env = process.env): Config {
       DEFAULTS.scheduleMaxPending,
     ),
     maxMeetings: positiveInt(env, "QUORUM_MAX_MEETINGS", DEFAULTS.maxMeetings),
-    metricsWatchS: nonNegativeInt(env, "QUORUM_METRICS_WATCH_S", DEFAULTS.metricsWatchS),
+    metricsWatchS: nonNegativeSeconds(env, "QUORUM_METRICS_WATCH_S", DEFAULTS.metricsWatchS),
     ...loadEgress(env),
     logLevel: parseLevel(optional(env, "QUORUM_LOG_LEVEL")),
   };
