@@ -483,8 +483,10 @@ transcription service and not at a proxy page or another API.
 ## TTS
 
 Logs: `discord: a sentence could not be synthesized; skipped`,
-`discord: speech playback failed`. Both carry `meeting_id` and the error in
-`error`, so a failure names its meeting when several are live.
+`discord: speech playback failed`, `discord: speech playback stalled; clip
+dropped` (a clip whose player neither finished nor errored — the safety timer
+cut it). All carry `meeting_id`; the first two also carry the error in `error`,
+so a failure names its meeting when several are live.
 
 1. The service is `vexa-tts:8880`. It selects `vexa-tts-gpu` on LKE and
    `vexa-tts` on hive-oke ([Which cluster](#which-cluster)):

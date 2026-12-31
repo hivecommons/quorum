@@ -288,6 +288,30 @@ describe("Discord speech", () => {
     expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
   });
 
+  it("counts a stalled clip the safety timer cuts: no idle, no error, one playback_error", async () => {
+    const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    await boot(ttsEnv(), {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields }),
+    });
+    const id = await joinDiscord();
+    tts.byInput.set(S1, { status: 200, body: clip(1) });
+    expect(await H().call("say", { meeting_id: id, text: S1 })).toMatchObject({ ok: true });
+    await until(() => player().played.length === 1);
+    // The clip is never finished and the player never errors: the safety timer is the only
+    // thing that ends it, and the stall is what the counter must now show (#545).
+    await until(() => warns.some((w) => w.msg.includes("playback stalled")), 8000);
+    const stalled = warns.filter((w) => w.msg.includes("playback stalled"));
+    expect(stalled).toHaveLength(1);
+    expect(stalled[0]?.fields).toMatchObject({ meeting_id: id });
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 1');
+    expect(metrics).toContain('quorum_tool_calls_total{tool="say",outcome="ok"} 1');
+    player().finish();
+  });
+
   it("names the meeting on every warn line of a say that fails after it answered ok", async () => {
     const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
     await boot(ttsEnv(), {

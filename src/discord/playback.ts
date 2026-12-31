@@ -325,9 +325,16 @@ function playClip(
   return new Promise((resolve) => {
     const idle = runtime.voice.PlayerIdle;
     let failure: string | undefined;
+    // Set only when the safety timer is what ended the clip: the player stalled without ever
+    // reaching idle or emitting error, a case no other count or log line covers (#545). A player
+    // error is marked by `failed` instead, so the adapter's own listener stays its only counter.
+    let stalled = false;
     const timer = setTimeout(
       () => {
-        failure ??= "the player did not finish the clip";
+        if (failure === undefined) {
+          failure = "the player did not finish the clip";
+          stalled = true;
+        }
         done();
       },
       frames.length * OPUS_FRAME_MS + PLAYBACK_GRACE_MS,
@@ -343,6 +350,14 @@ function playClip(
       player.off(idle, done);
       player.off("error", failed);
       stream.destroy();
+      if (stalled) {
+        // The queue moves on regardless, so the say call already answered ok and the connection
+        // stays Ready: this count and warn are the only trace of the line that was cut short.
+        ctx.opts.metrics?.sayDeliveryFailed("playback_error");
+        ctx.opts.log.warn("discord: speech playback stalled; clip dropped", {
+          meeting_id: meeting.id,
+        });
+      }
       resolve(failure);
     }
     player.once(idle, done);
