@@ -158,11 +158,12 @@ export async function playListeningTone(ctx: PlaybackContext, meeting: Meeting):
   try {
     live.toning = true;
     void playClip(ctx, meeting, live, upsampleToStereo48k(ctx.tonePcm())).then(
-      (failure) => {
+      ({ failure }) => {
         live.toning = false;
         if (failure === undefined) {
           ctx.opts.metrics?.sayTone("discord", "played");
         } else {
+          // A stalled tone lands here too, as one more drop the tone counter already covers.
           toneNotPlayed(ctx, meeting, failure);
         }
       },
@@ -270,7 +271,17 @@ async function playQueued(ctx: PlaybackContext, meeting: Meeting, live: Live): P
       // the fresh drain a later say starts; do not consume those clips here.
       if (gen !== live.speechGen) break;
       if (!pcm || ctx.live.get(meeting.id) !== live) continue;
-      await playClip(ctx, meeting, live, pcm);
+      const { stalled } = await playClip(ctx, meeting, live, pcm);
+      if (stalled) {
+        // The queue moves on regardless, so the say call already answered ok and the connection
+        // stays Ready: this count and warn are the only trace of the line that was cut short.
+        // Counted here rather than in playClip so a stalled listening tone, which plays through
+        // the same code, stays a say.tone drop and not a say delivery failure.
+        ctx.opts.metrics?.sayDeliveryFailed("playback_error");
+        ctx.opts.log.warn("discord: speech playback stalled; clip dropped", {
+          meeting_id: meeting.id,
+        });
+      }
       if (gen !== live.speechGen) break;
     }
   } finally {
@@ -283,16 +294,26 @@ async function playQueued(ctx: PlaybackContext, meeting: Meeting, live: Live): P
   }
 }
 
+/** How one clip's playback ended. */
+interface ClipOutcome {
+  /** Why the clip was not played; undefined when it was. */
+  readonly failure: string | undefined;
+  /** True when the safety timer is what ended the clip: the player stalled without reaching idle. */
+  readonly stalled: boolean;
+}
+
 /**
- * Plays one clip and resolves when the player is idle again (or a safety timeout passes), with
- * why the clip was not played; undefined when it was. Never rejects on a player failure.
+ * Plays one clip and resolves when the player is idle again (or a safety timeout passes) with
+ * why the clip was not played and whether the timer is what ended it. Never rejects on a player
+ * failure. Serves the speech queue and the listening tone alike, so it only reports a stall;
+ * each caller decides what the stall counts as.
  */
 function playClip(
   ctx: PlaybackContext,
   meeting: Meeting,
   live: Live,
   pcm: Buffer,
-): Promise<string | undefined> {
+): Promise<ClipOutcome> {
   const player = live.player as AudioPlayerLike;
   const { runtime } = ctx.opts;
   const frames = pcmFrames(pcm);
@@ -350,15 +371,7 @@ function playClip(
       player.off(idle, done);
       player.off("error", failed);
       stream.destroy();
-      if (stalled) {
-        // The queue moves on regardless, so the say call already answered ok and the connection
-        // stays Ready: this count and warn are the only trace of the line that was cut short.
-        ctx.opts.metrics?.sayDeliveryFailed("playback_error");
-        ctx.opts.log.warn("discord: speech playback stalled; clip dropped", {
-          meeting_id: meeting.id,
-        });
-      }
-      resolve(failure);
+      resolve({ failure, stalled });
     }
     player.once(idle, done);
     player.on("error", failed);

@@ -775,4 +775,25 @@ describe("Discord listening tone", () => {
     expect(text).toContain('quorum_say_tones_total{platform="discord",outcome="dropped"} 3');
     expect(text).toContain('quorum_say_tones_total{platform="discord",outcome="played"} 1');
   });
+
+  it("counts a stall as a tone drop, not a say delivery failure", async () => {
+    const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    await boot(ttsEnv(), {
+      ...silentLogger,
+      warn: (msg, fields) => warns.push({ msg, fields }),
+    });
+    const id = await joinDiscord();
+    expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
+    // The tone is never finished and the player never errors, so the safety timer ends it: the
+    // drop must stay a tone drop, not a speech stall counted as playback_error (#545).
+    await until(() => warns.some((w) => w.msg.includes("listening tone not played")), 8000);
+    expect(warns.filter((w) => w.msg.includes("playback stalled"))).toHaveLength(0);
+    expect(warns.filter((w) => w.msg.includes("listening tone not played"))).toHaveLength(1);
+    const metrics = await (
+      await fetch(H().q.url + "/metrics", { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(metrics).toContain('quorum_say_tones_total{platform="discord",outcome="dropped"} 1');
+    expect(metrics).toContain('quorum_say_delivery_failures_total{reason="playback_error"} 0');
+    player().finish();
+  });
 });

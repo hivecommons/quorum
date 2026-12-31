@@ -279,7 +279,7 @@ export class Metrics {
   );
   private readonly sayDeliveryFailures = new CounterFamily(
     "quorum_say_delivery_failures_total",
-    "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a clip the audio player could not play.",
+    "Spoken audio quorum did not deliver, by reason: a sentence skipped because its synthesis failed, or a speech clip the audio player could not play or never finished, so the playback safety timer cut it.",
   );
   private readonly sayTones = new CounterFamily(
     "quorum_say_tones_total",
