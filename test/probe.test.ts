@@ -142,16 +142,16 @@ describe("quorum probe", () => {
     const v = new FakeVexa();
     await v.start();
     const t = io();
-    const run = main(probeArgs(v, [`meet=${MEET}`], ["--active-timeout-s", "1"]), t.io);
+    const run = main(probeArgs(v, [`meet=${MEET}`], ["--active-timeout-s", "0.1"]), t.io);
     expect(await run).toBe(1);
-    // A custom bound rides the join as milliseconds too: 1 s -> 1000.
+    // A custom bound rides the join as milliseconds too: 0.1 s -> 100.
     const join = v.requests.find((r) => r.method === "POST" && r.path === "/bots")?.body as Record<
       string,
       unknown
     >;
-    expect(join.automatic_leave).toEqual({ max_wait_for_admission: 1_000 });
+    expect(join.automatic_leave).toEqual({ max_wait_for_admission: 100 });
     expect(t.text()).toContain("probe meet (google_meet): FAILED");
-    expect(t.text()).toContain("never went live within 1s");
+    expect(t.text()).toContain("never went live within 0.1s");
     // Even a failed target leaves and erases.
     const paths = v.requests.map((r) => `${r.method} ${r.path}`);
     expect(paths).toContain("DELETE /bots/google_meet/abc-defg-hij");
@@ -175,13 +175,13 @@ describe("quorum probe", () => {
     const v = new FakeVexa();
     await v.start();
     const t = io();
-    const run = main(probeArgs(v, [`meet=${MEET}`], ["--segment-timeout-s", "1"]), t.io);
+    const run = main(probeArgs(v, [`meet=${MEET}`], ["--segment-timeout-s", "0.1"]), t.io);
     await subscribed(v);
     v.broadcast(status(meeting("google_meet", "abc-defg-hij"), "active"));
     // A segment with no text is not transcript evidence.
     v.broadcast(segment(meeting("google_meet", "abc-defg-hij"), "   "));
     expect(await run).toBe(1);
-    expect(t.text()).toContain("no transcript segment within 1s");
+    expect(t.text()).toContain("no transcript segment within 0.1s");
     await v.stop();
   });
 
@@ -385,6 +385,19 @@ describe("quorum probe", () => {
         "positive number of seconds",
       ],
       [
+        [
+          "--vexa-url",
+          v.url,
+          "--vexa-key-file",
+          "k",
+          "--target",
+          `a=${MEET}`,
+          "--segment-timeout-s",
+          "1.2.3",
+        ],
+        "positive number of seconds",
+      ],
+      [
         ["--vexa-url", v.url, "--vexa-key-file", "/nonexistent", "--target", `a=${MEET}`],
         "cannot be read",
       ],
@@ -424,6 +437,24 @@ describe("quorum probe", () => {
       ]);
       expect(args.activeTimeoutS).toBe(30);
       expect(args.segmentTimeoutS).toBe(45);
+    }
+    // Fractions are accepted too, so a bound can be sub-second (tests).
+    const frac = parseProbeArgs([
+      "--vexa-url",
+      "http://127.0.0.1:18056",
+      "--vexa-key-file",
+      "/k",
+      "--target",
+      `meet=${MEET}`,
+      "--active-timeout-s",
+      "0.5",
+      "--segment-timeout-s",
+      "0.25",
+    ]);
+    expect(frac).not.toHaveProperty("error");
+    if (!("error" in frac)) {
+      expect(frac.activeTimeoutS).toBe(0.5);
+      expect(frac.segmentTimeoutS).toBe(0.25);
     }
   });
 

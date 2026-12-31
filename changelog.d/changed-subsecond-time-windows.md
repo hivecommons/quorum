@@ -1,0 +1,1 @@
+QUORUM_SSE_HEARTBEAT_S, QUORUM_METRICS_WATCH_S and the join probe's `--active-timeout-s`/`--segment-timeout-s` now accept fractional seconds (for example 0.1), the same change PR #515 made for the Discord watchdog and grace windows, so the probe, http and alerts tests no longer wait out whole-second windows in real time. Production defaults are unchanged.

@@ -27,7 +27,7 @@ function discordStub(connected: () => boolean): PlatformAdapter & { connected: (
 
 let h: Harness;
 beforeEach(async () => {
-  h = await startHarness({ QUORUM_SSE_HEARTBEAT_S: "1", QUORUM_MAX_BODY_BYTES: "2048" });
+  h = await startHarness({ QUORUM_SSE_HEARTBEAT_S: "0.1", QUORUM_MAX_BODY_BYTES: "2048" });
 });
 afterEach(() => h.close());
 
@@ -296,7 +296,7 @@ describe("HTTP surface", () => {
       channel_id: "222222",
     });
     expect(sse.events[1]).toEqual({ type: "state", meeting_id: other.id, state: "live" });
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 300));
     expect(sse.raw.some((b) => b === ": ping")).toBe(true);
     m.setState("failed", "declined");
     await sse.waitFor((e) => e.some((x) => x.reason === "declined"));
@@ -584,16 +584,16 @@ describe("SSE backpressure", () => {
   it("stops the heartbeat once the stream has ended, before close clears the interval", async () => {
     const rig = startStallRig({
       QUORUM_SSE_STALL_DEADLINE_MS: "0",
-      QUORUM_SSE_HEARTBEAT_S: "1",
+      QUORUM_SSE_HEARTBEAT_S: "0.1",
     });
     try {
-      await sleep(1200);
+      await sleep(300);
       expect(rig.res.chunks.filter((c) => c === ": ping\n\n").length).toBeGreaterThanOrEqual(1);
       // end() reaches close asynchronously once its data has flushed; a heartbeat in that
       // window would write to a stream that is already over.
       rig.res.writableEnded = true;
       const pings = rig.res.chunks.filter((c) => c === ": ping\n\n").length;
-      await sleep(1200);
+      await sleep(300);
       expect(rig.res.chunks.filter((c) => c === ": ping\n\n")).toHaveLength(pings);
     } finally {
       await rig.close();
