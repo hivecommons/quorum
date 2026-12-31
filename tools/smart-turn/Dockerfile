@@ -14,7 +14,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY server.py score.py fetch-model.sh ./
-# Pinned model (BSD-2-Clause); fetch-model.sh verifies the SHA-256.
+# Pinned model (BSD-2-Clause); fetch-model.sh retries transient model-host errors (#552)
+# and verifies the SHA-256.
 RUN ./fetch-model.sh /app
 
 # Nothing at runtime needs root (#505): the model is fetched at build time, the port is

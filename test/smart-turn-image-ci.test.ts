@@ -16,6 +16,10 @@ const requirements = readFileSync(
   new URL("../tools/smart-turn/requirements.txt", import.meta.url),
   "utf8",
 );
+const fetchModel = readFileSync(
+  new URL("../tools/smart-turn/fetch-model.sh", import.meta.url),
+  "utf8",
+);
 
 describe("smart-turn sidecar image CI", () => {
   it("builds the tools/smart-turn image", () => {
@@ -74,5 +78,17 @@ describe("smart-turn sidecar image CI", () => {
     for (const pin of ["numpy==", "onnxruntime==", "transformers=="]) {
       expect(requirements).toContain(`\n${pin}`);
     }
+  });
+
+  it("retries the model download on transient errors (#552)", () => {
+    // The fetch runs only when the image layer cache is cold (#511), so a bare
+    // curl -fsSL made one transient model-host error — an HTTP 504 in the observed
+    // failure — fail the whole CI smart-turn job for an otherwise-unrelated commit.
+    // --retry alone covers curl's transient HTTP responses (408/429/5xx);
+    // --retry-all-errors also covers one-off network faults (resets, timeouts).
+    // The SHA-256 check on the following lines still fails the build on corruption.
+    expect(fetchModel).toMatch(
+      /curl -fsSL --retry \d+ --retry-delay \d+ --retry-all-errors "\$url" -o "\$file"/,
+    );
   });
 });
