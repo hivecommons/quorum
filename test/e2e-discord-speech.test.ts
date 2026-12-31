@@ -290,7 +290,8 @@ describe("Discord speech", () => {
 
   it("counts a stalled clip the safety timer cuts: no idle, no error, one playback_error", async () => {
     const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
-    await boot(ttsEnv(), {
+    // A 100 ms grace keeps the safety timer's cut quick instead of waiting out the 5 s default.
+    await boot({ ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" }, {
       ...silentLogger,
       warn: (msg, fields) => warns.push({ msg, fields }),
     });
@@ -300,7 +301,7 @@ describe("Discord speech", () => {
     await until(() => player().played.length === 1);
     // The clip is never finished and the player never errors: the safety timer is the only
     // thing that ends it, and the stall is what the counter must now show (#545).
-    await until(() => warns.some((w) => w.msg.includes("playback stalled")), 8000);
+    await until(() => warns.some((w) => w.msg.includes("playback stalled")));
     const stalled = warns.filter((w) => w.msg.includes("playback stalled"));
     expect(stalled).toHaveLength(1);
     expect(stalled[0]?.fields).toMatchObject({ meeting_id: id });
@@ -778,7 +779,8 @@ describe("Discord listening tone", () => {
 
   it("counts a stall as a tone drop, not a say delivery failure", async () => {
     const warns: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
-    await boot(ttsEnv(), {
+    // A 100 ms grace keeps the safety timer's cut quick instead of waiting out the 5 s default.
+    await boot({ ...ttsEnv(), QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" }, {
       ...silentLogger,
       warn: (msg, fields) => warns.push({ msg, fields }),
     });
@@ -786,7 +788,7 @@ describe("Discord listening tone", () => {
     expect(await H().call("say.tone", { meeting_id: id })).toEqual({ ok: true, played: true });
     // The tone is never finished and the player never errors, so the safety timer ends it: the
     // drop must stay a tone drop, not a speech stall counted as playback_error (#545).
-    await until(() => warns.some((w) => w.msg.includes("listening tone not played")), 8000);
+    await until(() => warns.some((w) => w.msg.includes("listening tone not played")));
     expect(warns.filter((w) => w.msg.includes("playback stalled"))).toHaveLength(0);
     expect(warns.filter((w) => w.msg.includes("listening tone not played"))).toHaveLength(1);
     const metrics = await (

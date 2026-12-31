@@ -65,6 +65,7 @@ export const DEFAULTS = {
   discordRequestTtlS: 300,
   discordAudioWatchdogS: 90,
   discordGatewayGraceS: 30,
+  discordPlaybackGraceMs: 5000,
   transcribeModel: "whisper-1",
   transcribeTimeoutMs: 60_000,
   transcribeMaxAttempts: 4,
@@ -209,6 +210,12 @@ export interface Config {
    * the grace keeps a brief reconnect from flapping quorum_adapter_connected.
    */
   discordGatewayGraceS: number;
+  /**
+   * How long a Discord speech clip or listening tone may run past its own length before the
+   * playback safety timer cuts it (QUORUM_DISCORD_PLAYBACK_GRACE_MS; fractions allowed so a
+   * test can shrink it). A player that neither finishes nor errors within the grace is stalled.
+   */
+  discordPlaybackGraceMs: number;
   transcribeTimeoutMs: number;
   transcribeMaxAttempts: number;
   transcribeBackoffBaseMs: number;
@@ -306,15 +313,18 @@ function nonNegativeInt(env: Env, name: string, fallback: number): number {
   return n;
 }
 
-/** A non-negative number of seconds; fractions allowed so a window can be sub-second (tests). */
-function nonNegativeSeconds(env: Env, name: string, fallback: number): number {
+/**
+ * A non-negative number of seconds (or of `unit`); fractions allowed so a window can be
+ * sub-second (tests).
+ */
+function nonNegativeSeconds(env: Env, name: string, fallback: number, unit = "seconds"): number {
   const raw = optional(env, name);
   if (raw === undefined) {
     return fallback;
   }
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) {
-    throw new Error(`${name} must be a non-negative number of seconds, got ${JSON.stringify(raw)}`);
+    throw new Error(`${name} must be a non-negative number of ${unit}, got ${JSON.stringify(raw)}`);
   }
   return n;
 }
@@ -586,6 +596,12 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_DISCORD_GATEWAY_GRACE_S",
       DEFAULTS.discordGatewayGraceS,
+    ),
+    discordPlaybackGraceMs: nonNegativeSeconds(
+      env,
+      "QUORUM_DISCORD_PLAYBACK_GRACE_MS",
+      DEFAULTS.discordPlaybackGraceMs,
+      "milliseconds",
     ),
     transcribeTimeoutMs: positiveInt(
       env,

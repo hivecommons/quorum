@@ -115,6 +115,7 @@ describe("loadConfig", () => {
       companionWatchdogS: 300,
       discordAudioWatchdogS: 90,
       discordGatewayGraceS: 30,
+      discordPlaybackGraceMs: 5000,
       transcribeModel: "whisper-1",
       ttsModel: "tts-1",
     });
@@ -161,6 +162,21 @@ describe("loadConfig", () => {
     expect(loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "0" }).discordGatewayGraceS).toBe(0);
     expect(() => loadConfig({ QUORUM_DISCORD_GATEWAY_GRACE_S: "-1" })).toThrow(
       /QUORUM_DISCORD_GATEWAY_GRACE_S must be a non-negative number/,
+    );
+  });
+
+  it("reads the playback grace override, and fractions shrink it for tests", () => {
+    expect(loadConfig({ QUORUM_DISCORD_PLAYBACK_GRACE_MS: "100" }).discordPlaybackGraceMs).toBe(
+      100,
+    );
+    expect(loadConfig({ QUORUM_DISCORD_PLAYBACK_GRACE_MS: "0.5" }).discordPlaybackGraceMs).toBe(
+      0.5,
+    );
+    expect(() => loadConfig({ QUORUM_DISCORD_PLAYBACK_GRACE_MS: "-1" })).toThrow(
+      /QUORUM_DISCORD_PLAYBACK_GRACE_MS must be a non-negative number of milliseconds/,
+    );
+    expect(() => loadConfig({ QUORUM_DISCORD_PLAYBACK_GRACE_MS: "x" })).toThrow(
+      /QUORUM_DISCORD_PLAYBACK_GRACE_MS/,
     );
   });
 

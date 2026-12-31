@@ -19,9 +19,6 @@ import type { AudioPlayerLike } from "./types.js";
  * out of adapter.ts (#338); the functions take the adapter's state through a PlaybackContext.
  */
 
-/** Extra time a clip may take past its own length before the queue moves on regardless. */
-const PLAYBACK_GRACE_MS = 5000;
-
 /** What the playback code needs from the adapter that owns the meetings. */
 export interface PlaybackContext {
   readonly opts: DiscordAdapterOptions;
@@ -358,7 +355,7 @@ function playClip(
         }
         done();
       },
-      frames.length * OPUS_FRAME_MS + PLAYBACK_GRACE_MS,
+      frames.length * OPUS_FRAME_MS + ctx.opts.config.discordPlaybackGraceMs,
     );
     timer.unref();
     // The player reports a broken stream here and then goes idle; the adapter's own listener
