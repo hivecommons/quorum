@@ -58,6 +58,7 @@ describe("workflow action pins", () => {
       "quorum-cert-expiry.yml",
       "quorum-join-probe.yml",
       "quorum-scan-vexa.yml",
+      "quorum-versitygw-release.yml",
       "release.yml",
       "selfhost-smoke.yml",
     ]);

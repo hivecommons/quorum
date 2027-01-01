@@ -47,8 +47,8 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: versitygw
-          # v1.10.0, multi-arch index (linux/amd64, linux/arm64).
-          image: docker.io/versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316
+          # v1.12.0, multi-arch index (linux/amd64, linux/arm64).
+          image: docker.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
           args: ["--port", ":7070", "--health", "/health", "--quiet", "posix", "/data"]
           env:
             - name: ROOT_ACCESS_KEY_ID
@@ -118,7 +118,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: create-bucket
-          image: docker.io/versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316
+          image: docker.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
           command: ["/bin/sh", "-c"]
           args:
             - |

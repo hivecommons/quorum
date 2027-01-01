@@ -1,0 +1,37 @@
+# quorum-versitygw-release: alerts when the digest-pinned deployment lags upstream's latest
+# stable versitygw release. Dependabot cannot watch image pins embedded in raw YAML manifests,
+# so the failed scheduled run is the alert.
+name: quorum-versitygw-release
+
+on:
+  schedule:
+    - cron: "53 7 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quorum-versitygw-release.yml
+      - .github/scripts/versitygw-release-check.sh
+      - .github/scripts/versitygw-release-check.test.sh
+      - deploy/base/versitygw.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quorum-versitygw-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Self-test the release check
+        run: bash .github/scripts/versitygw-release-check.test.sh
+      - name: Compare the deployment pin with the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/versitygw-release-check.sh

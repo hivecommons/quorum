@@ -1,0 +1,1 @@
+- The in-cluster S3 gateway is now pinned to `docker.io/versity/versitygw:v1.12.0` (verified manifest-list digest), applying upstream fixes for five security advisories affecting 1.10.0, and a scheduled workflow now fails when the deployment falls behind the latest stable upstream release (#570).
