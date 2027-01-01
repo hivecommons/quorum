@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformAdapter } from "../src/adapter.js";
+import type { CompanionAdapter } from "../src/companion/adapter.js";
 import { loadConfig } from "../src/config.js";
 import { bearerMatches, createHttpServer } from "../src/http.js";
 import { createLogger, type Logger } from "../src/log.js";
@@ -659,5 +661,226 @@ describe("SSE backpressure", () => {
     } finally {
       await rig.close();
     }
+  });
+});
+
+/**
+ * Last-resort SSE stall races (#557): the heartbeat noting backpressure, close clearing a
+ * pending stall timer, and a deadline firing after the response was already destroyed.
+ */
+describe("SSE stall races", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("notes backpressure when the heartbeat's ping is refused, and drops the stream", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "50",
+      QUORUM_SSE_HEARTBEAT_S: "0.05",
+    });
+    try {
+      // No event is written: only the heartbeat meets the full socket.
+      rig.res.setFull(true);
+      await sleep(250);
+      expect(rig.res.chunks).toContain(": ping\n\n");
+      const warns = rig.lines.filter((l) => l.msg === "sse client stalled");
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ level: "warn", scope: "all", deadline_ms: 50 });
+      expect(rig.res.destroyed).toBe(true);
+      expect(rig.metrics.render()).toContain("quorum_sse_stalled_disconnects_total 1");
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("clears a pending stall timer on close, so the deadline never fires afterwards", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "50",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.res.setFull(true);
+      rig.emit(stateEvent("live"));
+      expect(rig.lines.filter((l) => l.msg === "sse client stalled")).toHaveLength(1);
+      // The consumer's socket closes while the stall is pending. The fake still reads as not
+      // destroyed and still needs a drain, so a timer that outlived close would drop it.
+      rig.res.emit("close");
+      await sleep(120);
+      expect(rig.lines.filter((l) => l.msg === "sse client dropped after stall")).toHaveLength(0);
+      const text = rig.metrics.render();
+      expect(text).toContain("quorum_sse_stalled_disconnects_total 0");
+      expect(text).toContain('quorum_sse_clients{scope="all"} 0');
+    } finally {
+      rig.res.destroyed = true; // close already ran its cleanup once
+      await rig.close();
+    }
+  });
+
+  it("does nothing when the deadline fires after the response was destroyed", async () => {
+    const rig = startStallRig({
+      QUORUM_SSE_STALL_DEADLINE_MS: "50",
+      QUORUM_SSE_HEARTBEAT_S: "3600",
+    });
+    try {
+      rig.res.setFull(true);
+      rig.emit(stateEvent("live"));
+      // Destroyed, but its close event has not reached the stream yet (Node emits it on a
+      // later tick): the deadline must not count a drop or destroy it a second time.
+      const destroy = vi.spyOn(rig.res, "destroy");
+      rig.res.destroyed = true;
+      await sleep(120);
+      expect(destroy).not.toHaveBeenCalled();
+      expect(rig.lines.filter((l) => l.msg === "sse client dropped after stall")).toHaveLength(0);
+      expect(rig.metrics.render()).toContain("quorum_sse_stalled_disconnects_total 0");
+    } finally {
+      rig.res.emit("close");
+      await rig.close();
+    }
+  });
+});
+
+describe("HTTP last-resort error answers", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function loggedHarness(): Promise<{ h2: Harness; lines: Record<string, unknown>[] }> {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    return { h2: await startHarness({}, undefined, log), lines };
+  }
+
+  const initialize = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "t", version: "0" },
+    },
+  });
+
+  it("answers a JSON-RPC -32603 internal error when the MCP transport fails", async () => {
+    const { h2, lines } = await loggedHarness();
+    try {
+      vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockRejectedValue(
+        new Error("transport exploded"),
+      );
+      const r = await rawRequest("POST", "/mcp", initialize, true, h2);
+      expect(r.status).toBe(500);
+      expect(JSON.parse(r.text)).toEqual({
+        jsonrpc: "2.0",
+        error: { code: -32603, message: "internal error" },
+        id: null,
+      });
+      expect(lines.filter((l) => l.msg === "mcp request failed")).toEqual([
+        expect.objectContaining({ level: "error", error: "Error: transport exploded" }),
+      ]);
+    } finally {
+      await h2.close();
+    }
+  });
+
+  it("only ends the response when the MCP transport fails after sending headers", async () => {
+    const { h2, lines } = await loggedHarness();
+    try {
+      vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockImplementation(
+        async (_req, res) => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.write("partial");
+          throw new Error("failed mid-answer");
+        },
+      );
+      const r = await rawRequest("POST", "/mcp", initialize, true, h2);
+      // The connection closes cleanly with what was already sent, and nothing is written twice.
+      expect(r.status).toBe(200);
+      expect(r.text).toBe("partial");
+      expect(lines.filter((l) => l.msg === "mcp request failed")).toHaveLength(1);
+    } finally {
+      await h2.close();
+    }
+  });
+
+  interface CompanionRig {
+    url: string;
+    lines: Record<string, unknown>[];
+    companionId: string;
+    discordId: string;
+    close(): Promise<void>;
+  }
+
+  /** A listening server with a stub companion adapter and one companion and one Discord meeting. */
+  async function startCompanionRig(adapter: Partial<CompanionAdapter>): Promise<CompanionRig> {
+    const lines: Record<string, unknown>[] = [];
+    const log = createLogger("debug", (l) => lines.push(JSON.parse(l) as Record<string, unknown>));
+    const registry = new Registry(60_000);
+    const companionMeeting = new Meeting({ platform: "companion", bufferSize: 5, state: "live" });
+    const discordMeeting = new Meeting({ platform: "discord", bufferSize: 5, state: "live" });
+    registry.add(companionMeeting);
+    registry.add(discordMeeting);
+    const server = createHttpServer({
+      quorum: { registry } as unknown as Quorum,
+      config: loadConfig({ QUORUM_LISTEN: "127.0.0.1:0", QUORUM_JOIN_NOTICE: "off" }),
+      log,
+      token: TOKEN,
+      companion: adapter as CompanionAdapter,
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address() as { port: number };
+    return {
+      url: `http://127.0.0.1:${addr.port}`,
+      lines,
+      companionId: companionMeeting.id,
+      discordId: discordMeeting.id,
+      close: () => new Promise((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  const get = (url: string) => fetch(url, { headers: { Authorization: `Bearer ${TOKEN}` } });
+
+  it("answers a companion adapter's unexpected error with a logged 500", async () => {
+    const rig = await startCompanionRig({
+      outbox: () => {
+        throw new Error("adapter bug");
+      },
+    });
+    try {
+      const r = await get(`${rig.url}/companion/outbox?meeting_id=${rig.companionId}`);
+      expect(r.status).toBe(500);
+      expect(await r.json()).toEqual({ error: "internal error" });
+      expect(rig.lines.filter((l) => l.msg === "companion request failed")).toEqual([
+        expect.objectContaining({ level: "error", error: "Error: adapter bug" }),
+      ]);
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("refuses a companion route naming a meeting of another platform with a 400", async () => {
+    const outbox = vi.fn();
+    const rig = await startCompanionRig({ outbox });
+    try {
+      const r = await get(`${rig.url}/companion/outbox?meeting_id=${rig.discordId}`);
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({
+        error: `meeting ${rig.discordId} is not a companion meeting`,
+      });
+      expect(outbox).not.toHaveBeenCalled();
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it("destroys a client-error socket that can no longer take the raw 400", () => {
+    const server = createHttpServer({
+      quorum: { registry: new Registry(60_000) } as unknown as Quorum,
+      config: loadConfig({ QUORUM_LISTEN: "127.0.0.1:0", QUORUM_JOIN_NOTICE: "off" }),
+      log: createLogger("debug", () => undefined),
+      token: TOKEN,
+    });
+    const socket = { writable: false, remoteFamily: "IPv4", end: vi.fn(), destroy: vi.fn() };
+    const err = Object.assign(new Error("Parse Error"), { code: "HPE_INVALID_METHOD" });
+    server.emit("clientError", err, socket);
+    expect(socket.destroy).toHaveBeenCalledTimes(1);
+    expect(socket.end).not.toHaveBeenCalled();
   });
 });
