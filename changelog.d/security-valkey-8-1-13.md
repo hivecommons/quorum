@@ -1,0 +1,1 @@
+- The meeting service's valkey (Redis-compatible cache/queue) image is now pinned to `8.1.13-alpine`, the upstream release marked "apply as soon as possible" that fixes CVE-2026-125939, CVE-2026-125941, CVE-2026-125944 and CVE-2026-125945, instead of `8.1.11-alpine` (#563).
