@@ -65,6 +65,12 @@ Without `--token` the server refuses to start unless `--insecure`
 (`SMART_TURN_ALLOW_UNAUTHENTICATED=1`) is given; the token can also come from
 `SMART_TURN_TOKEN`. The bind defaults to `127.0.0.1`.
 
+The decision cutoff is `--threshold` / `SMART_TURN_THRESHOLD`, default `0.5`: a turn
+counts as complete when the model's probability meets it, and the server refuses values
+outside 0..=1 at startup (`--threshold must be in 0..=1`). Consult the threshold table
+in "Scorecard" before re-running the spike, so the cutoff is a deliberate pick rather
+than the silent default. In Docker the same knob is `-e SMART_TURN_THRESHOLD=...`.
+
 Tests (the model shape test needs `SMART_TURN_MODEL`; the `fixture/prepare.sh` tests need
 `ffmpeg`, `ffprobe` and `jq`, and are skipped without them outside CI):
 
