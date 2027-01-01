@@ -55,7 +55,7 @@ are on upstream `main`, and upstream publishes control-plane images only for rel
 | agent-api, agent-worker (pinned, unused) | `ghcr.io/hivecommons/vexa-agent-api`, `vexa-agent-worker` `:main-a985e08-quorum` |
 | mcp (pinned, disabled)                   | `ghcr.io/hivecommons/vexa-mcp:main-a985e08-quorum`                               |
 | postgres                                 | `docker.io/library/postgres:17.12-alpine`                                        |
-| redis                                    | `docker.io/valkey/valkey:8.1.11-alpine`                                          |
+| redis                                    | `docker.io/valkey/valkey:8.1.13-alpine`                                          |
 | S3                                       | `docker.io/versity/versitygw:v1.10.0`                                            |
 | TTS (not Vexa; upstream image)           | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`                                      |
 | web search (not Vexa; upstream image)    | `docker.io/searxng/searxng:2026.11.15-2d500cb6b`                                 |
