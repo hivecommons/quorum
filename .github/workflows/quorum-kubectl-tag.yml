@@ -1,0 +1,35 @@
+# quorum-kubectl-tag: alerts when the digest-pinned tls-sync CronJob lags the newest alpine/kubectl
+# tag within one minor of the cluster's Kubernetes version. Dependabot cannot watch image pins
+# embedded in raw YAML manifests, so the failed scheduled run is the alert.
+name: quorum-kubectl-tag
+
+on:
+  schedule:
+    - cron: "53 8 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quorum-kubectl-tag.yml
+      - .github/scripts/kubectl-tag-check.sh
+      - .github/scripts/kubectl-tag-check.test.sh
+      - deploy/hive-oke/mail/tls-sync.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quorum-kubectl-tag-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Self-test the tag check
+        run: bash .github/scripts/kubectl-tag-check.test.sh
+      - name: Compare the tls-sync pin with the newest in-skew tag
+        run: bash .github/scripts/kubectl-tag-check.sh

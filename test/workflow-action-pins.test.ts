@@ -57,6 +57,7 @@ describe("workflow action pins", () => {
       "parakeet-tools.yml",
       "quorum-cert-expiry.yml",
       "quorum-join-probe.yml",
+      "quorum-kubectl-tag.yml",
       "quorum-scan-vexa.yml",
       "quorum-versitygw-release.yml",
       "release.yml",
