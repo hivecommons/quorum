@@ -78,10 +78,10 @@ regex_escape() { # a literal string as an ERE
   printf '%s' "$1" | sed 's/[][\.|$(){}?+*^\\]/\\&/g'
 }
 
-image_refs() { # <image> <file>: every `image: <ref>` mention, tag-and-digest pinned
+image_refs() { # <image> <file>: every `image: <ref>` mention of the image, pinned or not
   local pattern
   pattern="$(regex_escape "$1")"
-  grep -ohE "${pattern}:[^[:space:]\"']+@sha256:[0-9a-f]{64}" "$2" 2>/dev/null || true
+  grep -ohE "${pattern}:[^[:space:]\"']+" "$2" 2>/dev/null || true
 }
 
 tag_digests() { # <tag> <file>: the distinct digests the file pins for <tag>
@@ -92,13 +92,22 @@ tag_digests() { # <tag> <file>: the distinct digests the file pins for <tag>
 
 # pinned_tag <label> <image> <file>...: succeeds and sets PIN_TAG to the one tag every
 # site agrees on; fails (after a STALE line) when a site is unpinned or the sites disagree.
+# Every mention is validated individually, the way the versitygw-only check did: a grep
+# for already-pinned refs alone would let one unpinned site float silently beside a
+# pinned one.
 pinned_tag() {
   local label="$1" image="$2"
   shift 2
-  local refs tags
+  local refs unpinned tags pattern
   refs="$(for f in "$@"; do image_refs "$image" "$root/$f"; done)"
   if [ -z "$refs" ]; then
-    stale "$label: no tag-and-digest pin for $image found in $*"
+    stale "$label: no mention of $image found in $*"
+    return 1
+  fi
+  pattern="$(regex_escape "$image")"
+  unpinned="$(printf '%s\n' "$refs" | grep -vE "^${pattern}:[^:@]+@sha256:[0-9a-f]{64}$" || true)"
+  if [ -n "$unpinned" ]; then
+    stale "$label: $image is not tag-and-digest pinned at every site: $(printf '%s' "$unpinned" | tr '\n' ' ')"
     return 1
   fi
   tags="$(printf '%s\n' "$refs" | sed -E 's/^.*:([^:@]+)@sha256:[0-9a-f]{64}$/\1/' | sort -u)"
@@ -131,6 +140,18 @@ check_release() {
 check_release_tag_shape() {
   if [[ ! "$2" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     stale "$1: latest-release lookup returned an unexpected tag: ${2:-<empty>}"
+    return 1
+  fi
+}
+
+# check_timestamp <label> <value>: a Docker Hub push time that is not an ISO-8601 UTC
+# timestamp fails the run rather than feeding the lag arithmetic, where an unparseable
+# time yields an empty epoch that parses as a unary minus and would pass the freshness
+# window (fail-open).
+check_timestamp() {
+  local iso8601_utc='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+  if [[ ! "$2" =~ $iso8601_utc ]]; then
+    stale "$1: not an ISO-8601 UTC timestamp: ${2:-<empty>}"
     return 1
   fi
 }
@@ -236,6 +257,11 @@ if pinned_tag searxng "docker.io/searxng/searxng" deploy/base/searxng.yaml; then
     stale "searxng: the Docker Hub tags lookup came back unusable"
   elif [ -z "$searxng_pinned_time" ]; then
     stale "searxng: pinned build $searxng_pinned is not among the newest 100 Docker Hub builds, so it is older than the ${searxng_max_lag}-day freshness window"
+  elif ! check_timestamp "searxng: newest build's push time" "$searxng_newest" \
+    || ! check_timestamp "searxng: pinned build's push time" "$searxng_pinned_time"; then
+    # check_timestamp already recorded the STALE line; skipping the arithmetic keeps the
+    # check fail-closed instead of dating an unparseable timestamp.
+    :
   else
     searxng_lag=$(( ($(date -ud "$searxng_newest" +%s) - $(date -ud "$searxng_pinned_time" +%s)) / 86400 ))
     if [ "$searxng_lag" -le "$searxng_max_lag" ]; then
