@@ -9,6 +9,7 @@ import type { Transcriber } from "../transcribe.js";
 import type { TtsClient } from "../tts.js";
 import type { Segmenter } from "./segmenter.js";
 import type { CompanionTone } from "./tone.js";
+import type { TranscribeQueue } from "./transcribe-queue.js";
 
 export const COMPANION_CHANNELS = ["call", "mic"] as const;
 export type CompanionChannel = (typeof COMPANION_CHANNELS)[number];
@@ -192,8 +193,8 @@ export interface Live {
   polledAt: number | undefined;
   /** The listening tone waiting to be fetched, and the count of what became of each one. */
   tone: CompanionTone;
-  /** Transcriptions run one after another so segments stay in spoken order. */
-  chain: Promise<void>;
+  /** Transcriptions run one after another so segments stay in spoken order, capped and drained. */
+  queue: TranscribeQueue;
   /** Joined with speech_allowed: say hands lines to the companion to play. */
   speechAllowed: boolean;
   /** Last spoken clip id handed out. */

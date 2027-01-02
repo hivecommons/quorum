@@ -53,6 +53,22 @@ export interface OpenUtterance extends Utterance {
   trailingSilenceMs: number;
 }
 
+/**
+ * The open utterance with digital silence added until it is followed by the full `silenceMs`, the
+ * clip the utterance would be sent as once it ended. Whisper given a clip that stops right after
+ * the last word tends to invent a continuation.
+ */
+export function padToEnd(open: OpenUtterance, silenceMs: number): Int16Array {
+  const missingMs = silenceMs - open.trailingSilenceMs;
+  if (missingMs <= 0) {
+    return open.samples;
+  }
+  const pad = Math.round((missingMs * COMPANION_SAMPLE_RATE) / MS_PER_S);
+  const out = new Int16Array(open.samples.length + pad);
+  out.set(open.samples);
+  return out;
+}
+
 function samplesToMs(n: number): number {
   return (n / COMPANION_SAMPLE_RATE) * MS_PER_S;
 }
