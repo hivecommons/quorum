@@ -47,7 +47,7 @@ and `state`, so a meeting's whole lifecycle is in the logs without an
 
 | Signal                                                                            | What people see                                                                                      | Go to                             |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `quorum_http_unauthorized_total` rising                                           | Every route refuses its clients while `/healthz` stays green                                         | [Auth](#auth)                     |
+| `quorum_http_unauthorized_total` rising                                           | Every token-guarded route refuses its clients while `/healthz` and `/readyz` stay green              | [Auth](#auth)                     |
 | `quorum_http_client_errors_total` rising                                          | Clients cannot connect at all: their requests die at the HTTP parser before any route runs           | [HTTP listener](#http-listener)   |
 | `quorum_mcp_requests_rejected_total` rising with `quorum_tool_calls_total` flat   | Hive and the agents go quiet: their MCP requests never become tool calls                             | [MCP transport](#mcp-transport)   |
 | `quorum_egress_tunnel_failures_total` rising                                      | Every upstream can fail at once: transcript, voice, chat and joins                                   | [Egress proxy](#egress-proxy)     |
@@ -269,8 +269,11 @@ zero after a restart.
 
 Logs: `unauthorized request` (at most one line a minute while it continues).
 
-Every route except `/healthz` needs the bearer token from the file named by
-`QUORUM_TOKEN_FILE`. A rising `quorum_http_unauthorized_total` means the token
+Every route except `/healthz` and `/readyz` needs the bearer token from the
+file named by `QUORUM_TOKEN_FILE`; neither of the two ever tests it, so a
+tokenless `/readyz` 200 is not evidence the token matches, and a supervisor's
+readiness probe keeps answering through a token incident. A rising
+`quorum_http_unauthorized_total` means the token
 quorum holds no longer matches the one a client presents — rotated, revoked or
 miswritten — so quorum refuses that client on every route. An all-401 quorum
 otherwise looks idle: no tool calls, no companion rejections, no upstream
