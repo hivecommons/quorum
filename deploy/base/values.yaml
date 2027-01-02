@@ -3,7 +3,7 @@
 # both to helm, the environment's file winning per key) and carries only what differs: the node
 # arch (runtime.nodeSelector) and the storage classes of the two stateful services.
 #
-# Chart: deploy/helm/charts/vexa from hivecommons/vexa main at commit a985e08c91e587ba83b491d2cbb164288bd42414 (chart 0.13.4,
+# Chart: deploy/helm/charts/vexa from hivecommons/vexa main at commit 58369023793a45d4e5b2ef77de750d4356587091 (chart 0.13.4,
 # appVersion 0.13.4). Install with an environment's ./install.sh, which also creates the Secrets
 # and applies the manifests rendered from that environment's kustomization.
 #
@@ -22,7 +22,7 @@
 # ---- Quorum deployment knobs (read by install.sh, ignored by the chart) ----
 quorum:
   # The hivecommons/vexa commit the chart is taken from and every Vexa image is built from.
-  vexaCommit: a985e08c91e587ba83b491d2cbb164288bd42414
+  vexaCommit: 58369023793a45d4e5b2ef77de750d4356587091
   # Most meeting-bot Pods that may run at once in `meetings`. Enforced twice:
   #   1. ResourceQuota `meetings-quota`: pods = controlPlanePods + maxConcurrentBots
   #      (bot Pods are bare Pods the runtime creates, so a quota cannot select only them);
@@ -80,13 +80,13 @@ mcp:
   enabled: false
   image:
     repository: ghcr.io/hivecommons/vexa-mcp
-    tag: main-a985e08-quorum@sha256:59760fe48d4bca01b16da7e634750a258b864b603828e0268605c6e7ec38cb51
+    tag: main-5836902-quorum@sha256:1040fb5022009548e42bbac98096e361d2dc93b83be0b02bf67f6554f6b89cc0
 
 gateway:
   replicaCount: 2
   image:
     repository: ghcr.io/hivecommons/vexa-gateway
-    tag: main-a985e08-quorum@sha256:d218a5cb5f71912c2a863ee07539cb5ed226540a7d4e412729c36ee46ceb3d5a
+    tag: main-5836902-quorum@sha256:eb578fe62c234ccf85f022baa2343423322c77a0eb92f92b271ef6239d5a2d89
   service:
     type: ClusterIP
 
@@ -94,13 +94,13 @@ adminApi:
   replicaCount: 2
   image:
     repository: ghcr.io/hivecommons/vexa-admin-api
-    tag: main-a985e08-quorum@sha256:48ced34fdca695e831e3f8242e15e799045912f08d9f2ebf56f1686df5378002
+    tag: main-5836902-quorum@sha256:98e19e561dce2d55c2ce178916a7e493146897e29e727175536cefb27a6334dc
 
 meetingApi:
   replicaCount: 2
   image:
     repository: ghcr.io/hivecommons/vexa-meeting-api
-    tag: main-a985e08-quorum@sha256:3f1b4dc5fd656d5a41dadfde9f048f98c0138377e706e592a576b83051ab42b1
+    tag: main-5836902-quorum@sha256:e14cdc01a9f48dbf71b8b7fc383a1cbe8d6ed0908cb5663149a9c08fc528f1cb
   # Participants see this name; it says the bot takes notes (RFC: behaviour in the meeting).
   defaultBotName: "Hive notes (AI notetaker)"
   transcriptionServiceUrl: http://vexa-transcription:8000
@@ -125,16 +125,16 @@ runtime:
   replicaCount: 1
   image:
     repository: ghcr.io/hivecommons/vexa-runtime
-    tag: main-a985e08-quorum@sha256:7a53df9496b5161955fab2d01e543e454dc7425a792a91cfbfffb8ea352e7bac
+    tag: main-5836902-quorum@sha256:7e718d9a9e725eca563e217f04be7557b11634001c14cb9c3e1f2145bc9c0a84
   # The meeting bot, from the same commit as everything else (hivecommons/vexa#15: lines are
   # synthesized and played sentence by sentence from a per-sentence cache, the microphone is
   # opened once at join and carries only the speech clip, the Meet final follows the pause by
   # one transcription round trip, Teams utterances cross whole and Teams chat text is typed in
   # and checked before send). install.sh also pre-pulls this image on every bot node.
-  browserImage: ghcr.io/hivecommons/vexa-bot:main-a985e08-quorum@sha256:ab501b2c93bc37387f87bfe3eb50a5e1a9692cc42348a99d7152e3199eafd2b0
+  browserImage: ghcr.io/hivecommons/vexa-bot:main-5836902-quorum@sha256:ce1cfbc530b9680ca59dbdc50d48752b67008895e19984e23838e07d5b3282b1
   # Agent workers are not used by Quorum (agentApi is off); pinned anyway so nothing is mutable.
-  agentImage: ghcr.io/hivecommons/vexa-agent-api:main-a985e08-quorum@sha256:dcd8f02988998cce9c72c02d7559767e7057f6ae1f6633547f521f2bfde86f27
-  agentWorkerImage: ghcr.io/hivecommons/vexa-agent-worker:main-a985e08-quorum@sha256:bc1931bbc91926eea83a9867b75657ed4a538a92ac41127369a00f2943d9d6da
+  agentImage: ghcr.io/hivecommons/vexa-agent-api:main-5836902-quorum@sha256:55f0c36c2932aa883f5ea8ec4ea75c1dac902e573680c306b8a2151e055f1e8b
+  agentWorkerImage: ghcr.io/hivecommons/vexa-agent-worker:main-5836902-quorum@sha256:4774bfa2f0271084a68358f857a554821227b5bc49d17ec77ab9aee4cc9fcdd3
   # Each spawned bot Pod: Guaranteed QoS, request == limit. Sizing per upstream production
   # guidance (deploy docs: ~1.0-1.3Gi steady, Teams spikes past 2Gi; do not go below 2560Mi).
   workloadResources:
