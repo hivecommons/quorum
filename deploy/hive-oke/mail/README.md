@@ -115,8 +115,12 @@ with a Job made from the CronJob. To force a copy by hand:
 kubectl --context hive-oke -n mail create job --from=cronjob/hive-mx-tls-sync hive-mx-tls-sync-manual
 ```
 
-The CronJob image is `docker.io/alpine/kubectl:1.34.2@sha256:96a7d245a74d461925a56e3024d2f027c2a7a822b3e9e0117ec558db42de9c35`
-(kubectl plus busybox; `registry.k8s.io/kubectl` has no shell).
+The CronJob image is `docker.io/alpine/kubectl:1.37.4@sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba`
+(kubectl plus busybox; `registry.k8s.io/kubectl` has no shell). 1.37 is the newest line within
+kubectl's ±1 minor skew of the cluster (Kubernetes 1.36 or 1.37, the same basis on which
+hivecommons/hive pinned its own hub kubectl); the scheduled `quorum-kubectl-tag` workflow fails
+when alpine/kubectl publishes a newer in-skew tag, so the failed run is the alert. Raise the
+workflow's skew ceiling when the cluster's Kubernetes minor moves.
 
 ### TLS posture
 

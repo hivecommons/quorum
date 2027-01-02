@@ -13,7 +13,7 @@ const HIVE_MX_IMAGE =
  * registry.k8s.io/kubectl has no shell).
  */
 const KUBECTL_IMAGE =
-  "docker.io/alpine/kubectl:1.34.2@sha256:96a7d245a74d461925a56e3024d2f027c2a7a822b3e9e0117ec558db42de9c35";
+  "docker.io/alpine/kubectl:1.37.4@sha256:136244cac5bf940974aaf48ff41e9a97337d1c48414609a0bdabad914f483fba";
 
 /** Every `image:` value in one manifest. */
 function images(text: string): string[] {
