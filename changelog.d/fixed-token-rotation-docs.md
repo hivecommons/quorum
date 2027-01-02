@@ -1,0 +1,1 @@
+The README and `docs/data-handling.md` no longer promise that every secret is read on use: only the per-adapter credentials are, while `QUORUM_TOKEN_FILE` is read once at startup and rotating the bearer token needs a restart (#581).

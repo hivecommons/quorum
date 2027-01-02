@@ -40,8 +40,8 @@ notice text and the retention knobs below to it.
 
 ## Data map, hop by hop
 
-What quorum touches, per platform. Quorum reads each credential file on use and holds no
-secrets beyond that; its logs are JSON lines on stderr with secrets redacted and no transcript
+What quorum touches, per platform. Quorum reads each per-adapter credential file on use and holds no
+secrets beyond that, except the bearer token, which it reads once at startup and holds for the process lifetime; its logs are JSON lines on stderr with secrets redacted and no transcript
 content; metrics labels come from fixed sets (no meeting ids, user ids or text).
 
 | Hop                                                                                      | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                               | How long                                                                |
