@@ -65,3 +65,72 @@ describe("release rollback runbook on what an older bundle drops", () => {
     expect(drops).toContain(needle);
   });
 });
+
+// #584: the drops section stopped at v0.7.5 while v0.8.0 had already become
+// the rollback target — #396 was the same defect one release earlier — so an
+// operator mid-incident kept settings the bundle silently ignores and lost
+// /metrics series their scrape and alert config relied on. The README's
+// "ahead of release vX" note is the list of what main carries beyond the
+// current release (readme-release-divergence.test.ts holds it against
+// src/metrics.ts), so these checks hold the runbook's "Rolling back to vX"
+// list to that note: when the note moves to the next release, the runbook
+// has to grow a list for it in the same change.
+describe("release rollback runbook on the current rollback target", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const readmeLines = readme.split("\n");
+  const noteStart = readmeLines.findIndex((line) =>
+    line.startsWith("> **This README describes `main`, which is ahead of release "),
+  );
+  const note: string[] = [];
+  if (noteStart !== -1) {
+    for (const line of readmeLines.slice(noteStart)) {
+      if (line.startsWith("> ") || line === ">") note.push(line);
+      else break;
+    }
+  }
+  const release = note[0]?.match(/ahead of release (v[\d.]+)\*\*/)?.[1] ?? "";
+  const settings = [...new Set(note.join("\n").match(/QUORUM_[A-Z0-9_]+/g) ?? [])];
+  const metricsBullet = note.find((line) => line.startsWith("> - `/metrics`:")) ?? "";
+  const noteSeries = [...new Set(metricsBullet.match(/quorum_[a-z0-9_]+/g) ?? [])];
+
+  const dropsAt = runbook.indexOf("## What an older bundle drops");
+  const drops = dropsAt === -1 ? "" : runbook.slice(dropsAt, runbook.indexOf("\n## ", dropsAt + 1));
+  const blockStart = release === "" ? -1 : drops.indexOf(`Rolling back to ${release}`);
+  // The list runs to the next rollback list or the end of the section.
+  const after = drops.slice(blockStart + 1);
+  const nextList = after.indexOf("\nRolling back to ");
+  const nextHeading = after.indexOf("\n## ");
+  const blockEnd = Math.min(
+    nextList === -1 ? after.length : nextList,
+    nextHeading === -1 ? after.length : nextHeading,
+  );
+  const block = blockStart === -1 ? "" : drops.slice(blockStart, blockStart + 1 + blockEnd);
+  const blockSeries = [...new Set(block.match(/quorum_[a-z0-9_]+/g) ?? [])];
+
+  it(`has a 'Rolling back to ${release || "vX"}' list`, () => {
+    if (note.length === 0) return; // main matches the release: no note, no list owed
+    expect(
+      blockStart,
+      `the README's divergence note says main is ahead of ${release}, so the runbook needs a "Rolling back to ${release}" list naming what that bundle drops (the #584 class)`,
+    ).toBeGreaterThan(-1);
+  });
+
+  it.each(settings)("names the setting the bundle ignores: %s", (setting) => {
+    if (blockStart === -1) return; // the missing list is reported above
+    expect(block).toContain(setting);
+  });
+
+  it("lists every /metrics series the bundle lacks, and nothing else", () => {
+    if (blockStart === -1 || noteSeries.length === 0) return;
+    expect([...blockSeries].sort()).toEqual([...noteSeries].sort());
+  });
+
+  it.each([
+    // #584: the two consequences the issue calls out by name.
+    "silently runs at `info`",
+    "live forever",
+  ])("names the consequence: %s", (needle) => {
+    if (blockStart === -1) return; // the missing list is reported above
+    expect(block).toContain(needle);
+  });
+});

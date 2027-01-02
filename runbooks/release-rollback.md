@@ -48,6 +48,34 @@ A rollback removes features as well as the regression. Read the
   `chat.read`.** Pending scheduled joins do not survive the restart, so join
   those meetings by hand when they start.
 
+Rolling back to v0.8.0 keeps everything in the list above. It drops what
+`main` added after that tag, all of it silently — no startup message names
+any of it, and the [README at the tag](https://github.com/hivecommons/quorum/blob/v0.8.0/README.md)
+cannot either, because it documents the tag, not what came later. The
+divergence note in [the README on `main`](https://github.com/hivecommons/quorum/blob/HEAD/README.md#running-quorum-without-hive)
+carries the current list:
+
+- **`QUORUM_LOG_LEVEL` is not validated.** A misspelt level is not refused;
+  the bundle silently runs at `info`, so it looks accepted.
+- **`QUORUM_COMPANION_WATCHDOG_S` is ignored.** There is no companion
+  staleness watchdog, so a companion window that stops fetching leaves the
+  meeting live forever. Watch companion meetings by hand.
+- **`QUORUM_SSE_STALL_DEADLINE_MS` is ignored.** There is no stall deadline
+  on `GET /events` streams, so a stalled consumer buffers without bound.
+- **`QUORUM_LISTEN_SCOPE` is ignored, and nothing is refused.** The pod-scope
+  listener marking and its suppression of the off-loopback TLS warning do
+  not exist.
+- **`/metrics` loses the series `main` serves beyond the tag**, so a scraper
+  or alert rule built on the signal table finds them missing:
+  `quorum_chat_lines_total`, `quorum_companion_watchdog_fires_total`,
+  `quorum_egress_tunnel_failures_total`,
+  `quorum_egress_udp_relay_losses_total`, `quorum_event_loop_lag_seconds`,
+  `quorum_http_client_errors_total`, `quorum_http_events_rejected_total`,
+  `quorum_process_heap_used_bytes`, `quorum_process_resident_memory_bytes`,
+  `quorum_say_tones_total`, `quorum_scheduled_joins_total`,
+  `quorum_schedules_pending`, `quorum_sse_stalled_disconnects_total` and
+  `quorum_vexa_resync_failures_total`.
+
 ## Contain
 
 1. **Pin the last good bundle.** Download it and verify the checksum:
