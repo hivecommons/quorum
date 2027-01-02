@@ -58,6 +58,7 @@ describe("workflow action pins", () => {
       "quorum-cert-expiry.yml",
       "quorum-image-pin-freshness.yml",
       "quorum-join-probe.yml",
+      "quorum-kubectl-tag.yml",
       "quorum-scan-vexa.yml",
       "release.yml",
       "selfhost-smoke.yml",
