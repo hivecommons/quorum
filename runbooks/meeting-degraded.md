@@ -269,8 +269,11 @@ zero after a restart.
 
 Logs: `unauthorized request` (at most one line a minute while it continues).
 
-Every route except `/healthz` needs the bearer token from the file named by
-`QUORUM_TOKEN_FILE`. A rising `quorum_http_unauthorized_total` means the token
+Every route except `/healthz` and `/readyz` needs the bearer token from the
+file named by `QUORUM_TOKEN_FILE`; neither of the two ever tests it, so a
+tokenless `/readyz` 200 is not evidence the token matches, and a supervisor's
+readiness probe keeps answering through a token incident. A rising
+`quorum_http_unauthorized_total` means the token
 quorum holds no longer matches the one a client presents — rotated, revoked or
 miswritten — so quorum refuses that client on every route. An all-401 quorum
 otherwise looks idle: no tool calls, no companion rejections, no upstream
