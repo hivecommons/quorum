@@ -12,7 +12,7 @@ is the same software packaged for one Docker host, so a second consumer can run 
 platforms end to end with no hive infrastructure:
 
 - **STT** — `ghcr.io/hivecommons/vexa-transcription-cpu` (digest-pinned): faster-whisper `small`, int8, on CPU, the model baked in. Port 8000, auth `X-API-Key` = `STT_TOKEN`.
-- **TTS** — `ghcr.io/remsky/kokoro-fastapi-cpu` v0.10.0 (digest-pinned): Kokoro-82M on CPU, the model baked in. Port 8880, auth `X-API-Key` = the one entry of `TTS_API_KEYS`.
+- **TTS** — `ghcr.io/remsky/kokoro-fastapi-cpu` v0.12.0 (digest-pinned): Kokoro-82M on CPU, the model baked in. Port 8880, auth `X-API-Key` = the one entry of `TTS_API_KEYS`.
 
 Both images are multi-arch on the release bundle's matrix (Linux amd64 and arm64) and download
 nothing at startup. The STT image is the hivecommons/vexa build the cluster's CPU tier runs —

@@ -37,8 +37,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tts
-          # v0.10.0 (linux/amd64, linux/arm64), remsky/Kokoro-FastAPI f2a5270d2
-          image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44
+          # v0.12.0 (linux/amd64, linux/arm64), remsky/Kokoro-FastAPI 1df389b7d
+          image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.12.0@sha256:59a3840738b8696b2e37937db17f9639bc191e2349df635e5277887b93cc9c78
           env:
             # The model is baked into the image; never download at startup.
             - name: DOWNLOAD_MODEL

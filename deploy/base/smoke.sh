@@ -25,7 +25,7 @@ BOT_LABEL=runtime.managed=true
 BUCKET_DIR=/data/vexa-meetings
 # Seconds to wait for the bot Pod to finish after the stop.
 FINISH_TIMEOUT=300
-PY_IMAGE=docker.io/library/python:3.12-slim@sha256:05cda9777409a9c3ffddd94a4c476b79f0769a0b4857f0c7ed9226b6800b0d6f
+PY_IMAGE=docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 k() { kubectl --context "$CTX" -n "$NS" "$@"; }
 cleanup() { k delete pod "$POD" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
