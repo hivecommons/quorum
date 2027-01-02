@@ -119,8 +119,9 @@ The CronJob image is `docker.io/alpine/kubectl:1.37.4@sha256:136244cac5bf940974a
 (kubectl plus busybox; `registry.k8s.io/kubectl` has no shell). 1.37 is the newest line within
 kubectl's ±1 minor skew of the cluster (Kubernetes 1.36 or 1.37, the same basis on which
 hivecommons/hive pinned its own hub kubectl); the scheduled `quorum-kubectl-tag` workflow fails
-when alpine/kubectl publishes a newer in-skew tag, so the failed run is the alert. Raise the
-workflow's skew ceiling when the cluster's Kubernetes minor moves.
+when alpine/kubectl publishes a newer in-skew tag, so the failed run is the alert. Raise
+`KUBECTL_MAX_MINOR` in `.github/scripts/kubectl-tag-check.sh` when the cluster's Kubernetes
+minor moves.
 
 ### TLS posture
 
