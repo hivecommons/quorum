@@ -10,7 +10,7 @@ import { encodeWav, TTS_SAMPLE_RATE } from "../audio.js";
 import type { TtsClient } from "../tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
-import { sleep } from "../sleep.js";
+import { sleep, waitUpTo } from "../sleep.js";
 import type { Meeting, Person } from "../meeting.js";
 import {
   COMPANION_SAMPLE_RATE,
@@ -181,6 +181,9 @@ export class CompanionAdapter implements PlatformAdapter {
       polledAt: undefined,
       tone: new CompanionTone(meeting.id, this.opts),
       chain: Promise.resolve(),
+      pending: 0,
+      closed: false,
+      backlogDropped: 0,
       speechAllowed: args.speechAllowed === true,
       speechSeq: 0,
       speech: undefined,
@@ -521,13 +524,34 @@ export class CompanionAdapter implements PlatformAdapter {
     const speechAt = Number.isFinite(state.clockOffsetMs)
       ? state.clockOffsetMs + u.speechEndMs
       : speechReceivedAt;
-    live.chain = live.chain.then(() =>
-      this.transcribe(transcriber, meeting, live, channel, u, early, {
-        speechAt,
-        speechReceivedAt,
-        endedAt,
-      }),
-    );
+    const max = this.opts.config.companionTranscribeBacklogMax;
+    if (live.pending >= max) {
+      // The service is not keeping up: queueing more only grows the heap and delays leave.
+      live.backlogDropped += 1;
+      this.opts.metrics?.segmentDropped("companion");
+      this.opts.log.warn("companion: transcription backlog full; segment dropped", {
+        meeting_id: meeting.id,
+        channel,
+        backlog_max: max,
+        dropped_total: live.backlogDropped,
+      });
+      return;
+    }
+    live.pending += 1;
+    live.chain = live.chain
+      .then(() => {
+        if (live.closed) {
+          return;
+        }
+        return this.transcribe(transcriber, meeting, live, channel, u, early, {
+          speechAt,
+          speechReceivedAt,
+          endedAt,
+        });
+      })
+      .finally(() => {
+        live.pending -= 1;
+      });
   }
 
   private async transcribe(
@@ -777,7 +801,20 @@ export class CompanionAdapter implements PlatformAdapter {
           this.enqueue(meeting, live, channel, state, u, this.now());
         }
       }
-      await live.chain;
+      const waitMs = this.opts.config.leaveDrainTimeoutMs;
+      if (!(await waitUpTo(live.chain, waitMs))) {
+        const dropped = live.pending;
+        live.closed = true;
+        for (let i = 0; i < dropped; i++) {
+          this.opts.metrics?.segmentDropped("companion");
+        }
+        this.opts.log.warn("leave did not wait for pending transcription to finish", {
+          meeting_id: meeting.id,
+          platform: meeting.platform,
+          waited_ms: waitMs,
+          dropped,
+        });
+      }
       live.tone.expire(this.now());
       this.dropSpeech(live);
       this.live.delete(meeting.id);

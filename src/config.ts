@@ -88,6 +88,7 @@ export const DEFAULTS = {
   companionMaxSegmentS: 20,
   companionVadThreshold: 500,
   companionOutboxMax: 200,
+  companionTranscribeBacklogMax: 20,
   companionConnectedMs: 5000,
   companionToneTtlMs: 4000,
   companionWatchdogS: 300,
@@ -228,6 +229,8 @@ export interface Config {
   companionMaxSegmentS: number;
   companionVadThreshold: number;
   companionOutboxMax: number;
+  /** Most utterances waiting for transcription per meeting; more are dropped (QUORUM_COMPANION_TRANSCRIBE_BACKLOG_MAX). */
+  companionTranscribeBacklogMax: number;
   /** A companion that fetched its outbox this recently is connected and can play the tone. */
   companionConnectedMs: number;
   /** A listening tone the companion has not fetched this long after it was asked for is dropped. */
@@ -661,6 +664,11 @@ export function loadConfig(env: Env = process.env): Config {
       env,
       "QUORUM_COMPANION_VAD_THRESHOLD",
       DEFAULTS.companionVadThreshold,
+    ),
+    companionTranscribeBacklogMax: positiveInt(
+      env,
+      "QUORUM_COMPANION_TRANSCRIBE_BACKLOG_MAX",
+      DEFAULTS.companionTranscribeBacklogMax,
     ),
     companionOutboxMax: positiveInt(
       env,

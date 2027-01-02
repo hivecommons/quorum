@@ -194,6 +194,12 @@ export interface Live {
   tone: CompanionTone;
   /** Transcriptions run one after another so segments stay in spoken order. */
   chain: Promise<void>;
+  /** Utterances queued on the chain and not yet settled. */
+  pending: number;
+  /** Set once leave gave up waiting: what is still queued is skipped. */
+  closed: boolean;
+  /** Utterances dropped because the backlog was full, for a rate-limited warn. */
+  backlogDropped: number;
   /** Joined with speech_allowed: say hands lines to the companion to play. */
   speechAllowed: boolean;
   /** Last spoken clip id handed out. */

@@ -107,6 +107,7 @@ describe("loadConfig", () => {
     expect(loadConfig({})).toMatchObject({
       ttsCacheMaxBytes: 33_554_432,
       leaveDrainTimeoutMs: 8000,
+      companionTranscribeBacklogMax: 20,
       sayPrewarmMaxLines: 32,
       sayPollMs: 200,
       companionEarlyMs: 100,

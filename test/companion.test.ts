@@ -956,6 +956,7 @@ describe("companion early transcription", () => {
       },
     };
     const clock = { ms: T0 };
+    const metrics = new Metrics();
     const adapter = new CompanionAdapter({
       config: loadConfig({
         QUORUM_COMPANION_SILENCE_MS: String(SILENCE_MS),
@@ -963,6 +964,7 @@ describe("companion early transcription", () => {
         ...env,
       }),
       log,
+      metrics,
       transcriber,
       now: () => clock.ms,
     });
@@ -979,7 +981,7 @@ describe("companion early transcription", () => {
     const send = (pcm: Int16Array): void => {
       adapter.audio(meeting, "call", seq++, bytes(pcm));
     };
-    return { adapter, meeting, calls, timings, warns, clock, segments, send };
+    return { adapter, meeting, calls, timings, warns, clock, segments, send, metrics };
   }
 
   /** Lets settled promises run their reactions. */
@@ -994,6 +996,34 @@ describe("companion early transcription", () => {
   function wavMs(wav: Buffer): number {
     return ((wav.length - WAV_HEADER_BYTES) / 2 / SAMPLE_RATE) * MS_PER_S;
   }
+
+  it("drops utterances beyond the backlog cap and counts them", async () => {
+    const r = rig({ QUORUM_COMPANION_TRANSCRIBE_BACKLOG_MAX: "1", QUORUM_COMPANION_EARLY_MS: "0" });
+    await r.adapter.join(r.meeting, { displayName: "Betty Bee", voice: false });
+    for (let i = 0; i < 3; i++) {
+      r.send(concat(tone(600), silence(SILENCE_MS + 100)));
+    }
+    await tick();
+    expect(r.calls).toHaveLength(1);
+    expect(r.warns.filter((w) => w.msg.includes("backlog full"))).toHaveLength(2);
+    expect(r.metrics.render()).toContain(
+      'quorum_transcript_segments_dropped_total{adapter="companion"} 2',
+    );
+  });
+
+  it("stops waiting for transcription at the leave drain deadline and ends the meeting", async () => {
+    const r = rig({ QUORUM_LEAVE_DRAIN_TIMEOUT_MS: "50", QUORUM_COMPANION_EARLY_MS: "0" });
+    await r.adapter.join(r.meeting, { displayName: "Betty Bee", voice: false });
+    for (let i = 0; i < 3; i++) {
+      r.send(concat(tone(600), silence(SILENCE_MS + 100)));
+    }
+    await tick();
+    await r.adapter.leave(r.meeting);
+    expect(r.meeting.state).toBe("ended");
+    const warn = r.warns.find((w) => w.msg.includes("leave did not wait"));
+    expect(warn?.fields).toMatchObject({ meeting_id: r.meeting.id, dropped: 3 });
+    expect(r.calls).toHaveLength(1);
+  });
 
   it("asks once, publishes a draft, and reuses the answer as the final when the silence completes", async () => {
     const r = rig();
