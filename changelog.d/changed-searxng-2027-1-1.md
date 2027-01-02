@@ -1,0 +1,1 @@
+- The self-hosted web-search image is now pinned to the `2027.1.1-d2cb973ba` build (verified manifest-list digest, the same build `latest` points at) instead of the seven-week-old `2026.11.15-2d500cb6b`, picking up the upstream fixes published in between (#573).

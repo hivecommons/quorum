@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
  * registry, so a bump verifies the new digest there and changes it here too.
  */
 const PYTHON_ALPINE_DIGEST =
-  "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89";
+  "sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc";
 
 describe("deploy/lke retention sweeper pin", () => {
   it("pins python:3.12-alpine to the verified digest", () => {

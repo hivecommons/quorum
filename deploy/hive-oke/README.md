@@ -57,8 +57,8 @@ are on upstream `main`, and upstream publishes control-plane images only for rel
 | postgres                                 | `docker.io/library/postgres:17.12-alpine`                                        |
 | redis                                    | `docker.io/valkey/valkey:8.1.13-alpine`                                          |
 | S3                                       | `docker.io/versity/versitygw:v1.12.0`                                            |
-| TTS (not Vexa; upstream image)           | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`                                      |
-| web search (not Vexa; upstream image)    | `docker.io/searxng/searxng:2026.11.15-2d500cb6b`                                 |
+| TTS (not Vexa; upstream image)           | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.12.0`                                      |
+| web search (not Vexa; upstream image)    | `docker.io/searxng/searxng:2027.1.1-d2cb973ba`                                   |
 
 Digests are in `../base/values.yaml`, `../base/transcription.yaml`, `../base/tts.yaml`,
 `../base/searxng.yaml`, `../base/versitygw.yaml` and `transcription-rt-cpu.yaml`. Each Vexa
@@ -130,15 +130,15 @@ Voice is **available per bot, off by default**.
 
 **TTS service.** [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (model weights
 Apache-2.0) served by [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (Apache-2.0)
-v0.10.0, in two tiers that share ConfigMap `vexa-tts-mappings`:
+v0.12.0, in two tiers that share ConfigMap `vexa-tts-mappings`:
 
 - **CPU** (`tts-cpu.yaml`, Deployment `vexa-tts`, Service `vexa-tts:8880` points here as committed):
   the upstream CPU image
-  `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`
+  `ghcr.io/remsky/kokoro-fastapi-cpu:v0.12.0@sha256:59a3840738b8696b2e37937db17f9639bc191e2349df635e5277887b93cc9c78`
   (manifest list, linux/amd64 + linux/arm64, model and voices baked in, `DOWNLOAD_MODEL=false`).
 - **GPU** (Deployment `vexa-tts-gpu`, cutover pending the betty-gpu node): the upstream GPU image
-  `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b`
-  (linux/amd64, model baked in) on the betty-gpu node pool. A sentence synthesizes in well under
+  `ghcr.io/remsky/kokoro-fastapi-gpu:v0.12.0@sha256:3f9977dc63c0baf7f7035278a9fbee02c1cfab9f8bf4a8a907b4ae494d956500`
+  (linux/amd64 + linux/arm64, model baked in) on the betty-gpu node pool. A sentence synthesizes in well under
   half a second instead of 1-3 s of CPU. To cut over, point the `vexa-tts` Service selector at
   `vexa-tts-gpu`; flip it back to fall back.
 
@@ -188,7 +188,7 @@ GET http://searxng.meetings.svc.cluster.local:8080/search?format=json&q=<query>
 ```
 
 - Image: the upstream
-  `docker.io/searxng/searxng:2026.11.15-2d500cb6b@sha256:932f69dca010db9880bddebb2171f05d8e1a25d04a59149ff65409993d680024`
+  `docker.io/searxng/searxng:2027.1.1-d2cb973ba@sha256:2ed146987413cda5e82eda3406d5d4e037a5adb2b7b8ab6d43a116761412c3b1`
   (manifest list, linux/amd64 + linux/arm64 + linux/arm/v7). To bump, pick a newer date tag on
   Docker Hub, pin tag plus index digest (`crane digest`), and check the image's
   `entrypoint.sh` still serves with granian on `GRANIAN_HOST`/`GRANIAN_PORT` and that

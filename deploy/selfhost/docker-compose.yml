@@ -45,7 +45,7 @@ services:
   # af_heart); the cluster's openai_mappings patch (deploy/base/tts.yaml) exists for the Vexa
   # bot's voice "auto" and is not needed for quorum.
   tts:
-    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.12.0@sha256:59a3840738b8696b2e37937db17f9639bc191e2349df635e5277887b93cc9c78
     environment:
       API_KEYS: ${TTS_API_KEYS:-[]}
       ENABLE_WEB_PLAYER: "false"

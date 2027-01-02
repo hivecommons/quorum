@@ -1,5 +1,5 @@
 # Self-hosted web search for hive's Betty (hivecommons/hive#18393): SearXNG
-# (github.com/searxng/searxng, AGPL-3.0), the upstream image 2026.11.15-2d500cb6b (manifest list with
+# (github.com/searxng/searxng, AGPL-3.0), the upstream image 2027.1.1-d2cb973ba (manifest list with
 # linux/amd64, linux/arm64, linux/arm/v7). Hive calls
 #   http://searxng.meetings.svc.cluster.local:8080/search?format=json&q=...
 # ClusterIP only. It is not a public instance, so the inbound bot limiter (which needs valkey
@@ -140,8 +140,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: searxng
-          # 2026.11.15-2d500cb6b (linux/amd64, linux/arm64, linux/arm/v7)
-          image: docker.io/searxng/searxng:2026.11.15-2d500cb6b@sha256:932f69dca010db9880bddebb2171f05d8e1a25d04a59149ff65409993d680024
+          # 2027.1.1-d2cb973ba (linux/amd64, linux/arm64, linux/arm/v7)
+          image: docker.io/searxng/searxng:2027.1.1-d2cb973ba@sha256:2ed146987413cda5e82eda3406d5d4e037a5adb2b7b8ab6d43a116761412c3b1
           env:
             # IPv4 wildcard instead of the image's "::".
             - name: GRANIAN_HOST

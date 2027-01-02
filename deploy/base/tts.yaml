@@ -1,5 +1,5 @@
-# Kokoro-FastAPI (github.com/remsky/Kokoro-FastAPI, Apache-2.0) v0.10.0, the GPU image
-# (linux/amd64, model baked in) on the GPU node of the cluster (tainted
+# Kokoro-FastAPI (github.com/remsky/Kokoro-FastAPI, Apache-2.0) v0.12.0, the GPU image
+# (linux/amd64, linux/arm64, model baked in) on the GPU node of the cluster (tainted
 # meetings-gpu=true:NoSchedule, labelled hivecommons.org/meetings-gpu=true; the environment
 # README names the node pool). A sentence costs well under half a second on the GPU, where the
 # CPU tiers cost 0.7-3 s. No paid or external TTS API. deploy/hive-oke additionally runs a CPU
@@ -7,7 +7,7 @@
 # overlay); environments that want a different topology patch this file from their kustomization.
 #
 # The voice-map ConfigMap is shared by every tier: the image's
-# api/src/core/openai_mappings.json at v0.10.0, plus "auto": a bot asked to speak without a
+# api/src/core/openai_mappings.json at v0.12.0, plus "auto": a bot asked to speak without a
 # voice sends voice "auto", which Kokoro-FastAPI otherwise rejects. Re-copy this file from the
 # new tag when the image is bumped.
 apiVersion: v1
@@ -83,8 +83,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tts
-          # v0.10.0 GPU (linux/amd64), remsky/Kokoro-FastAPI f2a5270d2 (index digest)
-          image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b
+          # v0.12.0 GPU (linux/amd64, linux/arm64), remsky/Kokoro-FastAPI 1df389b7d (index digest)
+          image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.12.0@sha256:3f9977dc63c0baf7f7035278a9fbee02c1cfab9f8bf4a8a907b4ae494d956500
           env:
             - name: DOWNLOAD_MODEL
               value: "false"
