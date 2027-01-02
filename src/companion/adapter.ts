@@ -10,16 +10,11 @@ import { encodeWav, TTS_SAMPLE_RATE } from "../audio.js";
 import type { TtsClient } from "../tts.js";
 import { nameHints, type Transcriber } from "../transcribe.js";
 import { QuorumError } from "../errors.js";
-import { sleep, waitUpTo } from "../sleep.js";
+import { sleep } from "../sleep.js";
 import type { Meeting, Person } from "../meeting.js";
-import {
-  COMPANION_SAMPLE_RATE,
-  Segmenter,
-  type OpenUtterance,
-  type Utterance,
-  type VadDrop,
-} from "./segmenter.js";
+import { padToEnd, Segmenter, type Utterance, type VadDrop } from "./segmenter.js";
 import { CompanionTone } from "./tone.js";
+import { TranscribeQueue } from "./transcribe-queue.js";
 import {
   CALL_SPEAKER,
   ChunkGapError,
@@ -180,10 +175,7 @@ export class CompanionAdapter implements PlatformAdapter {
       readSeq: 0,
       polledAt: undefined,
       tone: new CompanionTone(meeting.id, this.opts),
-      chain: Promise.resolve(),
-      pending: 0,
-      closed: false,
-      backlogDropped: 0,
+      queue: new TranscribeQueue(config.companionTranscribeBacklogMax, this.opts),
       speechAllowed: args.speechAllowed === true,
       speechSeq: 0,
       speech: undefined,
@@ -446,7 +438,7 @@ export class CompanionAdapter implements PlatformAdapter {
       doneAt: undefined,
       // One try: a busy service is asked again, with retries, when the utterance ends.
       text: transcriber
-        .transcribe(encodeWav(this.padToEnd(open)), {
+        .transcribe(encodeWav(padToEnd(open, this.opts.config.companionSilenceMs)), {
           hints: nameHints(meeting.displayName),
           maxAttempts: 1,
         })
@@ -479,22 +471,6 @@ export class CompanionAdapter implements PlatformAdapter {
     });
   }
 
-  /**
-   * The open utterance with digital silence added until it is followed by the full
-   * QUORUM_COMPANION_SILENCE_MS, the clip the utterance would be sent as once it ended. Whisper
-   * given a clip that stops right after the last word tends to invent a continuation.
-   */
-  private padToEnd(open: OpenUtterance): Int16Array {
-    const missingMs = this.opts.config.companionSilenceMs - open.trailingSilenceMs;
-    if (missingMs <= 0) {
-      return open.samples;
-    }
-    const pad = Math.round((missingMs * COMPANION_SAMPLE_RATE) / MS_PER_S);
-    const out = new Int16Array(open.samples.length + pad);
-    out.set(open.samples);
-    return out;
-  }
-
   private enqueue(
     meeting: Meeting,
     live: Live,
@@ -524,34 +500,13 @@ export class CompanionAdapter implements PlatformAdapter {
     const speechAt = Number.isFinite(state.clockOffsetMs)
       ? state.clockOffsetMs + u.speechEndMs
       : speechReceivedAt;
-    const max = this.opts.config.companionTranscribeBacklogMax;
-    if (live.pending >= max) {
-      // The service is not keeping up: queueing more only grows the heap and delays leave.
-      live.backlogDropped += 1;
-      this.opts.metrics?.segmentDropped("companion");
-      this.opts.log.warn("companion: transcription backlog full; segment dropped", {
-        meeting_id: meeting.id,
-        channel,
-        backlog_max: max,
-        dropped_total: live.backlogDropped,
-      });
-      return;
-    }
-    live.pending += 1;
-    live.chain = live.chain
-      .then(() => {
-        if (live.closed) {
-          return;
-        }
-        return this.transcribe(transcriber, meeting, live, channel, u, early, {
-          speechAt,
-          speechReceivedAt,
-          endedAt,
-        });
-      })
-      .finally(() => {
-        live.pending -= 1;
-      });
+    live.queue.add(meeting, channel, () =>
+      this.transcribe(transcriber, meeting, live, channel, u, early, {
+        speechAt,
+        speechReceivedAt,
+        endedAt,
+      }),
+    );
   }
 
   private async transcribe(
@@ -801,20 +756,7 @@ export class CompanionAdapter implements PlatformAdapter {
           this.enqueue(meeting, live, channel, state, u, this.now());
         }
       }
-      const waitMs = this.opts.config.leaveDrainTimeoutMs;
-      if (!(await waitUpTo(live.chain, waitMs))) {
-        const dropped = live.pending;
-        live.closed = true;
-        for (let i = 0; i < dropped; i++) {
-          this.opts.metrics?.segmentDropped("companion");
-        }
-        this.opts.log.warn("leave did not wait for pending transcription to finish", {
-          meeting_id: meeting.id,
-          platform: meeting.platform,
-          waited_ms: waitMs,
-          dropped,
-        });
-      }
+      await live.queue.drain(this.opts.config.leaveDrainTimeoutMs, meeting);
       live.tone.expire(this.now());
       this.dropSpeech(live);
       this.live.delete(meeting.id);
