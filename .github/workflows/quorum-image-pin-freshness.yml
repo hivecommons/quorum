@@ -1,0 +1,45 @@
+# quorum-image-pin-freshness: alerts when a digest-pinned image in a raw manifest — YAML,
+# Helm values or a shell heredoc, none of which Dependabot watches — lags its upstream.
+# Generalizes the versitygw-only release check that shipped with #571 into one scheduled
+# run over every such pin (#573), so the failed scheduled run is the alert.
+name: quorum-image-pin-freshness
+
+on:
+  schedule:
+    - cron: "53 7 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/quorum-image-pin-freshness.yml
+      - .github/scripts/image-pin-freshness-check.sh
+      - .github/scripts/image-pin-freshness-check.test.sh
+      - deploy/base/versitygw.yaml
+      - deploy/base/tts.yaml
+      - deploy/hive-oke/tts-cpu.yaml
+      - deploy/selfhost/docker-compose.yml
+      - deploy/base/searxng.yaml
+      - deploy/base/smoke.sh
+      - deploy/lke/retention.yaml
+      - deploy/base/values.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quorum-image-pin-freshness-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Self-test the freshness check
+        run: bash .github/scripts/image-pin-freshness-check.test.sh
+      - name: Compare every raw-manifest pin with its upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/image-pin-freshness-check.sh
