@@ -42,8 +42,8 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: transcription
-          # main-a985e08-quorum (linux/amd64, linux/arm64), hivecommons/vexa a985e08 (hotwords, warm-up)
-          image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+          # main-5836902-quorum (linux/amd64, linux/arm64), hivecommons/vexa 5836902 (hotwords, warm-up)
+          image: ghcr.io/hivecommons/vexa-transcription-cpu:main-5836902-quorum@sha256:25116fc20b17174bd4e124e55fb682028e8211e86c22ad2794ad418bd91a5cdc
           env:
             - name: WORKER_ID
               value: "1"
@@ -122,8 +122,8 @@ spec:
           effect: NoSchedule
       containers:
         - name: transcription
-          # main-a985e08-quorum (linux/amd64), hivecommons/vexa a985e08 (CUDA build, base.en baked in)
-          image: ghcr.io/hivecommons/vexa-transcription-gpu:main-a985e08-quorum@sha256:6e5e4d429b65988cbd3bcadcdd870bc39c52038aff2431202aab98f39815f9d7
+          # main-5836902-quorum (linux/amd64), hivecommons/vexa 5836902 (CUDA build, base.en baked in)
+          image: ghcr.io/hivecommons/vexa-transcription-gpu:main-5836902-quorum@sha256:c655401e6a260d2340fdf77ac852f84401a64cdc6d21b217529c79b5f2c05805
           env:
             - name: WORKER_ID
               value: "rt-gpu"

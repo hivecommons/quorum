@@ -25,7 +25,7 @@ services:
   # 503 while busy; quorum retries (QUORUM_TRANSCRIBE_MAX_ATTEMPTS), so that is fine. Budget
   # roughly 2 cores and 2-4 GB RAM.
   stt:
-    image: ghcr.io/hivecommons/vexa-transcription-cpu:main-a985e08-quorum@sha256:0d1f26bf0e419ebfacf7f55a1d36503419703611336866a86ada4e76e19a7cf8
+    image: ghcr.io/hivecommons/vexa-transcription-cpu:main-5836902-quorum@sha256:25116fc20b17174bd4e124e55fb682028e8211e86c22ad2794ad418bd91a5cdc
     environment:
       API_TOKEN: ${STT_TOKEN:-}
       HF_HUB_OFFLINE: "1"
